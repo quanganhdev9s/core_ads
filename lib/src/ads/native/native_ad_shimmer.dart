@@ -152,11 +152,6 @@ class NativeAdShimmer extends StatelessWidget {
 
   Widget _collapsible(Color color) => Column(
     children: [
-      Align(
-        alignment: Alignment.topRight,
-        child: _block(color, width: 24, height: 24, radius: 12),
-      ),
-      const SizedBox(height: 8),
       Expanded(child: _block(color, radius: 8)),
       const SizedBox(height: 8),
       _info(color),

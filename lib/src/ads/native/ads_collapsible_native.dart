@@ -484,9 +484,9 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
   }
 
   void _onExpandedFailed(AdFailure failure) {
-    _nativeReady = true;
-    if (mounted && _expanded && !_showCollapseButton) {
-      setState(() => _showCollapseButton = true);
+    _nativeReady = false;
+    if (mounted && _showCollapseButton) {
+      setState(() => _showCollapseButton = false);
     }
     widget.onNativeFailed?.call(failure);
   }
