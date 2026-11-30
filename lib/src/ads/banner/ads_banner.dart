@@ -8,6 +8,7 @@ import '../../core/reload/ads_reload_notifier.dart';
 import '../../core/results/ad_failure.dart';
 import '../../core/results/ad_result.dart';
 import '../../app_ads.dart';
+import '../exclusive_ad_mount.dart';
 import '../../widgets/ads_loading_widget.dart';
 import 'banner_ad_config.dart';
 
@@ -74,6 +75,7 @@ class _AdsBannerState extends State<AdsBanner> {
   @override
   void initState() {
     super.initState();
+    AdPlacementUsers.add(widget.placement);
     AdsReloadNotifier.instance.addPlacementListener(_handlePlacementReload);
     AdsReloadNotifier.instance.addTypeListener(_handleTypeReload);
     if (!widget.config.needsResolvedWidth) {
@@ -87,7 +89,8 @@ class _AdsBannerState extends State<AdsBanner> {
     _refreshTimer?.cancel();
     AdsReloadNotifier.instance.removePlacementListener(_handlePlacementReload);
     AdsReloadNotifier.instance.removeTypeListener(_handleTypeReload);
-    if (widget.clearOnDispose) {
+    // Màn khác còn dùng placement thì giữ ad trong cache cho màn đó.
+    if (AdPlacementUsers.remove(widget.placement) && widget.clearOnDispose) {
       CoreAds.clear(widget.placement);
     }
     super.dispose();
@@ -97,8 +100,12 @@ class _AdsBannerState extends State<AdsBanner> {
   void didUpdateWidget(covariant AdsBanner oldWidget) {
     super.didUpdateWidget(oldWidget);
     final placementChanged = oldWidget.placement != widget.placement;
-    if (placementChanged && oldWidget.clearOnDispose) {
-      CoreAds.clear(oldWidget.placement);
+    if (placementChanged) {
+      AdPlacementUsers.add(widget.placement);
+      if (AdPlacementUsers.remove(oldWidget.placement) &&
+          oldWidget.clearOnDispose) {
+        CoreAds.clear(oldWidget.placement);
+      }
     }
 
     if (placementChanged ||

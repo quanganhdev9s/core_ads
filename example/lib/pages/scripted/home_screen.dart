@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:core_ads/core_ads.dart';
 
 import '../../ads/demo_ad_keys.dart';
 import '../../ads/demo_ads_controller.dart';
@@ -25,7 +26,11 @@ class HomeScreen extends StatelessWidget {
             '(${plan.inlineMode?.name ?? 'off'})',
           ),
           DemoInlineAdCard(ads: ads, placementKey: DemoAdKeys.bannerHome),
-          DemoInlineAdCard(ads: ads, placementKey: DemoAdKeys.nativeHomeFeed),
+          DemoInlineAdCard(
+            ads: ads,
+            placementKey: DemoAdKeys.nativeHomeFeed,
+            template: 'Home',
+          ),
           DemoInlineAdCard(
             ads: ads,
             placementKey: DemoAdKeys.nativeWelcomeBack,
@@ -51,17 +56,19 @@ class HomeScreen extends StatelessWidget {
             child: const Text('Test INTER_HOME (step / refresh_ms)'),
           ),
           OutlinedButton(
-            onPressed: ads.isBusy
-                ? null
-                : () => ads.showFullscreenAds(context, DemoAdKeys.onResume),
-            child: const Text('Test ON_RESUME'),
+            onPressed: ads.isBusy ? null : () => ads.ads.showResumeAds(),
+            child: const Text('Test ON_RESUME (Welcome Back + ad)'),
           ),
           Text(
-            'on_resume = ${scenarios.resolve(DemoAdKeys.onResume).resumeMode ?? 0} '
+            'on_resume = ${_resumeLabel(scenarios.resolve(DemoAdKeys.onResume))} '
             '(manual test; the script does not own app lifecycle navigation)',
           ),
         ],
       );
     },
   );
+
+  String _resumeLabel(AdScenarioPlan plan) => plan.isEnabled
+      ? '${plan.format?.key}${plan.customUi ? ' · custom_ui' : ''}'
+      : 'off';
 }

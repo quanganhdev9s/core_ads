@@ -82,6 +82,14 @@ void main() {
     expect(repository.loadCount, 0);
   });
 
+  test('markFullscreenShown delegates to active repository', () async {
+    final repository = _FakeAdsRepository();
+    CoreAds.markFullscreenShown(_placement);
+    await CoreAds.initialize(_config(), repository: repository);
+    CoreAds.markFullscreenShown(_placement);
+    expect(repository.markedShown, [_placement]);
+  });
+
   test('updateFullscreenCooldown delegates to active repository', () async {
     final repository = _FakeAdsRepository();
     const cooldown = FullscreenAdCooldownConfig(
@@ -171,6 +179,11 @@ class _FakeAdsRepository implements AdsRepository {
   void updateFullscreenCooldown(FullscreenAdCooldownConfig cooldown) {
     fullscreenCooldown = cooldown;
   }
+
+  final List<AdPlacement> markedShown = [];
+
+  @override
+  void markFullscreenShown(AdPlacement placement) => markedShown.add(placement);
 
   @override
   Widget banner(AdPlacement placement) => const SizedBox.shrink();

@@ -4,20 +4,18 @@ import '../core/enums/ad_type.dart';
 import '../core/results/ad_failure.dart';
 import '../core/results/ad_result.dart';
 import '../app_ads.dart';
-import '../ads/native/native_ad_template.dart';
 import '../ads/native/native_ad_type.dart';
 import 'ad_config_enums.dart';
 import 'ad_script.dart';
 import 'ad_script_diagnostics.dart';
-import 'ad_scenario_keys.dart';
 
-/// App đổi tên ký hiệu trong Remote Config thành ad unit ID theo môi trường.
+/// App đổi tên placement thành ad unit ID khi chạy với ID test.
 typedef AdUnitIdResolver = List<String> Function(String name, AdType type);
 
-/// Biến một key logic trong script thành các bước quảng cáo dùng CoreAds.
+/// Biến một placement trong script thành các bước quảng cáo dùng CoreAds.
 ///
 /// Mỗi bước có một [AdPlacement] và một định dạng ad cụ thể. Coordinator
-/// chọn ID/factory và quản lý nhịp `step_count`, còn điều hướng màn hình thuộc
+/// chọn ID/factory và quản lý nhịp `step`, còn điều hướng màn hình thuộc
 /// app hoặc `AdScenarioController`.
 final class AdScenarioCoordinator {
   AdScenarioCoordinator({
@@ -37,176 +35,245 @@ final class AdScenarioCoordinator {
   final AdScript script;
   final AdUnitIdResolver resolveAdUnitIds;
 
+  /// Template mặc định của `native_as_banner` khi placement không có template.
   final String bannerNativeFactoryId;
+
+  /// Template mặc định của `native_as_banner_collap` khi không có template.
   final String expandedCollapseFactoryId;
   final AdInterstitialCallCounter _callCounter;
   // Mỗi key thiếu hoặc sai chỉ log một lần trong vòng đời coordinator.
   final Set<String> _missingKeysLogged = <String>{};
   final Set<String> _invalidKeysLogged = <String>{};
 
-  /// Dựng kế hoạch từ các nhánh đã được parser chọn trong `selectedBranches`.
-  /// Key sai hoặc thiếu trả về plan tắt để không chặn luồng màn hình.
-  AdScenarioPlan resolve(String key) {
+  /// Dựng kế hoạch của placement [key]. Placement tắt, thiếu hoặc sai trả về
+  /// plan rỗng để không chặn luồng màn hình.
+  ///
+  /// [template] chọn 1 phần tử trong `templates` của placement theo tên
+  /// template hoặc `desc` (màn nào dùng template nào do app quyết định). Template
+  /// khác template chính dùng AdPlacement riêng vì native factory gắn với ad
+  /// lúc tải.
+  AdScenarioPlan resolve(String key, {String? template}) {
     try {
-      return _resolve(key);
+      return _resolve(key, template);
     } on FormatException catch (error) {
       if (_invalidKeysLogged.add(key)) {
         logAdScriptError(key, error.message);
       }
-      return AdScenarioPlan(key: key, enable: 0, steps: const []);
+      final source = script[key];
+      return AdScenarioPlan._disabled(key, source);
     }
   }
 
-  AdScenarioPlan _resolve(String key) {
+  AdScenarioPlan _resolve(String key, [String? template]) {
+    if (script.scenario == AdScriptScenario.off) {
+      return AdScenarioPlan._disabled(key, null);
+    }
     final source = script[key];
     if (source == null) {
       if (_missingKeysLogged.add(key)) {
         logAdScriptError(key, 'Placement is missing from the script');
       }
-      return AdScenarioPlan(key: key, enable: 0, steps: const []);
+      return AdScenarioPlan._disabled(key, null);
     }
-    if (source.enable == 0) {
-      return AdScenarioPlan(key: key, enable: source.enable, steps: const []);
-    }
+    if (!source.enable) return AdScenarioPlan._disabled(key, source);
 
-    if (key == 'on_resume' &&
-        source.configFormat == AdConfigFormat.welcomeBack) {
-      final welcomeBack = _resolve('inter_welcome_back');
-      if (welcomeBack.format != AdConfigFormat.interThenNativeFull ||
-          welcomeBack.interstitial == null ||
-          welcomeBack.native == null) {
-        if (_invalidKeysLogged.add(key)) {
-          logAdScriptError(
-            key,
-            'welcome_back requires enabled inter_welcome_back with '
-            'format inter_then_native_full',
-          );
-        }
-        return AdScenarioPlan(
-          key: key,
-          enable: 0,
-          steps: const [],
-          configType: source.configType,
-          format: source.configFormat,
-        );
-      }
-      return AdScenarioPlan(
-        key: key,
-        enable: source.enable,
-        steps: welcomeBack.steps,
-        resumeMode: source.enable,
-        configType: source.configType,
-        format: source.configFormat,
-      );
-    }
-
-    // Parser đã hiểu `enable`; tầng này chỉ chuyển nhánh thành placement/ID.
-    final branches = source.selectedBranches;
-    final steps = <AdScenarioStep>[];
-    for (final branch in branches) {
-      final unit = source.unit(branch);
-      if (unit == null) continue;
-      final type = _typeForBranch(branch);
-      final ids = <String>[];
-      if (unit.ids.isNotEmpty) {
-        ids.addAll(unit.ids);
-      } else {
-        for (final name in unit.names) {
-          try {
-            ids.addAll(resolveAdUnitIds(name, type));
-          } catch (error) {
-            throw FormatException(
-              '$key.$branch could not resolve ad unit $name: $error',
-            );
-          }
-        }
-      }
-      if (ids.every((id) => id.trim().isEmpty)) {
-        throw FormatException('$key.$branch has no resolved ad unit IDs');
-      }
-      final template = type == AdType.native
-          ? _nativeFactoryIdFor(source, branch)
-          : null;
-      steps.add(
-        AdScenarioStep(
-          branch: branch,
-          placement: AdPlacement(
-            key: '$key.$branch',
-            type: type,
-            nativeFactoryId: template,
-            nativeStyle: type == AdType.native
-                ? source.nativeStyle ?? script.factoryStyles[template]
-                : null,
-          ),
-          ids: List.unmodifiable(ids.where((id) => id.trim().isNotEmpty)),
-          refreshRate: type == AdType.native || type == AdType.banner
-              ? source.refreshRate
-              : null,
-          waitTime: source.waitTime,
-          stepCount: type == AdType.interstitial ? source.stepCount : null,
-          collapseClickCounts:
-              type == AdType.native &&
-                  ((source.configType == AdConfigType.banner &&
-                          (source.configFormat == AdConfigFormat.native ||
-                              source.configFormat ==
-                                  AdConfigFormat.nativeCollapsible)) ||
-                      NativeAdTemplate.forFactory(template).isCollapsible)
-              ? source.collapseClickCounts
-              : const <int>{},
-        ),
-      );
-    }
-    return AdScenarioPlan(
+    final option = _templateOption(source, template);
+    final steps = <AdScenarioStep>[
+      for (final branch in source.selectedBranches)
+        if (source.unit(branch) case final unit?)
+          _step(source, branch, unit.ids, unit.names, option),
+    ];
+    return AdScenarioPlan._(
       key: key,
-      enable: source.enable,
+      enable: true,
       steps: List.unmodifiable(steps),
-      resumeMode: key == 'on_resume' ? source.enable : null,
       configType: source.configType,
       format: source.configFormat,
+      stepCount: source.stepCount,
+      fallback: source.fallback,
+      customUi: source.customUi,
     );
   }
 
-  String _nativeFactoryIdFor(AdScriptPlacement source, String branch) {
+  /// Phần tử `templates` ứng với [template]; null = dùng template chính.
+  AdScriptTemplateOption? _templateOption(
+    AdScriptPlacement source,
+    String? template,
+  ) {
+    if (template == null) return null;
+    for (final option in source.templates) {
+      if (option.name == template || option.description == template) {
+        return identical(option, source.templates.first) ? null : option;
+      }
+    }
+    if (_invalidKeysLogged.add('${source.key}@$template')) {
+      logAdScriptError(
+        source.key,
+        'template $template is not in its templates list',
+        action: 'main template used',
+      );
+    }
+    return null;
+  }
+
+  AdScenarioStep _step(
+    AdScriptPlacement source,
+    String branch,
+    List<String> unitIds,
+    List<String> names, [
+    AdScriptTemplateOption? option,
+  ]) {
+    final key = source.key;
+    final type = _typeForBranch(branch);
+    final ids = <String>[...unitIds];
+    if (ids.isEmpty) {
+      for (final name in names) {
+        try {
+          ids.addAll(resolveAdUnitIds(name, type));
+        } catch (error) {
+          throw FormatException(
+            '$key.$branch could not resolve ad unit $name: $error',
+          );
+        }
+      }
+    }
+    final usable = ids.where((id) => id.trim().isNotEmpty).toList();
+    if (usable.isEmpty) {
+      throw FormatException('$key.$branch has no resolved ad unit IDs');
+    }
+    final isNative = type == AdType.native;
+    final variant = isNative ? option : null;
+    return AdScenarioStep(
+      branch: branch,
+      placement: AdPlacement(
+        key: variant == null ? '$key.$branch' : '$key.$branch@${variant.name}',
+        type: type,
+        nativeFactoryId: isNative
+            ? variant?.factoryId ?? _nativeFactoryIdFor(source)
+            : null,
+        nativeStyle: isNative
+            ? (variant == null ? source.nativeStyle : variant.style)
+            : null,
+      ),
+      ids: List.unmodifiable(usable),
+      refreshRate: type == AdType.native || type == AdType.banner
+          ? source.refreshRate
+          : null,
+      waitTime: source.waitTime,
+      stepCount: type == AdType.interstitial ? source.stepCount : null,
+      collapseClickCounts:
+          type == AdType.native &&
+              source.configFormat == AdConfigFormat.nativeAsBannerCollap
+          ? source.collapseClickCounts
+          : const <int>{},
+      collapsiblePosition: source.collapsiblePosition,
+    );
+  }
+
+  /// Template của placement, hoặc mặc định theo ad type khi JSON không có.
+  String _nativeFactoryIdFor(AdScriptPlacement source) {
     if (source.nativeTemplate?.isNotEmpty == true) {
       return source.nativeTemplate!;
     }
-    if (branch == 'native_inter' ||
-        source.key == AdScenarioKeys.nativeFullOnboarding) {
-      return NativeAdFactoryDefaults.fullScreen.factoryId;
+    return switch (source.configFormat) {
+      AdConfigFormat.nativeAsInter || AdConfigFormat.interThenNative =>
+        NativeAdFactoryDefaults.fullScreen.factoryId,
+      AdConfigFormat.nativeAsBanner => bannerNativeFactoryId,
+      AdConfigFormat.nativeAsBannerCollap => expandedCollapseFactoryId,
+      _ when source.configType == AdConfigType.onboarding =>
+        NativeAdFactoryDefaults.fullScreen.factoryId,
+      _ => NativeAdFactoryDefaults.native.factoryId,
+    };
+  }
+
+  /// Plan 1 Interstitial hiện bù ở placement [key] khi Splash không hiện được
+  /// quảng cáo (`settings.splash_fallback`).
+  ///
+  /// Dùng `ad_ids.inter` của placement kể cả khi placement đang tắt. Plan rỗng
+  /// (và log lỗi) nếu [key] không nằm trong `splash_fallback`, hoặc `ad_type`
+  /// của placement không có Interstitial (vd `native_as_inter`), hoặc thiếu ID.
+  AdScenarioPlan resolveSplashFallback(String key) {
+    final source = script[key];
+    if (script.scenario == AdScriptScenario.off ||
+        !script.settings.splashFallback.contains(key)) {
+      return AdScenarioPlan._disabled(key, source);
     }
-    if (source.configType == AdConfigType.banner &&
-        source.configFormat == AdConfigFormat.nativeCollapsible) {
-      return expandedCollapseFactoryId;
+    try {
+      if (source == null) {
+        throw const FormatException('splash_fallback placement is missing');
+      }
+      if (source.configType != AdConfigType.inter) {
+        throw FormatException(
+          'splash_fallback needs a placement of type inter, '
+          'got ${source.configType?.key}',
+        );
+      }
+      final format = source.configFormat;
+      if (format == null || !format.unitKinds.contains(AdUnitKind.inter)) {
+        throw FormatException(
+          'splash_fallback needs an ad_type with an interstitial, '
+          'got ${format?.key}',
+        );
+      }
+      final ids = source.adIds[AdUnitKind.inter] ?? const <String>[];
+      if (ids.isEmpty && !script.useTestIds) {
+        throw const FormatException('splash_fallback needs ad_ids.inter');
+      }
+      final step = script.useTestIds
+          ? _step(source, 'inter', const [], [key])
+          : _step(source, 'inter', ids, const []);
+      return AdScenarioPlan._(
+        key: key,
+        enable: true,
+        steps: [step],
+        configType: AdConfigType.inter,
+        format: AdConfigFormat.inter,
+        stepCount: 1,
+        fallback: AdFallbackMode.showAvailable,
+        customUi: false,
+      );
+    } on FormatException catch (error) {
+      if (_invalidKeysLogged.add('splash_fallback:$key')) {
+        logAdScriptError(key, error.message, action: 'splash fallback skipped');
+      }
+      return AdScenarioPlan._disabled(key, source);
     }
-    return bannerNativeFactoryId;
   }
 
   /// Gom ID của các bước hợp lệ để truyền vào [CoreAds.initialize].
   AdUnitIds buildAdUnitIds() {
     final values = <AdPlacement, AdUnitId>{};
-    for (final key in script.placements.keys) {
-      for (final step in resolve(key).steps) {
+    void add(AdScenarioPlan plan) {
+      for (final step in plan.steps) {
         if (step.ids.isEmpty) continue;
         values[step.placement] = step.ids.length == 1
             ? AdUnitId.single(step.ids.first)
             : AdUnitId.waterfall(step.ids);
       }
     }
+
+    for (final entry in script.placements.entries) {
+      add(resolve(entry.key));
+      for (final option in entry.value.templates.skip(1)) {
+        add(resolve(entry.key, template: option.name));
+      }
+    }
+    for (final key in script.settings.splashFallback) {
+      add(resolveSplashFallback(key));
+    }
     return AdUnitIds.typed(values);
   }
 
   /// Tải song song các bước được bật của key; không tăng bộ đếm `step`.
-  /// [onlyType] chỉ tải một định dạng, ví dụ native trong kịch bản inter + native.
+  /// [onlyType] chỉ tải một định dạng, ví dụ native trong luồng inter + native.
   Future<Map<AdPlacement, AdResult<void>>> preload(
     String key, {
     AdType? onlyType,
+    String? template,
   }) async {
-    if (script.scenario == AdScriptScenario.off) {
-      return <AdPlacement, AdResult<void>>{};
-    }
-    final plan = resolve(key);
+    final plan = resolve(key, template: template);
     if (!plan.isEnabled ||
-        key == AdScenarioKeys.nativeFullOnboarding &&
+        plan.configType == AdConfigType.onboarding &&
             (script[key]?.pages.isEmpty ?? true)) {
       return <AdPlacement, AdResult<void>>{};
     }
@@ -231,11 +298,32 @@ final class AdScenarioCoordinator {
     return Map.fromEntries(entries);
   }
 
-  /// Tăng số lần gọi logic của inter và chỉ thử hiện ở nhịp `step_count`.
+  /// Ghi 1 lần app gọi placement [key] và cho biết lần này có tới nhịp
+  /// `step` không ("cứ n lần gọi mới hiện 1 lần").
   ///
-  /// Mỗi placement có bộ đếm riêng. Dùng chung [AdInterstitialCallCounter]
-  /// để giữ số đếm khi cập nhật script. Lần chưa đến nhịp trả
-  /// `step_count_skipped`; lần đến nhịp trả kết quả show thực tế.
+  /// Chỉ placement `type: inter` có nhịp; loại khác luôn trả true và không
+  /// đếm. Mỗi placement có bộ đếm riêng, giữ qua các lần cập nhật script.
+  bool takeStep(String key) {
+    final source = script[key];
+    if (source == null || source.configType != AdConfigType.inter) {
+      return true;
+    }
+    return _callCounter.record(key) % source.stepCount == 0;
+  }
+
+  /// Trả lại lượt đếm của lần gọi [key] vừa tới nhịp nhưng ad không hiện
+  /// (bị chặn khoảng cách, không tải được), để lần gọi sau thử lại.
+  void undoStep(String key) {
+    if (script[key]?.configType == AdConfigType.inter) {
+      _callCounter.undo(key);
+    }
+  }
+
+  /// Đếm nhịp `step` của [key] rồi hiện bước inter của nó.
+  ///
+  /// Lần chưa đến nhịp trả `step_count_skipped`; lần đến nhịp trả kết quả
+  /// show thực tế (show lỗi thì lượt đếm được trả lại). Không kiểm `inter_gap_ms` trước và không mở native tiếp
+  /// theo; luồng đầy đủ nằm ở `AdScenarioController.showFullscreenAds`.
   /// [onBeforeShow] chỉ chạy khi ad sẵn sàng và sắp được show.
   /// [onShown] chỉ áp dụng cho lần show này khi SDK xác nhận ad đã hiện.
   /// [onShowStarted] chạy ngay sau khi gửi lệnh show, không đợi ad đóng.
@@ -246,137 +334,203 @@ final class AdScenarioCoordinator {
     void Function()? onShown,
     void Function(AdPlacement placement)? onShowStarted,
     Future<void> Function(AdPlacement placement)? onBeforeShow,
-  }) async {
+  }) {
     final step = resolve(key).interstitial;
-    if (step != null) {
-      final count = _callCounter.record(step.placement.key);
-      final stepCount = step.stepCount ?? 1;
-      if (count % stepCount != 0) {
-        return AdResult.failure(
+    if (step == null) {
+      return Future.value(
+        const AdResult.failure(
           AdFailure(
-            code: 'step_count_skipped',
-            message: 'Interstitial skipped at call $count of $stepCount.',
+            code: 'no_interstitial_step',
+            message: 'This ad scenario has no interstitial step.',
           ),
-        );
-      }
-      if (loadIfNeeded && !CoreAds.canShow(step.placement)) {
-        final loadResult = await (loadAd ?? CoreAds.load)(step.placement);
-        if (loadResult.isFailure) return loadResult;
-      }
-      if (onBeforeShow != null) await onBeforeShow(step.placement);
-      final showing = CoreAds.showInterstitial(
-        step.placement,
-        onShown: onShown,
+        ),
       );
-      onShowStarted?.call(step.placement);
-      return showing;
     }
-    return const AdResult.failure(
+    if (!takeStep(key)) return Future.value(stepSkipped(key));
+    return showInterstitialStep(
+      step,
+      loadIfNeeded: loadIfNeeded,
+      loadAd: loadAd,
+      onShown: onShown,
+      onShowStarted: onShowStarted,
+      onBeforeShow: onBeforeShow,
+    ).then((result) {
+      if (result.isFailure) undoStep(key);
+      return result;
+    });
+  }
+
+  /// Kết quả của 1 lần gọi chưa tới nhịp `step`.
+  AdResult<void> stepSkipped(String key) {
+    final count = _callCounter.countFor(key);
+    final stepCount = script[key]?.stepCount ?? 1;
+    return AdResult.failure(
       AdFailure(
-        code: 'no_interstitial_step',
-        message: 'This ad scenario has no interstitial step.',
+        code: 'step_count_skipped',
+        message: '$key skipped at call $count of every $stepCount.',
       ),
     );
   }
+
+  /// Hiện 1 bước inter đã resolve sẵn, không đếm nhịp `step`.
+  Future<AdResult<void>> showInterstitialStep(
+    AdScenarioStep step, {
+    bool loadIfNeeded = false,
+    Future<AdResult<void>> Function(AdPlacement placement)? loadAd,
+    void Function()? onShown,
+    void Function(AdPlacement placement)? onShowStarted,
+    Future<void> Function(AdPlacement placement)? onBeforeShow,
+  }) async {
+    if (loadIfNeeded && !CoreAds.canShow(step.placement)) {
+      final loadResult = await (loadAd ?? CoreAds.load)(step.placement);
+      if (loadResult.isFailure) return loadResult;
+    }
+    if (onBeforeShow != null) await onBeforeShow(step.placement);
+    final showing = CoreAds.showInterstitial(step.placement, onShown: onShown);
+    onShowStarted?.call(step.placement);
+    return showing;
+  }
 }
 
-/// Giữ số lần gọi inter riêng theo placement trong một phiên app.
+/// Giữ số lần app gọi từng placement inter trong một phiên app.
 final class AdInterstitialCallCounter {
   final Map<String, int> _counts = <String, int>{};
 
-  int record(String placementKey) =>
-      _counts.update(placementKey, (count) => count + 1, ifAbsent: () => 1);
+  int record(String key) =>
+      _counts.update(key, (count) => count + 1, ifAbsent: () => 1);
 
-  int countFor(String placementKey) => _counts[placementKey] ?? 0;
+  int countFor(String key) => _counts[key] ?? 0;
+
+  /// Bỏ 1 lần gọi vừa ghi của [key].
+  void undo(String key) {
+    final count = _counts[key];
+    if (count == null) return;
+    if (count <= 1) {
+      _counts.remove(key);
+    } else {
+      _counts[key] = count - 1;
+    }
+  }
 }
 
-/// Kế hoạch của một key logic sau khi giải quyết các nhánh quảng cáo.
+/// Kế hoạch của một placement sau khi giải quyết các nhánh quảng cáo.
 ///
 /// Plan có thể có nhiều bước, ví dụ inter rồi native toàn màn hình, hoặc
-/// không có bước nào khi key bị tắt/sai. `on_resume` mang [resumeMode] và
-/// dùng các bước của `inter_welcome_back` khi format là `welcome_back`.
+/// không có bước nào khi placement tắt/sai.
 final class AdScenarioPlan {
-  const AdScenarioPlan({
+  const AdScenarioPlan._({
     required this.key,
     required this.enable,
     required this.steps,
-    this.resumeMode,
+    required this.stepCount,
+    required this.fallback,
+    required this.customUi,
     this.configType,
     this.format,
   });
 
+  factory AdScenarioPlan._disabled(String key, AdScriptPlacement? source) =>
+      AdScenarioPlan._(
+        key: key,
+        enable: false,
+        steps: const [],
+        stepCount: source?.stepCount ?? 1,
+        fallback: source?.fallback ?? AdFallbackMode.showAvailable,
+        customUi: source?.customUi ?? false,
+        configType: source?.configType,
+        format: source?.configFormat,
+      );
+
   final String key;
-  final int enable;
+
+  /// `enable` của placement ở bộ đang chạy.
+  final bool enable;
   final List<AdScenarioStep> steps;
 
-  /// `1` chọn on-resume; `2` chọn luồng welcome-back.
-  final int? resumeMode;
+  /// `type` của placement.
   final AdConfigType? configType;
+
+  /// `ad_type` của placement.
   final AdConfigFormat? format;
-  bool get isEnabled => steps.isNotEmpty || resumeMode != null;
 
-  /// Cách dựng ad inline theo chế độ banner hoặc native collapse.
+  /// `step`: cứ n lần gọi mới hiện 1 lần (placement type inter).
+  final int stepCount;
+
+  /// `fallback` của luồng Interstitial → Native full.
+  final AdFallbackMode fallback;
+
+  /// `custom_ui` của placement resume: app dùng màn Welcome Back riêng.
+  final bool customUi;
+
+  bool get isEnabled => enable && steps.isNotEmpty;
+
+  /// Luồng toàn màn hình kiểu Inter (inter, native_as_inter,
+  /// inter_then_native): bị `inter_gap_ms` chặn và tính như 1 lần Inter.
+  bool get isInterLike => format?.isInterLike ?? false;
+
+  /// Placement đại diện cho luồng khi kiểm và ghi khoảng cách giữa các quảng
+  /// cáo toàn màn hình: `<key>.inter` cho luồng kiểu Inter (trùng bước inter
+  /// nếu có, để `inter_gap_ignore` áp đúng), bước App Open cho `aoa`.
+  AdPlacement? get gapPlacement {
+    if (isInterLike) {
+      return interstitial?.placement ??
+          AdPlacement(key: '$key.inter', type: AdType.interstitial);
+    }
+    return appOpen?.placement;
+  }
+
+  /// Cách dựng ad trong màn hình với placement type banner; null với các
+  /// loại khác.
   AdInlineMode? get inlineMode {
-    if (enable == 0) return null;
-    if (configType == AdConfigType.banner) {
-      return switch (format) {
-        AdConfigFormat.banner => AdInlineMode.banner,
-        AdConfigFormat.bannerCollapsible => AdInlineMode.adMobCollapsibleBanner,
-        AdConfigFormat.native => AdInlineMode.native,
-        AdConfigFormat.nativeCollapsible => AdInlineMode.collapsibleNative,
-        _ => null,
-      };
-    }
-    if (configType == AdConfigType.native && native != null) {
-      return NativeAdTemplate.forFactory(
-            native!.placement.nativeFactoryId,
-          ).isCollapsible
-          ? AdInlineMode.collapsibleNative
-          : null;
-    }
-    return null;
+    if (!enable || configType != AdConfigType.banner) return null;
+    return switch (format) {
+      AdConfigFormat.banner => AdInlineMode.banner,
+      AdConfigFormat.bannerCollapsible => AdInlineMode.adMobCollapsibleBanner,
+      AdConfigFormat.nativeAsBanner => AdInlineMode.native,
+      AdConfigFormat.nativeAsBannerCollap => AdInlineMode.collapsibleNative,
+      _ => null,
+    };
   }
 
-  AdScenarioStep? get interstitial {
-    for (final step in steps) {
-      if (step.placement.type == AdType.interstitial) return step;
-    }
-    return null;
-  }
+  /// `collapsible_position` của placement đang bật có thu gọn: hướng neo của
+  /// collapsible banner AdMob (`banner_collapsible`) hoặc mép mà native thu gọn
+  /// bám vào (`native_as_banner_collap`). [AdCollapsiblePosition.top]: app đặt
+  /// slot ở đầu màn; [AdCollapsiblePosition.bottom]: ở chân màn. Null với ad
+  /// type khác hoặc khi tắt: app đặt slot theo thiết kế màn.
+  AdCollapsiblePosition? get collapsiblePosition => switch (inlineMode) {
+    AdInlineMode.collapsibleNative => native?.collapsiblePosition,
+    AdInlineMode.adMobCollapsibleBanner => banner?.collapsiblePosition,
+    _ => null,
+  };
 
-  AdScenarioStep? get native {
-    for (final step in steps) {
-      if (step.placement.type == AdType.native) return step;
-    }
-    return null;
-  }
+  AdScenarioStep? get interstitial => _first(AdType.interstitial);
+  AdScenarioStep? get native => _first(AdType.native);
+  AdScenarioStep? get banner => _first(AdType.banner);
+  AdScenarioStep? get appOpen => _first(AdType.appOpen);
 
-  AdScenarioStep? get collapsedNative {
+  AdScenarioStep? _first(AdType type) {
     for (final step in steps) {
-      if (step.branch == 'native_small') return step;
-    }
-    return null;
-  }
-
-  AdScenarioStep? get banner {
-    for (final step in steps) {
-      if (step.placement.type == AdType.banner) return step;
-    }
-    return null;
-  }
-
-  AdScenarioStep? nativeForIntro(int screen) {
-    for (final step in steps) {
-      if (step.branch == 'native_onboarding$screen') {
-        return step;
-      }
+      if (step.placement.type == type) return step;
     }
     return null;
   }
 }
 
 /// Các kiểu hiển thị tại một vị trí ad nằm trong màn hình app.
-enum AdInlineMode { banner, adMobCollapsibleBanner, native, collapsibleNative }
+enum AdInlineMode {
+  /// `banner`: banner thường.
+  banner,
+
+  /// `banner_collapsible`: collapsible banner của AdMob, neo theo
+  /// `collapsible_position`.
+  adMobCollapsibleBanner,
+
+  /// `native_as_banner`: native nhỏ ở ô banner.
+  native,
+
+  /// `native_as_banner_collap`: native mở rộng, thu gọn về native nhỏ.
+  collapsibleNative,
+}
 
 /// Một bước ad cụ thể: placement, ID ứng viên và chính sách hiển thị đi kèm.
 final class AdScenarioStep {
@@ -388,6 +542,7 @@ final class AdScenarioStep {
     this.refreshRate,
     this.waitTime,
     this.stepCount,
+    this.collapsiblePosition = AdCollapsiblePosition.bottom,
   });
 
   final String branch;
@@ -397,15 +552,21 @@ final class AdScenarioStep {
   final Duration? waitTime;
   final int? stepCount;
   final Set<int> collapseClickCounts;
+
+  /// `collapsible_position` của placement (chỉ có nghĩa với
+  /// `banner_collapsible` và `native_as_banner_collap`). `CoreAdSlot` dùng để
+  /// căn phần thu gọn; app đọc qua [AdScenarioPlan.collapsiblePosition] để đặt
+  /// slot.
+  final AdCollapsiblePosition collapsiblePosition;
 }
 
 /// Xác định định dạng ad từ tên nhánh đã được chọn trong script.
 AdType _typeForBranch(String branch) {
   if (branch == 'app_open') return AdType.appOpen;
+  if (branch == 'reward_inter') return AdType.rewardedInterstitial;
+  if (branch == 'reward') return AdType.rewarded;
   if (branch.startsWith('inter')) return AdType.interstitial;
   if (branch.startsWith('banner')) return AdType.banner;
   if (branch.startsWith('native')) return AdType.native;
-  if (branch == 'reward_inter') return AdType.rewardedInterstitial;
-  if (branch == 'reward') return AdType.rewarded;
   throw FormatException('Unknown ad unit branch: $branch');
 }

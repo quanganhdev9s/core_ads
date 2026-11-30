@@ -77,6 +77,8 @@ final class NativeAdStyle {
       }
     }
     if let padding = number(NativeAdStyleKeys.cardPaddingDp) {
+      // Even with `card_padding_dp: 0`, assets stay inside the ad view frame.
+      let padding = max(padding, NativeAdDesign.assetEdgeInset)
       for constraint in root.constraints {
         guard let child = constraint.firstItem as? UIView,
           let parent = constraint.secondItem as? UIView,

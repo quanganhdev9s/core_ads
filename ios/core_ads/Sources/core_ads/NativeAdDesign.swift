@@ -26,6 +26,14 @@ enum NativeAdDesign {
   static let ctaPaddingHorizontal: CGFloat = 16
   static let mediaRadius: CGFloat = 8
 
+  /// Smallest gap between an asset view and the native ad view edge: one pixel.
+  /// The AdMob validator checks each asset frame (in ad view coordinates)
+  /// against the ad view frame converted to the window. While a Flutter route
+  /// transition moves the platform view, that converted width can come out one
+  /// ulp short (401.99999999999994 for 402), so an asset flush with the edge is
+  /// reported as "Advertiser assets outside native ad view".
+  static var assetEdgeInset: CGFloat { 1 / UIScreen.main.scale }
+
   static func card(_ view: UIView, dark: Bool = false, fullScreen: Bool = false) {
     view.backgroundColor = dark ? darkBackground : background
     view.layer.cornerRadius = fullScreen ? 0 : cardRadius

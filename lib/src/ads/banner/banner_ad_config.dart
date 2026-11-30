@@ -21,6 +21,21 @@ enum BannerAdSize {
   anchoredAdaptive,
 }
 
+/// `collapsible_position` của `banner_collapsible` và `native_as_banner_collap`:
+/// lúc thu gọn, banner / native nhỏ nằm ở mép nào của khung lúc mở rộng. App
+/// đặt slot ở cùng phía màn hình để phần mở rộng bung về giữa màn. Với
+/// collapsible banner của AdMob, đây là hướng neo gửi trong request.
+enum AdCollapsiblePosition {
+  /// Thu gọn về mép dưới; slot ở chân màn hình.
+  bottom('bottom'),
+
+  /// Thu gọn về mép trên; slot ở đầu màn hình.
+  top('top');
+
+  const AdCollapsiblePosition(this.key);
+  final String key;
+}
+
 /// Banner ad rendering configuration for one placement.
 class BannerAdConfig {
   /// Creates banner ad configuration.
@@ -29,6 +44,7 @@ class BannerAdConfig {
     this.width,
     this.height,
     this.collapsible = false,
+    this.collapsiblePosition = AdCollapsiblePosition.bottom,
   });
 
   /// Creates a standard 320x50 banner config.
@@ -66,16 +82,21 @@ class BannerAdConfig {
       width: width,
       height: height,
       collapsible: collapsible,
+      collapsiblePosition: collapsiblePosition,
     );
   }
 
-  BannerAdConfig withCollapsible(bool enabled) => BannerAdConfig(
+  BannerAdConfig withCollapsible(
+    bool enabled, {
+    AdCollapsiblePosition? position,
+  }) => BannerAdConfig(
     size: enabled && size == BannerAdSize.banner
         ? BannerAdSize.anchoredAdaptive
         : size,
     width: width,
     height: height,
     collapsible: enabled,
+    collapsiblePosition: position ?? collapsiblePosition,
   );
 
   /// Fixed banner size used by the ad network.
@@ -87,8 +108,11 @@ class BannerAdConfig {
   /// Optional widget height override used by loading/error placeholders.
   final double? height;
 
-  /// Gửi yêu cầu banner AdMob dạng collapsible (neo phía dưới).
+  /// Gửi yêu cầu banner AdMob dạng collapsible.
   final bool collapsible;
+
+  /// Phía neo của collapsible banner; phần mở rộng bung về giữa màn hình.
+  final AdCollapsiblePosition collapsiblePosition;
 
   /// Default logical width for the configured fixed size.
   double get defaultWidth {
@@ -147,9 +171,11 @@ class BannerAdConfig {
             other.size == size &&
             other.width == width &&
             other.height == height &&
-            other.collapsible == collapsible;
+            other.collapsible == collapsible &&
+            other.collapsiblePosition == collapsiblePosition;
   }
 
   @override
-  int get hashCode => Object.hash(size, width, height, collapsible);
+  int get hashCode =>
+      Object.hash(size, width, height, collapsible, collapsiblePosition);
 }

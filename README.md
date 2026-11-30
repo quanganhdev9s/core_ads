@@ -144,123 +144,325 @@ real app IDs from AdMob.
 
 The host app fetches and activates Firebase Remote Config, then passes the JSON
 value (for example, `ad_config`) to the package. `core_ads` does not own a
-Firebase project or fetch interval.
+Firebase project or fetch interval. The JSON follows the ad config document
+exported from the web tool (`version: 1`); `test/fixtures/ad_config_v111.json`
+is a real example. What the host app must build around the package (screens,
+call sites, user flags, resume) is listed in
+[APP_INTEGRATION.md](APP_INTEGRATION.md).
 
 ```dart
+final scenario = AdScript.selectScenario(
+  remoteConfigJson,
+  isPremium: user.isPremium,
+  isMarketingUser: adjustAttribution.isPaid, // unknown source -> false
+  isTestDevice: isTestAdDevice,
+);
 final ads = AdScenarioController(
-  initialScript: AdScript.parse(
-    bundledFallbackJson,
-    scenario: appSelectedScenario, // full, basic, or off
-  ),
-  resolveAdUnitIds: (name, type) => appAdUnitIds[name] ?? const [],
+  initialScript: AdScript.parse(bundledFallbackJson, scenario: scenario),
+  resolveAdUnitIds: (name, type) => googleTestIds[type]!, // only with useTestIds
   buildAdsConfig: (ids) => AdsConfig(
     environment: AdsEnvironment.production,
     adUnitIds: ids,
   ),
 );
-await ads.applyRemoteJson(
-  remoteConfigJson,
-  scenario: appSelectedScenario,
-); // Keeps fallback on parse failure.
+await ads.applyRemoteJson(remoteConfigJson, scenario: scenario);
+// Keeps the fallback script on a file-level parse failure.
 await ads.initialize();
 
 // At a screen's inline ad location:
 CoreAdSlot(controller: ads, placementKey: 'banner_home');
 
-// Optional preload; disabled keys return an empty result map.
+// Optional preload; disabled placements return an empty result map.
 await ads.preloadNative('native_language');
-await ads.preloadScenario('inter_home');
+await ads.preloadScenario('inter_main');
 
-// At the app-defined moment for a full-screen scenario:
+// At the app-defined moment for a full-screen placement:
 final result = await ads.showFullscreenAds(
   context,
-  'inter_home',
+  'inter_main',
   loading: const Center(child: CircularProgressIndicator()),
   preloadNextAd: true, // Default: load the following native while inter shows.
 );
 // Continue product navigation after the ad sequence finishes.
 ```
 
-The app-provided `loading` widget fills a temporary route while an interstitial
-or app-open ad is loading and starting to show. It also replaces the loading
-placeholder inside a full-screen native ad. The temporary route closes when
-the SDK reports that the fullscreen ad is shown, or when loading/showing fails.
-An already ready ad shows without it.
-Set `preloadNextAd: false` to wait until the preceding fullscreen ad closes
-before loading the following native ad.
-Call `preloadScenario(key)` to load every enabled step of a key, or
-`preloadNative(key)` to load only its enabled native steps. Both return a map of
-placement to load result and leave the interstitial `step` counter unchanged.
-
-Config v2 is the supported Remote Config schema. The JSON must contain
-`ad_placements`, grouped under `full` and `basic`. The app interprets
-`ad_settings.ads_profile` and passes `AdScriptScenario.full`, `.basic`, or `.off`
-to the parser. The package does not inspect user attribution, test-device, or
-premium state. Placement key prefixes identify the ad group; `format` chooses
-its display mode. A placement
-present in the selected group is enabled unless `enable` is `false`. Native page
-selection lives in the separate `pages` value (or the JSON's top-level
-`pages` object). `open_ad_on_clicks` is a list of collapse-button tap counts.
-A v1 JSON without `ad_placements` is rejected with `FormatException`.
+### File structure
 
 ```json
 {
-  "ad_settings": {"ads_profile": 2, "full_inter_gap_ms": 10000},
-  "ad_placements": {
-    "full": {"banner_home": {"format": "native_collapsible", "enable": true, "template": "Collap1"}},
-    "basic": {"banner_home": {"format": "banner", "enable": true}}
+  "config_version": "111",
+  "version": 1,
+  "ads_profile": 2,
+  "settings": {"splash_timeout_ms": 10000, "splash_fallback": ["inter_language"]},
+  "profiles": {
+    "full": {
+      "settings": {"inter_gap_ms": 20000, "inter_gap_ignore": ["ads_splash"]},
+      "placements": {
+        "banner_home": {
+          "type": "banner",
+          "ad_type": "native_as_banner_collap",
+          "enable": true,
+          "ad_ids": {"native": ["ca-app-pub-…/1", "ca-app-pub-…/2"]},
+          "template": "collap1_custom",
+          "open_ad_on_clicks": [2]
+        }
+      }
+    },
+    "basic": {"settings": {}, "placements": {"banner_home": {"type": "banner", "ad_type": "banner", "enable": false, "ad_ids": {"banner": ["ca-app-pub-…/3"]}}}}
   },
-  "pages": {"native_onboarding": [1]},
-  "ad_templates": {}
+  "templates": {"collap1_custom": {"base": "Collap1", "cta_bg": "#F393D7"}}
 }
 ```
 
-The key groups are `ads_*` (splash), `inter_*`, `banner_*`, `native_*`,
-`reward_*`, `reward_inter_*`, and `on_resume`. `reward_inter_*` is checked
-before `reward_*`. Splash supports `aoa`, `inter`, and
-`inter_then_native_full`; inter supports `inter`, `native_full`, and
-`inter_then_native_full`; banner supports `banner`, `banner_collapsible`,
-`native`, and `native_collapsible`; `on_resume` supports `aoa` and
-`welcome_back`. Native and reward placements do not use `format`.
-For `on_resume.format = "welcome_back"`, configure an enabled
-`inter_welcome_back` placement with `format = "inter_then_native_full"`.
-Calling `showFullscreenAds(context, 'on_resume')` uses the same interstitial
-and full-screen native placements, IDs, `step`, `wait_ms`, and `template` as
-`inter_welcome_back`. Its native ad unit is `native_inter_welcome_back`.
-If that placement is missing, disabled, or uses another format, `on_resume`
-is disabled. With `format = "aoa"`, it uses the `on_resume` app-open ad unit.
-Omitted formats default to `inter`, `banner`, or `aoa` for the corresponding
-key group. Invalid formats disable only that placement. `AdConfigType` is
-inferred internally from the key; `AdConfigFormat` and `AdConfigTemplate`
-represent the format and template values. Template `Collap1` resolves to
-factory `Collap1Expanded`, which is paired with `Collap1Collapsed` for the
-same loaded ad. The parser checks `ad_templates` by each placement's `template`
-name before falling back to a built-in template. A new name resolves to its
-`base` factory; an entry named like a built-in template updates that factory's
-style without changing its layout. Built-in entries may omit `base` or name
-themselves as `base`.
-The valid color, size, corner, stroke, and padding fields override only those
-properties in the Android/iOS native view; omitted or malformed fields keep
-the base layout's values. Numeric fields outside their supported range are
-clamped. An invalid child-template field keeps the valid value inherited from
-its base. For example, `native_setting.template = "setting_card_amber"` uses the
-`Big2` layout and its configured `cta_bg` color. `card_stroke_dp` alone changes
-an existing border; `card_stroke` adds a border with width 1 when the base has
-none. `media_height_dp` does not apply to Full layouts. Custom styles are
-passed with the placement and reapplied when a collapsible native ad changes
-layout. `body_color` applies to the description text; the current layouts do
-not render a separate advertiser-name view. A custom `card_bg` on a Full layout also colors
-the Flutter background around the native view and the system bars.
+- `ads_profile` picks who uses FULL: `0` off, `1` everyone, `2` marketing
+  (Adjust) users only, `3` everyone except test devices. Premium users never
+  see ads. `AdScript.selectScenario` / `AdsProfile.scenarioFor` apply this
+  rule; the app supplies the premium, attribution and test-device flags.
+- Each profile is already merged (defaults + overrides). The parser reads only
+  `profiles.<selected>`; every placement exists in both profiles and a
+  placement that does not run has `enable: false`.
+- A placement's `type` decides where it sits (`splash`, `onboarding`, `inter`,
+  `banner`, `resume`, `native`, `reward`, `reward_inter`); `ad_type` decides
+  which ads show and in which flow. Placement names are free-form: the package
+  never infers behavior from a name.
+- `ad_ids` holds up to 3 IDs per unit type in priority order (waterfall).
+  `inter_then_native` has both `inter` and `native`.
+- `templates` at the root holds custom templates: a built-in `base` plus style
+  overrides. Built-in templates (`Big1`…`Big9`, `Small1`…`Small4`,
+  `Tiny1`/`Tiny2`, `Collap1`…`Collap3`, `Full1`…`Full5`) are not listed there.
+  Only these names are accepted in config; other SDK factories (`Small5`,
+  `Card1`, `LanguageStart1/2`) can still be used by widgets directly. An
+  unknown template name disables the placement; a known template outside the
+  `ad_type`'s group is dropped and the `ad_type`'s default template is used.
+  Both are logged as `[CORE_ADS][REMOTE_CONFIG_ERROR]`.
 
-For all `native_*` enable cases, see the
-[Vietnamese implementation note](NATIVE_AD_CASES.md).
+| `type` | Allowed `ad_type` | Keys read |
+|---|---|---|
+| `splash` | `aoa`, `inter`, `native_as_inter`, `inter_then_native` | `wait_ms`, `fallback` |
+| `onboarding` | `native` (Full template) | `pages`, `wait_ms` |
+| `inter` | `inter`, `native_as_inter`, `inter_then_native` | `step`, `wait_ms`, `fallback` |
+| `banner` | `banner`, `banner_collapsible`, `native_as_banner`, `native_as_banner_collap` | `refresh_ms`, `collapsible_position`, `open_ad_on_clicks` |
+| `resume` | `aoa`, `inter`, `native_as_inter`, `inter_then_native` | `custom_ui`, `wait_ms`, `fallback` |
+| `native` | `native` | `wait_ms` (Full template) |
+| `reward` / `reward_inter` | same as type | — |
 
-`CoreAdSlot` chooses the inline widget from the key group and `format`. A banner
-uses `AdsBanner`; `banner_collapsible` requests an AdMob collapsible banner;
-`native` uses `AdsNative`; `native_collapsible` and `Collap*` templates use
-`AdsCollapsibleNative`. A collapsible native keeps the loaded ad when its
-collapsed layout uses the same placement. The slot rebuilds after a successful
-script update. Fullscreen plans belong in `showFullscreenAds`.
+Templates must fit the ad type: `native_as_inter`, `inter_then_native` and
+`onboarding` use Full; `native_as_banner` uses Small/Tiny;
+`native_as_banner_collap` uses Collap; `native` uses Big/Small/Tiny/Full. A
+missing template falls back to `Big1`, `Full1`, `Small1` or `Collap1`
+respectively. `Collap1` resolves to factory `Collap1Expanded`, paired with
+`Collap1Collapsed` for the same loaded ad.
+
+A placement's `templates` list (one ad unit, a different layout per screen)
+is selected per screen with `CoreAdSlot(template: ...)` or
+`resolve(key, template: ...)`, by template name or `desc`; the app decides
+which screen uses which entry. The first entry is the main template. Other
+entries load under their own placement (`<key>.native@<template>`) because a
+native ad's layout is fixed when it loads.
+
+Custom template style fields override only those properties in the
+Android/iOS native view; omitted or malformed fields keep the base layout's
+values and numbers outside their range are clamped. `card_stroke_dp` alone
+changes an existing border; `card_stroke` adds a border with width 1 when the
+base has none. `media_height_dp` does not apply to Full layouts. A custom
+`card_bg` on a Full layout also colors the Flutter background around the
+native view and the system bars.
+
+### Validation
+
+Only file-level problems reject an update with `FormatException`: malformed
+JSON, a `version` other than 1, missing `profiles` or the selected profile,
+or an `ads_profile` outside 0–3. The previous script stays active.
+
+Anything else is logged as `[CORE_ADS][REMOTE_CONFIG_ERROR]` and handled
+locally: a placement with an unknown `type`/`ad_type`, a disallowed pair, a
+non-boolean `enable`, an unknown or misfitting template, or an empty required
+`ad_ids` list is disabled on its own. An optional key of the wrong type uses
+its documented default; a number out of range is clamped (`refresh_ms`
+between 1 and 29999 becomes 30000).
+
+### Settings
+
+`AdScriptSettings` exposes the shared `settings` with documented defaults:
+`splashTimeout`, `splashFallback`, `languageNextStyle`, `languageNextDelay`,
+`languageShowLoading`, `onboardingSwipe`, `onboardingFullCloseButton`, and
+`onboardingPage(page)` which merges `onboarding_pages` overrides over the common
+onboarding settings. The package only parses these values; the app renders the
+Splash, Language and Onboarding screens.
+
+`AdProfileSettings` (`script.profileSettings`) holds the selected profile's
+gaps, applied to `CoreAds` on initialize/update: `inter_gap_ms` (default
+10000), `open_gap_ms` (default 10000), `open_inter_gap_ms` (default 0, both
+directions) and `inter_gap_ignore`. All times are in milliseconds.
+
+### Splash
+
+Call `showSplashAds(context, 'ads_splash', loading: ..., readyTimeout: ...)`
+from the Splash screen. It runs the flow like `showFullscreenAds`.
+`splash_timeout_ms` belongs to the app's Splash screen, so the package does not
+apply it: the app reads `script.settings.splashTimeout` and passes it (or the
+time left on Splash) as `readyTimeout`; past it the call returns without an
+ad. When the placement is enabled but no ad was shown it calls
+`markSplashAdMissed()`. The first time the app then
+calls `showFullscreenAds` with a placement listed in `settings.splash_fallback`,
+the package shows one interstitial from that placement's `ad_ids.inter`
+instead of its normal flow, even if the placement has `enable: false`. The
+`step` counter is not used for this show, and it happens at most once per
+`markSplashAdMissed`. Gaps still apply. A placement whose `ad_type` has
+no interstitial (for example `native_as_inter`) cannot compensate: the
+fallback is dropped with a `[CORE_ADS][REMOTE_CONFIG_ERROR]` log and the
+placement runs its normal flow.
+
+### Showing ads
+
+`showFullscreenAds(context, key)` runs the placement's whole flow. The app
+chooses when to call it and where to navigate after it returns. Each check
+below skips **the whole flow** (no interstitial and no native), and
+`result.fullscreenResult` carries the reason:
+
+1. `step` (placement `type: inter`): with `step: 2`, calls 1 and 3 return
+   `step_count_skipped`; calls 2 and 4 continue. A call that reaches its turn
+   but shows no ad (blocked by a gap, not loaded) is not counted, so the next
+   call tries again. Counts live in memory per placement (an app restart
+   starts from 0), survive script updates and audience switches; `preload`
+   does not count.
+2. Gaps → `fullscreen_gap_active`. An inter-like flow (`inter`,
+   `native_as_inter`, `inter_then_native`), including one of the `type:
+   resume` placement, counts as an interstitial: it checks `inter_gap_ms` and
+   `open_inter_gap_ms`. An `aoa` flow (Splash or resume) checks `open_gap_ms`
+   and `open_inter_gap_ms`. Placements in `inter_gap_ignore` are
+   outside every gap whatever their `ad_type` (an `aoa` splash or the resume
+   placement included): never blocked, and their ads do not start a gap.
+3. `inter_then_native` with `fallback: skip` loads both ads first and skips the
+   flow when either is missing → `fallback_skipped`. With `show_available`
+   (default) it shows whichever loaded.
+
+All gaps run from the moment the ad is closed. The full-screen native route
+opens only after its native ad has loaded, so a missing native never shows an
+empty page (`result.nativeLoadFailure`). When it closes it is recorded like
+an interstitial (`CoreAds.markFullscreenShown`). Gaps also survive
+`CoreAds.initialize` being called again in the same session (new remote
+config, audience switch). `result.adShown` tells whether the user saw any ad. Only one flow
+runs at a time (`fullscreen_flow_active`).
+
+The app-provided `loading` widget fills a temporary route while an ad of the
+flow is loading. It closes when the SDK reports the fullscreen ad is shown, or
+when loading fails. An already ready ad shows without it. When an ad is not
+ready the flow loads it and waits; `readyTimeout` (default `Duration.zero` = no
+limit) makes the call return early, skipping that ad, while the ad keeps
+loading for the next call. `preloadNextAd` (default true) loads the following native
+while the interstitial or App Open ad is showing; `skipInterstitial` drops only
+the interstitial step.
+Call `preloadScenario(key)` to load every enabled step of a placement, or
+`preloadNative(key)` to load only its enabled native steps.
+`coordinator.showInterstitial(key)` is a lower-level call that only applies
+`step` and shows the interstitial step; `CoreAds.showInterstitial` uses none of
+the script rules.
+
+An `onboarding` placement uses `showOnboardingAds(context, key, page: page)`
+instead (`showFullscreenAds` throws for it): call it after leaving each
+Onboarding page except the last, with the page just finished (from 1). The
+package does not count pages itself: the native page appears whenever `page` is
+listed in `pages`, including when the user swipes back and passes that page
+again. Its close button follows `settings.onboarding_full_close_button`.
+
+### Resume
+
+```dart
+ads.startResumeAds(
+  navigatorKey: appNavigatorKey, // the MaterialApp's navigatorKey
+  loading: const AdLoadingView(),
+  // Used only when on_resume has custom_ui: true and ad_type is not aoa.
+  welcomeBack: (context, request) =>
+      MyWelcomeBack(onContinue: request.onContinue),
+);
+// Before opening share, an image picker, IAP or a system permission dialog:
+ads.skipNextResume();
+```
+
+`startResumeAds` listens to AdMob's foreground/background events and runs the
+`type: resume` placement (`script.resumeKey`) each time the app returns from
+the background, including after the user left through an ad click. It does
+nothing on the first app open, while a fullscreen flow or the Welcome Back
+screen is open, right after `skipNextResume()`, or when the placement is off
+or inside its gaps: `aoa` follows `open_gap_ms` and `open_inter_gap_ms`;
+`inter`, `native_as_inter` and `inter_then_native` count as an interstitial and
+follow `inter_gap_ms` and `open_inter_gap_ms`.
+
+The Welcome Back screen depends on the config:
+
+| `on_resume` | Before the ad |
+|---|---|
+| `ad_type: aoa` | nothing, the App Open ad shows directly |
+| `custom_ui: true` | the app's screen from `welcomeBack`; `request.onContinue` shows the ad and closes it |
+| `custom_ui: false` | the package's default screen; not built yet, so the ad shows directly |
+
+Apps with their own lifecycle handling can call `showResumeAds()` instead. The
+controller stops listening when disposed.
+
+### Changing the user group mid-session
+
+```dart
+// Adjust attribution arrived, the user bought Premium, etc.
+await ads.updateAudience(
+  isPremium: user.isPremium,
+  isMarketingUser: attribution.isPaid,
+  isTestDevice: isTestAdDevice,
+);
+```
+
+`updateAudience` re-reads the current JSON with the scenario chosen by its
+`ads_profile` (for `ads_profile: 2`, a late marketing attribution moves the user
+from BASIC to FULL) and applies it in the same session: ad unit IDs, gaps and
+every `CoreAdSlot` switch to the new profile; `step` counts and the time of
+the last fullscreen ads (gaps) are kept. When a
+fullscreen flow or the Welcome Back screen is open, the switch happens right
+after it closes. `switchScenario(scenario)` does the same for an explicit
+scenario.
+
+The close button appears `wait_ms` milliseconds after the first native ad is
+rendered. A failed first load shows the close button immediately.
+
+### Inline ads
+
+`CoreAdSlot` chooses the inline widget from `type` and `ad_type`: `banner` uses
+`AdsBanner`; `banner_collapsible` requests an AdMob collapsible banner (only
+`ad_ids.banner`, no template); `native_as_banner` and `type: native` use
+`AdsNative`; `native_as_banner_collap` uses `AdsCollapsibleNative`, which
+collapses into the small layout of the same loaded native. The slot rebuilds
+after a successful script update and renders nothing for a disabled placement.
+Fullscreen plans belong in `showFullscreenAds`.
+
+For `banner_collapsible` and `native_as_banner_collap`, `collapsible_position`
+(default `bottom`) says which edge of the expanded frame the collapsed banner or
+small native keeps: `top` or `bottom`. For `banner_collapsible` the slot sends
+it to AdMob as the anchor, whatever `bannerConfig.collapsiblePosition` says; for
+`native_as_banner_collap` it passes it to `AdsCollapsibleNative`. The app
+anchors the slot on that edge of the screen so the ad expands toward the
+middle: `ads.resolve(key).collapsiblePosition` is `top` (slot at the top of the
+screen), `bottom` (slot at the bottom), or `null` when the placement does not
+collapse (the screen's own layout). The `ad_type` can change remotely, so
+rebuild on controller changes:
+
+```dart
+ListenableBuilder(
+  listenable: ads,
+  builder: (context, _) {
+    final top =
+        ads.resolve('banner_home').collapsiblePosition ==
+        AdCollapsiblePosition.top;
+    final slot = CoreAdSlot(
+      controller: ads,
+      placementKey: 'banner_home',
+      safeAreaTop: top,
+      safeAreaBottom: !top,
+    );
+    return Column(
+      children: [if (top) slot, Expanded(child: content), if (!top) slot],
+    );
+  },
+)
+```
 
 `CoreAdSlot` wraps an enabled inline ad in `SafeArea` with `top: false` and
 `bottom: true` by default. Set `safeAreaTop` or `safeAreaBottom` on the slot to
@@ -272,68 +474,26 @@ override. Native loading uses a template-shaped shimmer: compact icon and CTA
 for Tiny, icon and text for Small, media and CTA for Big, a full-height media
 area for Full, and separate expanded/compact shapes for Collap.
 
-`showFullscreenAds` loads and shows a selected interstitial or app-open ad, then
-opens the package's full-screen native route when selected. It opens that native
-route even when the preceding full-screen ad is skipped or unavailable. The
-app chooses when to call it and where to navigate after it returns. `refresh_ms`
-in `inter_home` applies to `NATIVE_INTER_HOME`, not `INTER_HOME`.
+`refresh_ms` (banner placements) reloads the ad that many milliseconds after
+each render while its route is current and the app is resumed. A refreshed
+collapsible ad starts expanded again, even if the user collapsed the previous
+one: `banner_collapsible` requests a new AdMob collapsible banner, and
+`native_as_banner_collap` (cycle counted from when the expanded native shows)
+loads a new native and expands. Google
+[recommends ads persist for at least 60 seconds](https://support.google.com/admob/answer/2936217?hl=en)
+and AdMob requires at least 30 seconds.
 
-`step` gates calls to the scenario's interstitial step separately for
-each interstitial placement. With `step: 2`, calls 1 and 3 return
-`AdFailed` with code `step_count_skipped`; calls 2 and 4 attempt to show the
-ad and return its actual result. `preload` does not increment the count.
-The controller preserves counts across successful script updates. The native
-step remains available in the plan even when an inter
-call is skipped. Calls to the lower-level `CoreAds.showInterstitial` API do not
-use this script counter.
+### Updating the script
 
-The close button appears `wait_ms` milliseconds after the first native ad is
-rendered. The widget reloads the native ad `refresh_ms` milliseconds after each
-render while the route is current and the app is resumed. A failed first load
-shows the close button immediately. The app decides when to push the route and
-where to navigate after it closes.
+`applyRemoteJson` parses a new script and, after initialization, reinitializes
+`CoreAds` with its new ID map before notifying slots. Call it at a safe point
+when no ad is on screen. The app should dispose the controller and `CoreAds` at
+its chosen lifetime boundary. `AdScriptStore` is available for manual
+integration.
 
-`CoreAdSlot` also applies `refresh_ms` to an inline native ad while its route
-is current and the app is resumed. The interval starts after each successful
-render. For a collapsible ad, it applies to the expanded native view.
-
-Remote Config time values use milliseconds throughout. For example,
-`"refresh_ms": 2000` means 2 seconds and `"wait_ms": 5000` means 5 seconds.
-`ad_settings.full_inter_gap_ms` and `basic_inter_gap_ms` set the interstitial
-cooldown for each scenario. `full_inter_gap_ignore` lists logical keys exempt
-from the FULL interstitial gap. `full_open_gap_ms` and `basic_open_gap_ms` set
-the gap between app-open ads. `full_open_inter_gap_ms` and
-`basic_open_inter_gap_ms` set the gap between interstitial and app-open ads in
-either order. All values are in milliseconds. If an open-gap key is absent,
-the corresponding value from the app-provided `AdsConfig.fullscreenCooldown`
-is retained. A successful interstitial show starts its gap timer after it
-closes.
-
-`splash_min_ms` and `splash_max_ms` belong to the host app's Splash navigation
-flow. The package preserves these keys in `AdScriptSettings.values` for the app
-to read, but does not time or navigate the Splash screen. The example waits at
-least `splash_min_ms` before leaving Splash. If its ad is still loading at
-`splash_max_ms`, it goes to Language without showing that ad and marks it for
-the `splash_fallback` flow. An ad that starts showing before the deadline is
-allowed to finish before navigation.
-
-Google [recommends ads persist for at least 60 seconds](https://support.google.com/admob/answer/2936217?hl=en)
-and warns that faster refresh can reduce fill. Review a Remote Config value such
-as `refresh_ms: 2000` before using it with live ad units.
-
-The host app fetches Remote Config and supplies the mapping from symbolic names
-like `INTER_HOME` to platform-specific ad unit IDs. `applyRemoteJson` parses a
-new script and, after initialization, reinitializes `CoreAds` with its new ID
-map before notifying slots. Call it at a safe point when no ad is on screen;
-if the whole JSON cannot be parsed, the previous script and ID map remain
-active. The app should
-dispose the controller and `CoreAds` at its chosen lifetime boundary.
-
-Each enabled v2 placement must have a supported key prefix and valid `format`
-and native `template` when applicable. If one placement is invalid, the parser logs a
-`[CORE_ADS][REMOTE_CONFIG_ERROR]` message and disables only that placement.
-A malformed top-level JSON or missing `ad_placements` rejects the update; the
-previous script stays active. `AdScriptStore` is available for manual integration.
+With `useTestIds: true` the parser ignores `ad_ids` and asks
+`resolveAdUnitIds(placementName, adType)` for every unit, which is how the
+example uses Google test IDs.
 
 ## Public API
 
@@ -407,12 +567,26 @@ Use `AdUnitIds.typed({...})` when a placement needs `AdUnitId.waterfall([...])`.
 Waterfall IDs are loaded in order. The package tries the next ID only when the
 previous ID fails to load, and reports load failure only after every ID fails.
 
-By default, `AdsBanner` clears its cached ad when the widget is disposed. Set
-`clearOnDispose: false` only when the app intentionally wants to keep the
-placement cached.
+By default, `AdsBanner` keeps its ad cached after the widget is disposed. Set
+`clearOnDispose: true` to clear it; with a placement used by several mounted
+widgets, the ad is cleared only when the last of them is disposed.
 
-If multiple banner widgets can exist at the same time, use multiple placements.
-Those placements can share the same ad unit ID:
+A placement has one cached ad, and the Google Mobile Ads SDK can attach an ad
+to only one `AdWidget`. When two mounted widgets use the same placement
+(screens stacked in the navigator, tabs, a dialog), the one on the current
+route that is not hidden (by `TickerMode`, an `IndexedStack` tab that is not
+selected, `Visibility`, or a kept-alive `PageView`/`TabBarView` page scrolled
+off screen) shows the ad and the other keeps an empty box of
+the same size; popping back returns the ad without a new request. A route
+being popped gives the ad back as soon as its pop animation starts. The old
+`AdWidget` must leave the tree before the new one mounts, so during a
+transition the ad box is briefly empty before the ad shows on the incoming
+screen: about 50 ms on an iOS simulator, about 120-160 ms on an Android emulator
+(release build, host GPU), where ~110 ms is Android attaching the ad's platform
+view, which also happens when a screen shows a cached ad without any sharing.
+
+If several banners must show ads at the same time (for example a list), use
+multiple placements. Those placements can share the same ad unit ID:
 
 ```dart
 AdUnitIds({
@@ -541,12 +715,13 @@ AdsNative(
 Set `clearOnDispose: true` when the widget should clear its cached ad when it
 is disposed.
 
-Like banners, multiple native widgets that can exist at the same time should use
-multiple placements. Those placements can still share one native ad unit ID.
+Native widgets follow the same rule as banners: stacked screens and tabs
+share a placement's ad automatically, while natives that must show ads at the
+same time need separate placements (they can share one native ad unit ID).
 
 ### Collapsible Native
 
-For `banner_*` with `format: native_collapsible` and no `template`, `CoreAdSlot`
+For a `native_as_banner_collap` placement without `template`, `CoreAdSlot`
 uses `Collap1Expanded` and changes to its paired `Collap1Collapsed` layout on
 collapse. An explicit `template` overrides the expanded factory. The app can
 control re-expansion:

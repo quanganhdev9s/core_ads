@@ -369,7 +369,10 @@ class GoogleAdsService implements AdsService {
               neighboringContentUrls: _request.neighboringContentUrls,
               nonPersonalizedAds: _request.nonPersonalizedAds,
               httpTimeoutMillis: _request.httpTimeoutMillis,
-              extras: {...?_request.extras, 'collapsible': 'bottom'},
+              extras: {
+                ...?_request.extras,
+                'collapsible': bannerConfig.collapsiblePosition.key,
+              },
               mediationExtras: _request.mediationExtras,
             )
           : _request,

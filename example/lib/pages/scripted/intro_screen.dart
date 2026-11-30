@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:core_ads/core_ads.dart';
 import 'package:flutter/material.dart';
 
 import '../../ads/demo_ad_keys.dart';
@@ -7,6 +8,8 @@ import '../../ads/demo_ads_controller.dart';
 import 'demo_screen_widgets.dart';
 import 'home_screen.dart';
 
+/// Onboarding 4 trang. Mỗi trang có native riêng (`native_onboarding_<trang>`)
+/// và thiết lập nút Next / chấm chỉ trang theo `onboarding_pages`.
 class IntroScreen extends StatefulWidget {
   const IntroScreen({required this.ads, super.key});
 
@@ -17,14 +20,17 @@ class IntroScreen extends StatefulWidget {
 }
 
 class _IntroScreenState extends State<IntroScreen> {
+  static const _pageCount = 4;
+
   int page = 1;
   bool _nextReady = true;
   Timer? _nextTimer;
 
+  AdScriptSettings get _settings => widget.ads.ads.script.settings;
+
   @override
   void initState() {
     super.initState();
-    widget.ads.ads.resetNativeFullOnboarding();
     _scheduleNext();
   }
 
@@ -36,7 +42,7 @@ class _IntroScreenState extends State<IntroScreen> {
 
   void _scheduleNext() {
     _nextTimer?.cancel();
-    final delay = widget.ads.ads.script.settings.onboardingNextDelay;
+    final delay = _settings.onboardingPage(page).nextDelay;
     _nextReady = delay == Duration.zero;
     if (!_nextReady) {
       _nextTimer = Timer(delay, () {
@@ -45,10 +51,12 @@ class _IntroScreenState extends State<IntroScreen> {
     }
   }
 
-  Future<void> _advance(String fullKey, String interKey) async {
+  Future<void> _advance() async {
     if (widget.ads.isBusy || !_nextReady) return;
-    if (page < 4) {
-      await widget.ads.showFullscreenAds(context, fullKey);
+    if (page < _pageCount) {
+      // Truyền số trang vừa xong (từ 1); package chèn native full khi số
+      // trang nằm trong `pages`. Không gọi sau trang cuối.
+      await widget.ads.showOnboardingAds(context, page);
       if (mounted) {
         setState(() {
           page++;
@@ -59,7 +67,7 @@ class _IntroScreenState extends State<IntroScreen> {
     }
     await widget.ads.showFullscreenAds(
       context,
-      interKey,
+      DemoAdKeys.interOnboarding,
       onComplete: () => Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (context) => HomeScreen(ads: widget.ads),
@@ -69,70 +77,62 @@ class _IntroScreenState extends State<IntroScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    const nativeKey = DemoAdKeys.nativeOnboarding;
-    const fullKey = DemoAdKeys.nativeFullOnboarding;
-    const interKey = DemoAdKeys.interOnboarding;
-    final settings = widget.ads.ads.script.settings;
-    return DemoScreenScaffold(
-      ads: widget.ads,
-      title: 'Intro',
-      body: (context) {
-        final introNative = widget.ads.scenarios
-            .resolve(nativeKey)
-            .nativeForIntro(page);
-        return GestureDetector(
-          onHorizontalDragEnd: settings.onboardingSwipe
-              ? (details) {
-                  if ((details.primaryVelocity ?? 0) < 0) {
-                    _advance(fullKey, interKey);
-                  }
-                }
-              : null,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('Intro $page / 4'),
-              if (settings.onboardingShowDots)
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    for (var index = 1; index <= 4; index++)
-                      Padding(
-                        padding: const EdgeInsets.all(4),
-                        child: Icon(
-                          index == page ? Icons.circle : Icons.circle_outlined,
-                          size: 10,
-                        ),
-                      ),
-                  ],
-                ),
-              if (introNative == null)
-                const Text('No native selected for this intro page')
-              else
-                DemoNativeStepCard(ads: widget.ads, step: introNative),
-              Align(
-                alignment: settings.onboardingNextPosition == 'right'
-                    ? Alignment.centerRight
-                    : Alignment.center,
-                child: settings.onboardingNextStyle == 'icon'
-                    ? IconButton.filled(
-                        onPressed: widget.ads.isBusy || !_nextReady
-                            ? null
-                            : () => _advance(fullKey, interKey),
-                        icon: const Icon(Icons.arrow_forward),
-                      )
-                    : FilledButton(
-                        onPressed: widget.ads.isBusy || !_nextReady
-                            ? null
-                            : () => _advance(fullKey, interKey),
-                        child: Text(page < 4 ? 'Next intro' : 'Finish intro'),
-                      ),
+  Widget build(BuildContext context) => DemoScreenScaffold(
+    ads: widget.ads,
+    title: 'Intro',
+    body: (context) {
+      final pageSettings = _settings.onboardingPage(page);
+      final canAdvance = !widget.ads.isBusy && _nextReady;
+      final dots = Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          for (var index = 1; index <= _pageCount; index++)
+            Padding(
+              padding: const EdgeInsets.all(4),
+              child: Icon(
+                index == page ? Icons.circle : Icons.circle_outlined,
+                size: 10,
               ),
-            ],
-          ),
-        );
-      },
-    );
-  }
+            ),
+        ],
+      );
+      final next = Center(
+        child: pageSettings.nextStyle == AdNextButtonStyle.icon
+            ? IconButton.filled(
+                onPressed: canAdvance ? _advance : null,
+                icon: const Icon(Icons.arrow_forward),
+              )
+            : FilledButton(
+                onPressed: canAdvance ? _advance : null,
+                child: Text(page < _pageCount ? 'Next' : 'Get Started'),
+              ),
+      );
+      return GestureDetector(
+        onHorizontalDragEnd: _settings.onboardingSwipe
+            ? (details) {
+                if ((details.primaryVelocity ?? 0) < 0) _advance();
+              }
+            : null,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Intro $page / $_pageCount'),
+            DemoInlineAdCard(
+              key: ValueKey(page),
+              ads: widget.ads,
+              placementKey: DemoAdKeys.nativeOnboarding(page),
+            ),
+            const SizedBox(height: 12),
+            if (pageSettings.showDots &&
+                pageSettings.indicatorPosition == AdIndicatorPosition.above)
+              dots,
+            next,
+            if (pageSettings.showDots &&
+                pageSettings.indicatorPosition == AdIndicatorPosition.below)
+              dots,
+          ],
+        ),
+      );
+    },
+  );
 }

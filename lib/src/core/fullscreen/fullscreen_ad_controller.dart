@@ -19,7 +19,6 @@ class FullscreenAdController {
 
   AdPlacement? _activePlacement;
   DateTime? _lastInterstitialShownAt;
-  DateTime? _lastCountedInterstitialShownAt;
   DateTime? _lastAppOpenShownAt;
 
   /// Placement currently holding the fullscreen lock.
@@ -33,11 +32,22 @@ class FullscreenAdController {
     this.cooldown = cooldown;
   }
 
+  /// Copies when fullscreen ads were last shown from [previous], so gaps keep
+  /// counting when the ads are initialized again in the same session (new
+  /// remote config, audience switch).
+  void restoreHistory(FullscreenAdController previous) {
+    _lastInterstitialShownAt = previous._lastInterstitialShownAt;
+    _lastAppOpenShownAt = previous._lastAppOpenShownAt;
+  }
+
   /// Checks whether [placement] can show according to cooldown rules.
   AdResult<void> canShow(AdPlacement placement) {
     return switch (placement.type) {
       AdType.interstitial => _canShowInterstitial(placement),
-      AdType.appOpen => _canShowAppOpen(),
+      AdType.appOpen =>
+        cooldown.ignoredAppOpenPlacementKeys.contains(placement.key)
+            ? const AdResult.success(null)
+            : _canShowAppOpen(),
       _ => const AdResult.success(null),
     };
   }
@@ -69,14 +79,15 @@ class FullscreenAdController {
   void markShown(AdPlacement placement) {
     switch (placement.type) {
       case AdType.interstitial:
-        _lastInterstitialShownAt = _now();
         if (!cooldown.ignoredInterstitialPlacementKeys.contains(
           placement.key,
         )) {
-          _lastCountedInterstitialShownAt = _lastInterstitialShownAt;
+          _lastInterstitialShownAt = _now();
         }
       case AdType.appOpen:
-        _lastAppOpenShownAt = _now();
+        if (!cooldown.ignoredAppOpenPlacementKeys.contains(placement.key)) {
+          _lastAppOpenShownAt = _now();
+        }
       case AdType.banner:
       case AdType.rewarded:
       case AdType.rewardedInterstitial:
@@ -89,21 +100,21 @@ class FullscreenAdController {
   void reset() {
     _activePlacement = null;
     _lastInterstitialShownAt = null;
-    _lastCountedInterstitialShownAt = null;
     _lastAppOpenShownAt = null;
   }
 
   AdResult<void> _canShowInterstitial(AdPlacement placement) {
-    if (!cooldown.ignoredInterstitialPlacementKeys.contains(placement.key)) {
-      final interstitialResult = _checkCooldown(
-        lastShownAt: _lastCountedInterstitialShownAt,
-        interval: cooldown.interstitialInterval,
-        code: 'interstitial_cooldown_active',
-        message: 'Interstitial cooldown is still active.',
-      );
-      if (interstitialResult.isFailure) {
-        return interstitialResult;
-      }
+    if (cooldown.ignoredInterstitialPlacementKeys.contains(placement.key)) {
+      return const AdResult.success(null);
+    }
+    final interstitialResult = _checkCooldown(
+      lastShownAt: _lastInterstitialShownAt,
+      interval: cooldown.interstitialInterval,
+      code: 'interstitial_cooldown_active',
+      message: 'Interstitial cooldown is still active.',
+    );
+    if (interstitialResult.isFailure) {
+      return interstitialResult;
     }
 
     return _checkCooldown(

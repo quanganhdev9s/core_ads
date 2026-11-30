@@ -274,7 +274,8 @@ final class NativeAdLayouts {
 
   private func full(_ root: NativeAdView, elements: NativeAdElements, variant: Int) {
     let stack = NativeAdDesign.stack(.vertical)
-    NativeAdDesign.pin(stack, to: root)
+    // The media spans the full width; keep it inside the ad view frame.
+    NativeAdDesign.pin(stack, to: root, inset: NativeAdDesign.assetEdgeInset)
     if variant == 2 {
       let header = UIView()
       let badge = NativeAdDesign.badgeLabel()

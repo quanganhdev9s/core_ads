@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../ads/demo_ad_keys.dart';
 import '../../ads/demo_ads_controller.dart';
+import 'collapsible_cases_screen.dart';
 import 'demo_screen_widgets.dart';
 
 /// Các placement bổ sung để kiểm tra từng type/format sau khi đọc JSON v2.
@@ -67,6 +68,15 @@ class _ConfigCasesScreenState extends State<ConfigCasesScreen> {
           key: ValueKey(selectedInlineKey),
           ads: widget.ads,
           placementKey: selectedInlineKey,
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => CollapsibleCasesScreen(ads: widget.ads),
+            ),
+          ),
+          child: const Text('Collapsible cases (slot đầu / chân màn)'),
         ),
       ],
     ),

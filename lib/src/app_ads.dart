@@ -5,12 +5,14 @@ import 'core/config/ad_placement.dart';
 import 'core/consent/ads_consent_notifier.dart';
 import 'core/enums/ad_load_status.dart';
 import 'core/enums/ad_type.dart';
+import 'core/fullscreen/fullscreen_ad_controller.dart';
 import 'core/fullscreen/fullscreen_ad_cooldown_config.dart';
 import 'core/load/ads_load_notifier.dart';
 import 'core/reload/ads_reload_notifier.dart';
 import 'core/results/ad_failure.dart';
 import 'core/results/ad_result.dart';
 import 'ads/banner/banner_ad_config.dart';
+import 'ads/exclusive_ad_mount.dart';
 import 'data/repositories/ads_repository_impl.dart';
 import 'domain/repositories/ads_repository.dart';
 import 'services/ads_service.dart';
@@ -66,14 +68,22 @@ class CoreAds {
     AdsRepository? repository,
     AdsService? service,
   }) async {
+    final previousRepository = _repository;
     final nextRepository =
         repository ??
         AdsRepositoryImpl(
           config: config,
           service: service ?? GoogleAdsService(),
           consentManager: service == null ? GoogleConsentManager() : null,
+          // Khởi tạo lại giữa phiên (JSON mới, đổi FULL/BASIC): khoảng cách
+          // giữa các ad toàn màn hình vẫn tính tiếp từ lần hiện trước.
+          fullscreenAdController: switch (previousRepository) {
+            AdsRepositoryImpl(:final fullscreenAdController) =>
+              FullscreenAdController(cooldown: config.fullscreenCooldown)
+                ..restoreHistory(fullscreenAdController),
+            _ => null,
+          },
         );
-    final previousRepository = _repository;
     final result = await nextRepository.initialize();
 
     if (result.isFailure) {
@@ -207,24 +217,47 @@ class CoreAds {
     _repository?.updateFullscreenCooldown(cooldown);
   }
 
+  /// Counts a fullscreen show made outside the interstitial/app-open APIs,
+  /// such as a full-screen native shown instead of an interstitial, toward the
+  /// cooldowns of [placement]'s type and key.
+  ///
+  /// Call it when that ad is closed: like interstitial and app open ads,
+  /// cooldowns run from the moment the ad is dismissed.
+  static void markFullscreenShown(AdPlacement placement) {
+    _repository?.markFullscreenShown(placement);
+  }
+
   /// Builds a banner widget for [placement].
+  ///
+  /// The loaded ad of a placement shows in one place at a time: when two
+  /// mounted widgets use the same placement (screens stacked in the navigator,
+  /// tabs), the one on the current route gets the ad and the other keeps an
+  /// empty box of the same size.
   static Widget banner(AdPlacement placement) {
     final repository = _repository;
     if (repository == null) {
       return const SizedBox.shrink();
     }
 
-    return repository.banner(placement);
+    return ExclusiveAdMount(
+      placement: placement,
+      child: repository.banner(placement),
+    );
   }
 
   /// Builds a native ad widget for [placement].
+  ///
+  /// Like [banner], the loaded ad shows in one place at a time.
   static Widget nativeAd(AdPlacement placement) {
     final repository = _repository;
     if (repository == null) {
       return const SizedBox.shrink();
     }
 
-    return repository.nativeAd(placement);
+    return ExclusiveAdMount(
+      placement: placement,
+      child: repository.nativeAd(placement),
+    );
   }
 
   /// Clears cached ad resources for [placement].

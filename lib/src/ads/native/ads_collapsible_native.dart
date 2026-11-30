@@ -1,7 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/scheduler.dart' show SchedulerPhase;
+
+import '../../app_ads.dart';
 
 import '../../ads/banner/ads_banner.dart';
 import '../../ads/banner/banner_ad_config.dart';
@@ -22,7 +26,9 @@ import 'native_ad_type.dart';
 /// sang [bannerPlacement] hoặc [collapsedNativePlacement] và tải ad tương ứng.
 /// Nếu không có cả hai, widget giữ nguyên native ad của [nativePlacement] và
 /// đổi layout native tại chỗ, không tải lại khi thu gọn hoặc mở rộng.
-/// [nativeRefreshRate] chỉ áp dụng cho native đang mở rộng.
+/// Tới [nativeRefreshRate] (tính từ lúc native hiện), widget tải native mới và
+/// mở rộng lại, kể cả khi đang thu gọn. Với [bannerPlacement], native không
+/// tải được thì widget hiện luôn banner và thử native lại ở lần refresh sau.
 ///
 /// `open_ad_on_clicks` từ kịch bản ads được truyền vào [collapseClickCounts].
 /// `_collapseTapCount` bắt đầu bằng 0. Mỗi lần người dùng bấm rồi nhả trên nút
@@ -113,7 +119,8 @@ class AdsCollapsibleNative extends StatefulWidget {
   /// Expanded native ad height.
   final double nativeHeight;
 
-  /// Reload interval for the expanded native, counted from its render.
+  /// Chu kỳ tải lại native, tính từ lúc native hiện; tới hạn thì tải native
+  /// mới và mở rộng lại, kể cả khi đang thu gọn.
   final Duration? nativeRefreshRate;
 
   /// Height of the small native shown after collapse; defaults to its factory height.
@@ -170,6 +177,17 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
   int _collapseTapCount = 0;
   final GlobalKey _closeButtonKey = GlobalKey();
   final Set<int> _ignoredPointers = <int>{};
+
+  /// Đã hiện 1 native: lần tải sau là refresh.
+  bool _loadedOnce = false;
+
+  /// Lúc native đang có bắt đầu hiện, để tính hạn refresh khi thu gọn sang
+  /// placement khác.
+  DateTime? _nativeVisibleAt;
+
+  /// Hạn refresh khi đang thu gọn sang banner / native nhỏ (native lớn không
+  /// còn trên màn nên không tự đếm).
+  Timer? _collapsedRefreshTimer;
 
   bool get _ignoreNextCollapseTap =>
       widget.collapseClickCounts.contains(_collapseTapCount + 1);
@@ -252,6 +270,7 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
 
   @override
   void dispose() {
+    _collapsedRefreshTimer?.cancel();
     if (_reuseExpandedPlacement) {
       NativeAdCollapseService.clear(widget.nativePlacement.key);
     }
@@ -268,6 +287,11 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
       _expanded = expanded;
       _showCollapseButton = _reuseExpandedPlacement && expanded && _nativeReady;
       if (changed) _syncCollapseLayoutAfterResize();
+      if (expanded) {
+        _collapsedRefreshTimer?.cancel();
+      } else if (changed) {
+        _startCollapsedRefresh();
+      }
     }
     if (oldWidget.nativePlacement != widget.nativePlacement) {
       if (oldWidget.bannerPlacement == null &&
@@ -278,6 +302,9 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
       _ignoredPointers.clear();
       _showCollapseButton = false;
       _nativeReady = false;
+      _loadedOnce = false;
+      _nativeVisibleAt = null;
+      _collapsedRefreshTimer?.cancel();
       _syncCollapseLayout();
     }
   }
@@ -327,9 +354,11 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
               errorBuilder: widget.nativeErrorBuilder,
               width: widget.width,
               height: height,
-              refreshRate: _expanded ? widget.nativeRefreshRate : null,
+              // Đếm cả khi đang thu gọn: tới hạn thì tải ad mới và mở rộng lại.
+              refreshRate: widget.nativeRefreshRate,
               showRetryButton: widget.showRetryButton,
               onLoading: _onExpandedLoading,
+              onVisible: _onExpandedVisible,
               onLoaded: _onExpandedLoaded,
               onFailed: _onExpandedFailed,
               clearOnDispose: widget.nativeClearOnDispose,
@@ -374,6 +403,7 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
             refreshRate: widget.nativeRefreshRate,
             showRetryButton: widget.showRetryButton,
             onLoading: _onExpandedLoading,
+            onVisible: _onExpandedVisible,
             onLoaded: _onExpandedLoaded,
             onFailed: _onExpandedFailed,
             clearOnDispose:
@@ -449,7 +479,68 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
       _showCollapseButton = false;
     });
     _syncCollapseLayoutAfterResize();
+    _startCollapsedRefresh();
     widget.onCollapsed?.call();
+  }
+
+  /// Thu gọn sang banner / native nhỏ: native lớn không còn trên màn nên widget
+  /// tự đếm hạn refresh (tính từ lúc native hiện). Dùng chung native thì
+  /// [AdsNative] vẫn trên màn và tự đếm.
+  void _startCollapsedRefresh() {
+    _collapsedRefreshTimer?.cancel();
+    final rate = widget.nativeRefreshRate;
+    if (_reuseExpandedPlacement || rate == null || rate <= Duration.zero) {
+      return;
+    }
+    final shownAt = _nativeVisibleAt;
+    var remaining = shownAt == null
+        ? rate
+        : rate - DateTime.now().difference(shownAt);
+    // Quá hạn (lúc mở rộng ad không hiện đủ lâu để refresh): đếm lại từ đầu
+    // để không mở rộng ngay sau khi user vừa thu gọn.
+    if (remaining <= Duration.zero) remaining = rate;
+    _collapsedRefreshTimer = Timer(remaining, () => unawaited(_refresh()));
+  }
+
+  /// Tới hạn refresh khi đang thu gọn: tải native mới và mở rộng lại; banner /
+  /// native nhỏ được tải mới ở lần thu gọn sau.
+  Future<void> _refresh() async {
+    if (!mounted || _expanded) return;
+    await CoreAds.clear(widget.nativePlacement);
+    if (!mounted || _expanded) return;
+    setState(() {
+      _expanded = true;
+      _showCollapseButton = false;
+      _nativeVisibleAt = null;
+    });
+    // Xóa sau khi khung thu gọn đã rời cây widget, để không xóa ad đang hiện.
+    final collapsed = widget.bannerPlacement ?? widget.collapsedNativePlacement;
+    if (collapsed != null) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => unawaited(CoreAds.clear(collapsed)),
+      );
+    }
+  }
+
+  /// Native mới bắt đầu tải khi đang thu gọn (refresh của native dùng chung):
+  /// hiện lại ở dạng mở rộng.
+  void _expandForNewAd() {
+    if (!mounted || _expanded) return;
+    setState(() {
+      _expanded = true;
+      _showCollapseButton = false;
+    });
+    // Native mới gắn vào view sẽ dùng layout mở rộng.
+    _syncCollapseLayout();
+  }
+
+  void _runOutsideBuild(VoidCallback callback) {
+    if (WidgetsBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => callback());
+    } else {
+      callback();
+    }
   }
 
   void _syncCollapseLayoutAfterResize() {
@@ -469,13 +560,25 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
 
   void _onExpandedLoading() {
     _nativeReady = false;
-    if (mounted && _showCollapseButton) {
+    _nativeVisibleAt = null;
+    if (!mounted) return;
+    // Refresh (`refresh_ms`) khi đang thu gọn: ad mới hiện ở dạng mở rộng.
+    if (_loadedOnce && !_expanded) {
+      _runOutsideBuild(_expandForNewAd);
+      return;
+    }
+    if (_showCollapseButton) {
       setState(() => _showCollapseButton = false);
     }
   }
 
+  void _onExpandedVisible() {
+    _nativeVisibleAt ??= DateTime.now();
+  }
+
   void _onExpandedLoaded() {
     _nativeReady = true;
+    _loadedOnce = true;
     if (mounted && _expanded && !_showCollapseButton) {
       setState(() => _showCollapseButton = true);
     }
@@ -487,6 +590,12 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
     _nativeReady = false;
     if (mounted && _showCollapseButton) {
       setState(() => _showCollapseButton = false);
+    }
+    // Có banner: native không tải được thì hiện luôn banner, lần refresh sau
+    // thử native lại.
+    if (mounted && _expanded && widget.bannerPlacement != null) {
+      setState(() => _expanded = false);
+      _startCollapsedRefresh();
     }
     widget.onNativeFailed?.call(failure);
   }

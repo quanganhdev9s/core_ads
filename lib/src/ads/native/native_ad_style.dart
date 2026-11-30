@@ -17,11 +17,10 @@ abstract final class NativeAdStyleKeys {
   static const iconSizeDp = 'icon_size_dp';
   static const cardPaddingDp = 'card_padding_dp';
 
-  static const normalizedStyle = 'native_style';
   static const factoryOption = 'nativeStyle';
 }
 
-/// Các giá trị ghi đè từ tab `templates` cho một native placement.
+/// Style ghi đè của 1 template riêng trong `templates` ở gốc file.
 final class NativeAdStyle {
   NativeAdStyle._(this.values);
 
@@ -38,7 +37,7 @@ final class NativeAdStyle {
   static const _numbers = <String, (num, num)>{
     NativeAdStyleKeys.ctaCornerDp: (0, 100),
     NativeAdStyleKeys.cardCornerDp: (0, 100),
-    NativeAdStyleKeys.cardStrokeDp: (0, 16),
+    NativeAdStyleKeys.cardStrokeDp: (0, 10),
     NativeAdStyleKeys.ctaHeightDp: (28, 80),
     NativeAdStyleKeys.ctaTextSp: (10, 24),
     NativeAdStyleKeys.titleTextSp: (10, 28),

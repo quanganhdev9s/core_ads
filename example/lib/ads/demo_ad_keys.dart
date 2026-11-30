@@ -1,8 +1,6 @@
-import 'package:core_ads/core_ads.dart';
-
-/// Key logic trong config v2 của example. Các màn chỉ dùng hằng số ở đây
+/// Tên placement trong cấu hình của example. Các màn chỉ dùng hằng số ở đây
 /// khi gọi CoreAdSlot hoặc showFullscreenAds, tránh gõ sai tên placement.
-/// [onResume] là key cấu hình trong settings, không phải placement quảng cáo.
+/// Package nhận diện loại vị trí qua `type` trong JSON, không qua tên.
 abstract final class DemoAdKeys {
   // Splash.
   static const nativeSplash = 'native_splash';
@@ -13,11 +11,11 @@ abstract final class DemoAdKeys {
   static const nativeLanguage2 = 'native_language_2';
   static const nativeLanguageSmall = 'native_language_small';
   static const interLanguage = 'inter_language';
-  static const interLanguageFallback = 'inter_language_fallback';
 
   // Intro.
-  static const nativeOnboarding = 'native_onboarding';
-  static const nativeFullOnboarding = AdScenarioKeys.nativeFullOnboarding;
+  /// Native ở cuối trang Onboarding [page] (đếm từ 1), mỗi trang 1 placement.
+  static String nativeOnboarding(int page) => 'native_onboarding_$page';
+  static const nativeFullOnboarding = 'native_full_onboarding';
   static const interOnboarding = 'inter_onboarding';
   static const nativeHomeFeed = 'native_home_feed';
 
@@ -58,6 +56,7 @@ abstract final class DemoAdKeys {
       'banner_test_native_banner_collapsible';
   static const bannerTestNative = 'banner_test_native';
   static const nativeTestCollap = 'native_test_collap';
+  static const nativeTestCollapBottom = 'native_test_collap_bottom';
   static const nativeTestDisabled = 'native_test_disabled';
   static const rewardTest = 'reward_test';
   static const rewardInterTest = 'reward_inter_test';

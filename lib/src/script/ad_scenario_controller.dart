@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart'
+    show AppState, AppStateEventNotifier;
 
 import '../ads/native/ads_full_screen_native.dart';
 import '../ads/native/native_ad_type.dart';
@@ -13,10 +15,13 @@ import '../core/enums/ad_load_status.dart';
 import '../core/fullscreen/fullscreen_ad_cooldown_config.dart';
 import '../core/results/ad_failure.dart';
 import '../core/results/ad_result.dart';
+import 'ad_config_enums.dart';
 import 'ad_scenario_coordinator.dart';
 import 'ad_script.dart';
 import 'ad_script_diagnostics.dart';
-import 'ad_scenario_keys.dart';
+
+part 'ad_scenario_controller_fullscreen.dart';
+part 'ad_scenario_controller_resume.dart';
 
 /// App tạo [AdsConfig] từ danh sách ID mà script đang chọn.
 typedef ScenarioAdsConfigBuilder = AdsConfig Function(AdUnitIds ids);
@@ -60,7 +65,22 @@ final class AdScenarioController extends ChangeNotifier {
   final ScenarioAdsInitializer _initializeAds;
   final bool useTestIds;
   final AdInterstitialCallCounter _callCounter = AdInterstitialCallCounter();
-  int _onboardingTransitionCount = 0;
+  bool _splashFallbackPending = false;
+  bool _flowActive = false;
+
+  // Đổi bộ quảng cáo chờ luồng toàn màn hình kết thúc.
+  AdScriptScenario? _pendingScenario;
+  Completer<AdResult<void>>? _pendingSwitch;
+
+  // Resume: xem [startResumeAds].
+  StreamSubscription<AppState>? _appStateSubscription;
+  bool _startedAppStateEvents = false;
+  bool _wentToBackground = false;
+  bool _skipNextResume = false;
+  bool _welcomeBackOpen = false;
+  GlobalKey<NavigatorState>? _resumeNavigatorKey;
+  AdWelcomeBackBuilder? _welcomeBack;
+  Widget? _resumeLoading;
 
   late AdScenarioCoordinator _coordinator;
   bool _initialized = false;
@@ -75,36 +95,70 @@ final class AdScenarioController extends ChangeNotifier {
   /// Tăng sau mỗi lần khởi tạo/cập nhật thành công để widget dựng lại.
   int get revision => _revision;
 
-  AdScenarioPlan resolve(String key) => _coordinator.resolve(key);
+  /// Plan của placement [key]; [template] chọn template theo màn trong
+  /// `templates` của placement (theo tên hoặc `desc`).
+  AdScenarioPlan resolve(String key, {String? template}) =>
+      _coordinator.resolve(key, template: template);
+
+  /// Có luồng quảng cáo toàn màn hình nào đang chạy không.
+  bool get isFullscreenFlowActive => _flowActive;
 
   /// Tải tất cả bước được bật của [key] theo config hiện tại.
   /// Kết quả rỗng nếu key tắt/thiếu hoặc không có bước cần tải.
   /// Không tăng bộ đếm `step` của inter.
-  Future<Map<AdPlacement, AdResult<void>>> preloadScenario(String key) =>
-      _coordinator.preload(key);
+  Future<Map<AdPlacement, AdResult<void>>> preloadScenario(
+    String key, {
+    String? template,
+  }) => _coordinator.preload(key, template: template);
 
   /// Chỉ tải các native placement được bật của [key].
-  /// Ví dụ `inter_home` tải native kế tiếp mà không tải inter.
-  Future<Map<AdPlacement, AdResult<void>>> preloadNative(String key) =>
-      _coordinator.preload(key, onlyType: AdType.native);
+  /// Ví dụ `inter_main` dạng inter_then_native tải native mà không tải inter.
+  Future<Map<AdPlacement, AdResult<void>>> preloadNative(
+    String key, {
+    String? template,
+  }) => _coordinator.preload(key, onlyType: AdType.native, template: template);
 
-  /// Gọi khi bắt đầu lại luồng onboarding để đếm chuyển màn từ 1.
-  void resetNativeFullOnboarding() => _onboardingTransitionCount = 0;
+  /// Gọi khi màn Splash không hiện được quảng cáo (hết `splash_timeout_ms`
+  /// hoặc không tải được). Lần đầu app gọi [showFullscreenAds] với 1
+  /// placement trong `settings.splash_fallback`, package hiện bù 1
+  /// Interstitial thay cho luồng thường của placement đó, kể cả khi nó đang
+  /// tắt. Bù tối đa 1 lần.
+  void markSplashAdMissed() {
+    _splashFallbackPending = script.settings.splashFallback.isNotEmpty;
+  }
 
-  /// Hiện inter hoặc app-open rồi mở route native toàn màn hình nếu plan có.
+  /// Còn chờ hiện bù cho Splash hay không.
+  bool get isSplashFallbackPending => _splashFallbackPending;
+
+  /// Hiện quảng cáo toàn màn hình của placement [key] theo `ad_type`:
+  /// inter / app-open, rồi route native toàn màn hình nếu plan có.
   ///
-  /// App quyết định lúc gọi và màn sản phẩm tiếp theo. Native vẫn được mở
-  /// khi inter bị bỏ qua bởi `step_count` hoặc tải/hiện thất bại.
-  /// Với [AdScenarioKeys.nativeFullOnboarding], gọi sau mỗi màn onboarding; chỉ lần thứ
-  /// `enable` mới mở native toàn màn hình.
-  /// [onBeforeInterstitialShow] chỉ chạy khi inter đã qua `step_count` và
-  /// tải thành công, ngay trước lệnh show thực tế.
-  /// [loading] do app cung cấp, phủ toàn màn hình khi phải đợi tải inter hoặc
-  /// app-open; cũng được dùng trong route native toàn màn hình khi native tải.
+  /// Thứ tự kiểm trước khi hiện, lần nào bị chặn thì bỏ qua **cả luồng**:
+  /// 1. `step` (placement type inter): chưa tới nhịp → `step_count_skipped`.
+  ///    Lần tới nhịp mà ad không hiện (bị chặn, không tải được) thì không
+  ///    tính, lần gọi sau thử lại.
+  /// 2. Khoảng cách → `fullscreen_gap_active`:
+  ///    - luồng kiểu Inter (`inter`, `native_as_inter`, `inter_then_native`),
+  ///      kể cả của placement `type: resume`: `inter_gap_ms` và
+  ///      `open_inter_gap_ms`;
+  ///    - `aoa`: `open_gap_ms` và `open_inter_gap_ms`;
+  ///    - placement trong `inter_gap_ignore` (bất kể ad type, kể cả `aoa` và
+  ///      resume): không bị chặn và không làm mốc cho placement khác.
+  /// 3. `inter_then_native` + `fallback: skip`: tải cả 2 trước, thiếu 1 thì
+  ///    bỏ cả luồng (`fallback_skipped`). `show_available` hiện cái tải được.
+  ///
+  /// Native toàn màn hình chỉ mở khi đã tải được, và được tính như ad thay
+  /// cho nó (Inter, hoặc App Open với resume). Mọi khoảng cách tính từ lúc ad
+  /// đóng. Placement `type: onboarding` dùng [showOnboardingAds].
+  /// [onBeforeInterstitialShow] chạy ngay trước lệnh show inter thực tế.
+  /// [loading] do app cung cấp, phủ toàn màn hình khi phải đợi tải ad; cũng
+  /// được dùng trong route native toàn màn hình khi native tải lại.
   /// [preloadNextAd] tải trước native tiếp theo khi inter/app-open bắt đầu show.
   /// [skipInterstitial] chỉ bỏ bước inter; native tiếp theo vẫn được hiển thị.
-  /// [readyTimeout] giới hạn thời gian chờ tải inter/app-open trước khi show.
-  /// [onAdReady] chạy sau khi ad sẵn sàng.
+  /// [readyTimeout]: ad chưa tải sẵn thì hàm chờ tối đa từng này rồi trả về
+  /// (bỏ qua ad đó); ad vẫn tải tiếp ở nền để dùng cho lần gọi sau.
+  /// [Duration.zero] (mặc định) = chờ đến khi tải xong hoặc lỗi.
+  /// [onAdReady] chạy 1 lần, ngay trước ad đầu tiên được hiện.
   Future<AdScenarioShowResult> showFullscreenAds(
     BuildContext context,
     String key, {
@@ -113,152 +167,194 @@ final class AdScenarioController extends ChangeNotifier {
     bool skipInterstitial = false,
     Future<void> Function(AdPlacement placement)? onBeforeInterstitialShow,
     Future<void> Function()? onAdReady,
-    Duration? readyTimeout,
-  }) async {
-    final plan = resolve(key);
-    if (plan.inlineMode != null) {
-      throw ArgumentError.value(key, 'key', 'Inline ads belong in CoreAdSlot');
-    }
-    if (key == AdScenarioKeys.nativeFullOnboarding) {
-      _onboardingTransitionCount++;
-      final pages = script[key]?.pages ?? const <int>{};
-      if (!pages.contains(_onboardingTransitionCount)) {
-        return AdScenarioShowResult(plan: plan, nativeAdShown: false);
-      }
-    }
-    if (!plan.isEnabled) {
-      return AdScenarioShowResult(plan: plan, nativeAdShown: false);
-    }
-
-    final native = plan.native;
-    var readyReported = false;
-    Future<void> reportReady() async {
-      if (readyReported) return;
-      readyReported = true;
-      await onAdReady?.call();
-    }
-
-    Future<AdResult<void>> loadAd(AdPlacement placement) {
-      final loadingAd = CoreAds.load(placement);
-      if (readyTimeout case final timeout?) {
-        return loadingAd.timeout(
-          timeout,
-          onTimeout: () => const AdResult.failure(AdFailure.notReady()),
-        );
-      }
-      return loadingAd;
-    }
-
-    void preloadFollowingNative() {
-      if (!preloadNextAd || native == null) return;
-      final placement = native.placement;
-      final status = CoreAds.getStatus(placement);
-      if (status == AdLoadStatus.ready || status == AdLoadStatus.loading) {
-        return;
-      }
-      unawaited(_preloadNextNative(placement));
-    }
-
-    AdResult<void>? fullscreenResult;
-    _FullscreenLoadingRoute? loadingRoute;
-    if (plan.interstitial != null && !skipInterstitial) {
-      try {
-        fullscreenResult = await _coordinator.showInterstitial(
-          key,
-          loadIfNeeded: true,
-          loadAd: (placement) {
-            loadingRoute = _openLoadingRoute(context, placement, loading);
-            return loadAd(placement);
-          },
-          onShown: () => loadingRoute?.close(),
-          onShowStarted: (_) => preloadFollowingNative(),
-          onBeforeShow: (placement) async {
-            await onBeforeInterstitialShow?.call(placement);
-            await reportReady();
-          },
-        );
-      } finally {
-        loadingRoute?.close();
-      }
-    } else {
-      for (final step in plan.steps) {
-        if (step.placement.type != AdType.appOpen) continue;
-        if (!context.mounted) break;
-        try {
-          if (!CoreAds.canShow(step.placement)) {
-            loadingRoute = _openLoadingRoute(context, step.placement, loading);
-            final loaded = await loadAd(step.placement);
-            if (loaded.isFailure) {
-              fullscreenResult = loaded;
-              break;
-            }
-          }
-          await reportReady();
-          final showing = CoreAds.showAppOpen(
-            step.placement,
-            onShown: () => loadingRoute?.close(),
-          );
-          preloadFollowingNative();
-          fullscreenResult = await showing;
-        } finally {
-          loadingRoute?.close();
-        }
-        break;
-      }
-    }
-
-    var nativeAdShown = false;
-    if (native != null && context.mounted) {
-      await reportReady();
-      if (!context.mounted) {
-        return AdScenarioShowResult(
-          plan: plan,
-          fullscreenResult: fullscreenResult,
-          nativeAdShown: false,
-        );
-      }
-      await Navigator.of(context).push<void>(
-        MaterialPageRoute<void>(
-          builder: (routeContext) => Scaffold(
-            body: AdsFullScreenNative(
-              step: native,
-              loading: loading,
-              textCloseButton: key == AdScenarioKeys.nativeFullOnboarding
-                  ? script.settings.onboardingFullCloseButton.textButton
-                  : null,
-              onVisible: () => nativeAdShown = true,
-              onClose: () => Navigator.of(routeContext).pop(),
-            ),
-          ),
-        ),
+    Duration readyTimeout = Duration.zero,
+  }) {
+    if (script[key]?.configType == AdConfigType.onboarding) {
+      throw ArgumentError.value(
+        key,
+        'key',
+        'Onboarding placements are shown with showOnboardingAds',
       );
     }
-    return AdScenarioShowResult(
-      plan: plan,
-      fullscreenResult: fullscreenResult,
-      nativeAdShown: nativeAdShown,
+    return _showFullscreenAds(
+      context,
+      key,
+      onboardingPage: null,
+      loading: loading,
+      preloadNextAd: preloadNextAd,
+      skipInterstitial: skipInterstitial,
+      onBeforeInterstitialShow: onBeforeInterstitialShow,
+      onAdReady: onAdReady,
+      loadTimeout: readyTimeout,
     );
   }
 
-  Future<void> _preloadNextNative(AdPlacement placement) async {
-    try {
-      await CoreAds.load(placement);
-    } catch (_) {
-      // AdsNative sẽ thử lại khi route mở nếu lần tải trước gặp lỗi.
+  /// Trang native toàn màn hình giữa các trang Onboarding (placement
+  /// `type: onboarding`).
+  ///
+  /// Gọi sau mỗi trang Onboarding trừ trang cuối, với [page] là số trang vừa
+  /// xong (đếm từ 1). Base không tự đếm trang: native mở khi [page] nằm trong
+  /// `pages`, kể cả khi user vuốt lùi rồi đi qua trang đó lần nữa. Nút rời
+  /// trang theo `settings.onboarding_full_close_button`. [loading],
+  /// [readyTimeout], [onAdReady] như [showFullscreenAds].
+  Future<AdScenarioShowResult> showOnboardingAds(
+    BuildContext context,
+    String key, {
+    required int page,
+    Widget? loading,
+    Future<void> Function()? onAdReady,
+    Duration readyTimeout = Duration.zero,
+  }) {
+    final type = script[key]?.configType;
+    if (type != null && type != AdConfigType.onboarding) {
+      throw ArgumentError.value(
+        key,
+        'key',
+        'showOnboardingAds needs a placement with type: onboarding',
+      );
     }
+    return _showFullscreenAds(
+      context,
+      key,
+      onboardingPage: page,
+      loading: loading,
+      preloadNextAd: true,
+      skipInterstitial: false,
+      onBeforeInterstitialShow: null,
+      onAdReady: onAdReady,
+      loadTimeout: readyTimeout,
+    );
   }
 
-  _FullscreenLoadingRoute? _openLoadingRoute(
-    BuildContext context,
-    AdPlacement placement,
-    Widget? loading,
-  ) {
-    if (loading == null ||
-        !context.mounted ||
-        CoreAds.getStatus(placement) == AdLoadStatus.ready) {
-      return null;
+  /// Đổi bộ quảng cáo cho nhóm user mới, theo `ads_profile` của script đang
+  /// chạy. Gọi khi attribution Adjust về muộn (user marketing → FULL), khi
+  /// user mua / hết Premium, hoặc đổi máy test.
+  ///
+  /// Bộ không đổi thì không làm gì. Xem [switchScenario].
+  Future<AdResult<void>> updateAudience({
+    required bool isPremium,
+    required bool isMarketingUser,
+    required bool isTestDevice,
+  }) => switchScenario(
+    script.profile.scenarioFor(
+      isPremium: isPremium,
+      isMarketingUser: isMarketingUser,
+      isTestDevice: isTestDevice,
+    ),
+  );
+
+  /// Đọc lại JSON hiện tại với bộ [scenario] và áp ngay trong phiên: ID, cooldown
+  /// và mọi slot đổi theo bộ mới; bộ đếm `step` được giữ. Đang có luồng toàn
+  /// màn hình hoặc màn Welcome Back thì đổi ngay sau khi chúng kết thúc.
+  Future<AdResult<void>> switchScenario(AdScriptScenario scenario) {
+    if (scenario == script.scenario && _pendingScenario == null) {
+      return Future.value(const AdResult.success(null));
     }
-    return _FullscreenLoadingRoute.open(context, loading);
+    if (_flowActive || _welcomeBackOpen) {
+      _pendingScenario = scenario;
+      return (_pendingSwitch ??= Completer<AdResult<void>>()).future;
+    }
+    return applyRemoteJson(script.source, scenario: scenario);
+  }
+
+  void _applyPendingScenario() {
+    final scenario = _pendingScenario;
+    final completer = _pendingSwitch;
+    if (scenario == null || _flowActive || _welcomeBackOpen) return;
+    _pendingScenario = null;
+    _pendingSwitch = null;
+    final applying = scenario == script.scenario
+        ? Future.value(const AdResult<void>.success(null))
+        : applyRemoteJson(script.source, scenario: scenario);
+    unawaited(applying.then((result) => completer?.complete(result)));
+  }
+
+  /// Bắt đầu hiện quảng cáo mỗi khi user quay lại app từ nền, theo
+  /// placement `type: resume` (`script.resumeKey`).
+  ///
+  /// Không chạy ở lần mở app đầu tiên (chỉ sau khi app đã xuống nền), khi đang
+  /// có luồng toàn màn hình hoặc màn Welcome Back, ngay sau [skipNextResume],
+  /// khi placement tắt hoặc chưa đủ khoảng cách: `aoa` theo `open_gap_ms` và
+  /// `open_inter_gap_ms`; `inter`, `native_as_inter`, `inter_then_native` tính
+  /// như 1 lần Inter, theo `inter_gap_ms` và `open_inter_gap_ms`. Có tên trong
+  /// `inter_gap_ignore` thì đứng ngoài mọi khoảng cách.
+  ///
+  /// Màn Welcome Back:
+  /// - `ad_type: aoa`: không có, App Open hiện ngay.
+  /// - `custom_ui: true`: màn riêng của app do [welcomeBack] dựng; gắn
+  ///   `request.onContinue` vào nút Continue. App không truyền [welcomeBack]
+  ///   thì quảng cáo hiện ngay.
+  /// - `custom_ui: false`: màn mặc định của package, hiện chưa có nên quảng
+  ///   cáo hiện ngay.
+  ///
+  /// [appStateStream] thay nguồn sự kiện nền/foreground của AdMob (dùng cho
+  /// test).
+  void startResumeAds({
+    required GlobalKey<NavigatorState> navigatorKey,
+    AdWelcomeBackBuilder? welcomeBack,
+    Widget? loading,
+    Stream<AppState>? appStateStream,
+  }) {
+    stopResumeAds();
+    _resumeNavigatorKey = navigatorKey;
+    _welcomeBack = welcomeBack;
+    _resumeLoading = loading;
+    final Stream<AppState> events;
+    if (appStateStream != null) {
+      events = appStateStream;
+    } else {
+      _startedAppStateEvents = true;
+      unawaited(AppStateEventNotifier.startListening());
+      events = AppStateEventNotifier.appStateStream;
+    }
+    _appStateSubscription = events.listen(_onAppState);
+  }
+
+  /// Ngừng nghe sự kiện quay lại app.
+  void stopResumeAds() {
+    unawaited(_appStateSubscription?.cancel());
+    _appStateSubscription = null;
+    if (_startedAppStateEvents) {
+      _startedAppStateEvents = false;
+      unawaited(AppStateEventNotifier.stopListening());
+    }
+    _wentToBackground = false;
+  }
+
+  /// Bỏ qua lần quay lại app kế tiếp, ví dụ trước khi mở share, chọn ảnh,
+  /// mua hàng trong app hoặc hộp thoại xin quyền của hệ thống.
+  void skipNextResume() => _skipNextResume = true;
+
+  /// Chạy placement resume ngay: màn Welcome Back riêng của app (khi
+  /// `custom_ui: true` và `ad_type` khác `aoa`) rồi quảng cáo theo `ad_type`.
+  /// [startResumeAds] gọi hàm này khi app quay lại; app tự bắt sự kiện
+  /// lifecycle thì gọi trực tiếp. Trả null khi không có gì để hiện.
+  Future<AdScenarioShowResult?> showResumeAds() => _showResumeAds();
+
+  /// Hiện quảng cáo Splash của placement [key] như [showFullscreenAds]; placement
+  /// đang bật mà không hiện được ad thì gọi [markSplashAdMissed] để bù ở
+  /// `settings.splash_fallback`.
+  ///
+  /// `splash_timeout_ms` do app xử lý: base không tự áp. App đọc
+  /// `script.settings.splashTimeout` rồi truyền vào [readyTimeout] (hoặc phần
+  /// thời gian còn lại của màn Splash); hết giờ thì hàm trả về, không hiện ad.
+  /// [Duration.zero] (mặc định) = chờ đến khi tải xong hoặc lỗi.
+  Future<AdScenarioShowResult> showSplashAds(
+    BuildContext context,
+    String key, {
+    Widget? loading,
+    Duration readyTimeout = Duration.zero,
+    Future<void> Function()? onAdReady,
+  }) async {
+    final result = await showFullscreenAds(
+      context,
+      key,
+      loading: loading,
+      onAdReady: onAdReady,
+      readyTimeout: readyTimeout,
+    );
+    if (result.plan.isEnabled && !result.adShown) markSplashAdMissed();
+    return result;
   }
 
   /// Khởi tạo CoreAds bằng ID và cooldown lấy từ script ban đầu.
@@ -292,7 +388,6 @@ final class AdScenarioController extends ChangeNotifier {
   Future<AdResult<void>> applyRemoteJson(
     String source, {
     AdScriptScenario? scenario,
-    String? pagesJson,
   }) async {
     if (_busy) return _busyResult();
     _busy = true;
@@ -300,7 +395,6 @@ final class AdScenarioController extends ChangeNotifier {
       final nextScript = AdScript.parse(
         source,
         scenario: scenario ?? script.scenario,
-        pagesJson: pagesJson,
         useTestIds: useTestIds,
       );
       final nextCoordinator = _makeCoordinator(nextScript);
@@ -341,26 +435,31 @@ final class AdScenarioController extends ChangeNotifier {
         callCounter: _callCounter,
       );
 
-  /// Áp các fullscreen gap của config v2 vào cooldown hiện có.
+  /// Áp `profiles.<bộ>.settings` (inter_gap_ms, open_gap_ms,
+  /// open_inter_gap_ms, inter_gap_ignore) vào cooldown của CoreAds.
   AdsConfig _configForScript(AdScenarioCoordinator coordinator) {
-    final script = coordinator.script;
-    final base = buildAdsConfig(coordinator.buildAdUnitIds());
-    final gap = script.settings.gapFor(script.scenario);
-    final cooldown = base.fullscreenCooldown;
-    return base.withFullscreenCooldown(
+    final gaps = coordinator.script.profileSettings;
+    return buildAdsConfig(coordinator.buildAdUnitIds()).withFullscreenCooldown(
       FullscreenAdCooldownConfig(
-        interstitialInterval: gap.interval,
+        interstitialInterval: gaps.interGap,
+        // inter_gap_ignore: đứng ngoài mọi khoảng cách, bất kể ad type
+        // (bước inter, native thay inter, hay App Open).
         ignoredInterstitialPlacementKeys: {
-          for (final key in gap.ignoredScenarioKeys) '$key.inter',
+          for (final key in gaps.interGapIgnore) '$key.inter',
         },
-        appOpenInterval:
-            script.settings.appOpenGapFor(script.scenario) ??
-            cooldown.appOpenInterval,
-        interstitialAppOpenInterval:
-            script.settings.interstitialAppOpenGapFor(script.scenario) ??
-            cooldown.interstitialAppOpenInterval,
+        ignoredAppOpenPlacementKeys: {
+          for (final key in gaps.interGapIgnore) '$key.app_open',
+        },
+        appOpenInterval: gaps.openGap,
+        interstitialAppOpenInterval: gaps.openInterGap,
       ),
     );
+  }
+
+  @override
+  void dispose() {
+    stopResumeAds();
+    super.dispose();
   }
 
   AdResult<void> _busyResult() => const AdResult.failure(
@@ -369,54 +468,4 @@ final class AdScenarioController extends ChangeNotifier {
       message: 'Another ad scenario operation is in progress.',
     ),
   );
-}
-
-/// Giữ route loading cho đến khi SDK báo ad đã hiện hoặc lần show kết thúc.
-final class _FullscreenLoadingRoute {
-  _FullscreenLoadingRoute._(this.navigator, this.route);
-
-  final NavigatorState navigator;
-  final PageRoute<void> route;
-  bool _closed = false;
-
-  static _FullscreenLoadingRoute open(BuildContext context, Widget loading) {
-    final navigator = Navigator.of(context);
-    final backgroundColor = Theme.of(context).scaffoldBackgroundColor;
-    final route = PageRouteBuilder<void>(
-      transitionDuration: Duration.zero,
-      reverseTransitionDuration: Duration.zero,
-      pageBuilder: (context, animation, secondaryAnimation) => PopScope(
-        canPop: false,
-        child: Material(
-          color: backgroundColor,
-          child: SizedBox.expand(child: loading),
-        ),
-      ),
-    );
-    final session = _FullscreenLoadingRoute._(navigator, route);
-    navigator.push(route);
-    return session;
-  }
-
-  void close() {
-    if (_closed) return;
-    _closed = true;
-    if (navigator.mounted && route.isActive) navigator.removeRoute(route);
-  }
-}
-
-/// Kết quả của một lần gọi [AdScenarioController.showFullscreenAds].
-///
-/// [fullscreenResult] là kết quả inter/app-open; [nativeAdShown] cho biết
-/// native toàn màn hình đã thực sự xuất hiện hay chưa.
-final class AdScenarioShowResult {
-  const AdScenarioShowResult({
-    required this.plan,
-    required this.nativeAdShown,
-    this.fullscreenResult,
-  });
-
-  final AdScenarioPlan plan;
-  final AdResult<void>? fullscreenResult;
-  final bool nativeAdShown;
 }

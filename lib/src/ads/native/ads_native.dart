@@ -9,6 +9,7 @@ import '../../core/reload/ads_reload_notifier.dart';
 import '../../core/results/ad_failure.dart';
 import '../../core/results/ad_result.dart';
 import '../../app_ads.dart';
+import '../exclusive_ad_mount.dart';
 import 'native_ad_shimmer.dart';
 
 /// Tải và hiển thị native ad của một [AdPlacement].
@@ -104,6 +105,7 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    AdPlacementUsers.add(widget.placement);
     WidgetsBinding.instance.addObserver(this);
     _appResumed =
         WidgetsBinding.instance.lifecycleState == null ||
@@ -120,7 +122,8 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
     _scrollPosition?.removeListener(_scheduleVisibilityCheck);
     AdsReloadNotifier.instance.removePlacementListener(_handlePlacementReload);
     AdsReloadNotifier.instance.removeTypeListener(_handleTypeReload);
-    if (widget.clearOnDispose) {
+    // Màn khác còn dùng placement thì giữ ad trong cache cho màn đó.
+    if (AdPlacementUsers.remove(widget.placement) && widget.clearOnDispose) {
       CoreAds.clear(widget.placement);
     }
     super.dispose();
@@ -147,7 +150,9 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
       _refreshTimer?.cancel();
       _lastVisibleAt = null;
       _loadedToken = -1;
-      if (oldWidget.clearOnDispose) {
+      AdPlacementUsers.add(widget.placement);
+      if (AdPlacementUsers.remove(oldWidget.placement) &&
+          oldWidget.clearOnDispose) {
         CoreAds.clear(oldWidget.placement);
       }
       _loadFuture = _load();

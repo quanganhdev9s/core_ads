@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../ads/demo_ad_keys.dart';
 import '../../ads/demo_ads_controller.dart';
 import 'back_screen.dart';
+import 'collapsible_cases_screen.dart';
 import 'collection_screen.dart';
 import 'config_cases_screen.dart';
 import 'demo_screen_widgets.dart';
@@ -16,6 +17,7 @@ import 'native_catalog_screen.dart';
 import 'native_ui_gallery_screen.dart';
 import 'result_screen.dart';
 import 'settings_screen.dart';
+import 'shared_placement_screen.dart';
 import 'splash_screen.dart';
 import 'theme_screen.dart';
 import 'wallpaper_screen.dart';
@@ -43,14 +45,14 @@ class OverviewScreen extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Config v2 · lib/ads/demo_ad_config.dart',
+            'Config ${scenarios.script.configVersion} · lib/ads/demo_ad_config.dart',
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 8),
           Text(
             '${scenarios.script.placements.length} placements · '
             'scenario=${scenarios.script.scenario.name} · '
-            'on_resume=${scenarios.resolve(DemoAdKeys.onResume).resumeMode ?? 0} · '
+            'on_resume=${scenarios.resolve(DemoAdKeys.onResume).format?.key ?? 'off'} · '
             'rewards earned=${ads.rewardCount}',
           ),
           const SizedBox(height: 8),
@@ -83,7 +85,7 @@ class OverviewScreen extends StatelessWidget {
           ),
           OutlinedButton(
             onPressed: ads.isBusy ? null : ads.applyConfigLive,
-            child: const Text('Apply config v2 live (keep inter counts)'),
+            child: const Text('Apply config live (keep inter counts)'),
           ),
           const SizedBox(height: 12),
           Text('Screens', style: Theme.of(context).textTheme.titleLarge),
@@ -120,9 +122,7 @@ class OverviewScreen extends StatelessWidget {
         dense: true,
         title: Text(key),
         subtitle: Text(
-          plan.resumeMode != null
-              ? 'resume mode ${plan.resumeMode}'
-              : plan.steps.isEmpty
+          plan.steps.isEmpty
               ? 'disabled / no ad step'
               : plan.steps
                     .map((step) {
@@ -152,7 +152,9 @@ class OverviewScreen extends StatelessWidget {
     ('Wallpaper', WallpaperScreen(ads: ads)),
     ('Settings', SettingsScreen(ads: ads)),
     ('Config v2 cases', ConfigCasesScreen(ads: ads)),
+    ('Collapsible cases', CollapsibleCasesScreen(ads: ads)),
     ('Back', BackScreen(ads: ads)),
+    ('Shared placement', SharedPlacementScreen(ads: ads)),
     ('Native Catalog', NativeCatalogScreen(ads: ads)),
     ('Native UI gallery', NativeUiGalleryScreen(ads: ads)),
   ];
@@ -163,9 +165,9 @@ class OverviewScreen extends StatelessWidget {
     DemoAdKeys.nativeLanguage2 ||
     DemoAdKeys.nativeLanguageSmall ||
     DemoAdKeys.interLanguage => LanguageScreen(ads: ads),
-    DemoAdKeys.nativeOnboarding ||
     DemoAdKeys.nativeFullOnboarding ||
     DemoAdKeys.interOnboarding => IntroScreen(ads: ads),
+    _ when key.startsWith('native_onboarding_') => IntroScreen(ads: ads),
     DemoAdKeys.nativeGetStart ||
     DemoAdKeys.nativeGetStart2 ||
     DemoAdKeys.interStart => GetStartScreen(ads: ads),
@@ -198,6 +200,7 @@ class OverviewScreen extends StatelessWidget {
     DemoAdKeys.nativeTestDisabled ||
     DemoAdKeys.rewardTest ||
     DemoAdKeys.rewardInterTest => ConfigCasesScreen(ads: ads),
+    DemoAdKeys.nativeTestCollapBottom => CollapsibleCasesScreen(ads: ads),
     DemoAdKeys.interBack => BackScreen(ads: ads),
     _ => NativeCatalogScreen(ads: ads),
   };

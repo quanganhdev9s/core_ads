@@ -30,6 +30,11 @@ abstract interface class AdsRepository {
   /// Updates fullscreen ad cooldown rules used by future show checks.
   void updateFullscreenCooldown(FullscreenAdCooldownConfig cooldown);
 
+  /// Records a fullscreen show that did not go through an interstitial or
+  /// app-open manager (a full-screen native standing in for an interstitial),
+  /// so cooldowns count it. [placement] carries the type and key to record.
+  void markFullscreenShown(AdPlacement placement);
+
   /// Builds a banner widget for [placement].
   Widget banner(AdPlacement placement);
 

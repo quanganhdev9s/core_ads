@@ -1,331 +1,841 @@
-/// Config v2 dùng để sửa và test trực tiếp trong example.
+/// Cấu hình quảng cáo dùng để sửa và test trực tiếp trong example.
 ///
-/// Khi cần test một case, chỉnh JSON bên dưới rồi hot restart app.
+/// Cùng cấu trúc với file JSON trên Remote Config (version 1). Khi cần test
+/// một case, chỉnh JSON bên dưới rồi hot restart app. ID trong `ad_ids` là ID
+/// test của Google; example chạy với `useTestIds` nên ID theo nền tảng do
+/// `ScriptedDemoAds` cấp.
 const String demoAdConfigJson = r'''
 {
-  "ad_settings": {
-    "ads_profile": 2,
-    "splash_fallback": "inter_language",
+  "config_version": "demo",
+  "version": 1,
+  "ads_profile": 2,
+  "settings": {
+    "splash_timeout_ms": 8000,
+    "splash_fallback": [
+      "inter_language"
+    ],
     "language_next_style": "icon",
     "language_next_delay_ms": 800,
     "language_show_loading": true,
-    "full_inter_gap_ms": 10000,
-    "full_inter_gap_ignore": [
-      "ads_splash",
-      "inter_language",
-      "inter_onboarding"
-    ],
-    "basic_inter_gap_ms": 90000,
-    "full_open_gap_ms": 30000,
-    "basic_open_gap_ms": 90000,
-    "full_open_inter_gap_ms": 15000,
-    "basic_open_inter_gap_ms": 30000,
-    "splash_min_ms": 3000,
-    "splash_max_ms": 8000
+    "onboarding_swipe": true,
+    "onboarding_next_style": "icon",
+    "onboarding_show_dots": true,
+    "onboarding_indicator_position": "above",
+    "onboarding_pages": {
+      "4": {
+        "next_style": "text",
+        "indicator_position": "below"
+      }
+    },
+    "onboarding_next_delay_ms": 0,
+    "onboarding_full_close_button": "next"
   },
-  "ad_placements": {
+  "profiles": {
     "full": {
-      "ads_splash": {
-        "format": "inter_then_native_full",
-        "wait_ms": 5000
-      },
-      "native_splash": {
-        "enable": true,
-        "template": "Big5"
-      },
-      "native_language": {
-        "template": "LanguageStart1"
-      },
-      "native_language_2": {
-        "enable": true,
-        "template": "LanguageStart2"
-      },
-      "native_language_small": {
-        "enable": true
-      },
-      "inter_language": {
-        "format": "inter_then_native_full",
-        "wait_ms": 3000
-      },
-      "native_onboarding": {
-        "template": "Big4",
-         "pages": [
-        2,
-        4
-      ]
-      },
-      "native_full_onboarding": {
-        "enable": true
-      },
-      "inter_onboarding": {
-        "wait_ms": 5000
-      },
-      "on_resume": {
-        "format": "welcome_back"
-      },
-      "inter_welcome_back": {
-        "format": "inter_then_native_full",
-        "template": "Full2",
-        "wait_ms": 3000
-      },
-      "native_welcome_back": {
-        "template": "Big5"
-      },
-      "banner_home": {
-        "format": "native_collapsible",
-        "open_ad_on_clicks": [
-          2,
-          4
+      "settings": {
+        "inter_gap_ms": 10000,
+        "open_inter_gap_ms": 15000,
+        "open_gap_ms": 30000,
+        "inter_gap_ignore": [
+          "ads_splash",
+          "inter_language",
+          "inter_onboarding"
         ]
       },
-      "native_get_start": {
-        "enable": true,
-        "template": "LanguageStart1"
-      },
-      "native_get_start_2": {
-        "enable": true,
-        "template": "LanguageStart2"
-      },
-      "native_setting": {
-        "enable": true,
-        "template": "setting_card_amber"
-      },
-      "ads_test_aoa": {
-        "format": "aoa",
-        "enable": true,
-        "wait_ms": 3000
-      },
-      "ads_test_inter": {
-        "format": "inter",
-        "enable": true,
-        "wait_ms": 3000
-      },
-      "inter_test_native_full": {
-        "format": "native_full",
-        "enable": true,
-        "wait_ms": 3000
-      },
-      "banner_test_collapsible": {
-        "format": "banner_collapsible",
-        "enable": true,
-        "refresh_ms": 30000
-      },
-      "banner_test_native_banner": {
-        "format": "banner",
-        "enable": true
-      },
-      "banner_test_native_banner_collapsible": {
-        "format": "banner_collapsible",
-        "enable": true
-      },
-      "banner_test_native": {
-        "format": "native",
-        "enable": true,
-        "template": "Small2"
-      },
-      "native_test_collap": {
-        "enable": true,
-        "template": "Collap1",
-        "open_ad_on_clicks": [
-          2,
-          4
-        ]
-      },
-      "reward_test": {
-        "enable": true
-      },
-      "reward_inter_test": {
-        "enable": true
-      },
-      "native_test_disabled": {
-        "enable": false,
-        "template": "Big1"
+      "placements": {
+        "native_splash": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": true,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "cta_top_purple"
+        },
+        "ads_splash": {
+          "type": "splash",
+          "ad_type": "inter_then_native",
+          "enable": true,
+          "ad_ids": {
+            "inter": [
+              "ca-app-pub-3940256099942544/1033173712"
+            ],
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Full1",
+          "wait_ms": 5000
+        },
+        "native_language": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": true,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Big1"
+        },
+        "native_language_2": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": true,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Big2"
+        },
+        "native_language_small": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": true,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Tiny1"
+        },
+        "inter_language": {
+          "type": "inter",
+          "ad_type": "inter_then_native",
+          "enable": true,
+          "ad_ids": {
+            "inter": [
+              "ca-app-pub-3940256099942544/1033173712"
+            ],
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Full1",
+          "wait_ms": 3000
+        },
+        "native_onboarding_1": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": false,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Big4"
+        },
+        "native_onboarding_2": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": true,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Big4"
+        },
+        "native_onboarding_3": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": false,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Big4"
+        },
+        "native_onboarding_4": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": true,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Big4"
+        },
+        "native_full_onboarding": {
+          "type": "onboarding",
+          "ad_type": "native",
+          "enable": true,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Full1",
+          "wait_ms": 3000,
+          "pages": [
+            2
+          ]
+        },
+        "inter_onboarding": {
+          "type": "inter",
+          "ad_type": "inter",
+          "enable": true,
+          "ad_ids": {
+            "inter": [
+              "ca-app-pub-3940256099942544/1033173712"
+            ]
+          }
+        },
+        "on_resume": {
+          "type": "resume",
+          "ad_type": "inter_then_native",
+          "enable": true,
+          "ad_ids": {
+            "inter": [
+              "ca-app-pub-3940256099942544/1033173712"
+            ],
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Full2",
+          "wait_ms": 3000,
+          "fallback": "show_available",
+          "custom_ui": true
+        },
+        "native_welcome_back": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": true,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "cta_top_purple"
+        },
+        "banner_home": {
+          "type": "banner",
+          "ad_type": "native_as_banner_collap",
+          "enable": true,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Collap1",
+          "refresh_ms": 0,
+          "open_ad_on_clicks": [
+            2,
+            4
+          ]
+        },
+        "native_home_feed": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": true,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "dark_card",
+          "templates": [
+            {
+              "template": "dark_card",
+              "desc": "Home"
+            },
+            {
+              "template": "Small2",
+              "desc": "Settings"
+            }
+          ]
+        },
+        "inter_home": {
+          "type": "inter",
+          "ad_type": "inter_then_native",
+          "enable": true,
+          "ad_ids": {
+            "inter": [
+              "ca-app-pub-3940256099942544/1033173712"
+            ],
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Full1",
+          "step": 2
+        },
+        "native_get_start": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": true,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Big1"
+        },
+        "native_get_start_2": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": true,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Big2"
+        },
+        "banner_setting": {
+          "type": "banner",
+          "ad_type": "banner",
+          "enable": false,
+          "ad_ids": {
+            "banner": [
+              "ca-app-pub-3940256099942544/6300978111"
+            ]
+          }
+        },
+        "native_setting": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": true,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "setting_card_amber"
+        },
+        "ads_test_aoa": {
+          "type": "splash",
+          "ad_type": "aoa",
+          "enable": true,
+          "ad_ids": {
+            "aoa": [
+              "ca-app-pub-3940256099942544/9257395921"
+            ]
+          }
+        },
+        "ads_test_inter": {
+          "type": "splash",
+          "ad_type": "inter",
+          "enable": true,
+          "ad_ids": {
+            "inter": [
+              "ca-app-pub-3940256099942544/1033173712"
+            ]
+          }
+        },
+        "inter_test_native_full": {
+          "type": "inter",
+          "ad_type": "native_as_inter",
+          "enable": true,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Full1",
+          "wait_ms": 3000
+        },
+        "banner_test_collapsible": {
+          "type": "banner",
+          "ad_type": "banner_collapsible",
+          "enable": true,
+          "ad_ids": {
+            "banner": [
+              "ca-app-pub-3940256099942544/6300978111"
+            ]
+          },
+          "refresh_ms": 30000
+        },
+        "banner_test_native_banner": {
+          "type": "banner",
+          "ad_type": "banner",
+          "enable": true,
+          "ad_ids": {
+            "banner": [
+              "ca-app-pub-3940256099942544/6300978111"
+            ]
+          }
+        },
+        "banner_test_native_banner_collapsible": {
+          "type": "banner",
+          "ad_type": "banner_collapsible",
+          "enable": true,
+          "ad_ids": {
+            "banner": [
+              "ca-app-pub-3940256099942544/6300978111"
+            ]
+          },
+          "collapsible_position": "top"
+        },
+        "banner_test_native": {
+          "type": "banner",
+          "ad_type": "native_as_banner",
+          "enable": true,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Small2"
+        },
+        "native_test_collap": {
+          "type": "banner",
+          "ad_type": "native_as_banner_collap",
+          "enable": true,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Collap1",
+          "open_ad_on_clicks": [
+            2,
+            4
+          ],
+          "collapsible_position": "top"
+        },
+        "native_test_collap_bottom": {
+          "type": "banner",
+          "ad_type": "native_as_banner_collap",
+          "enable": true,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Collap1",
+          "refresh_ms": 30000,
+          "collapsible_position": "bottom"
+        },
+        "reward_test": {
+          "type": "reward",
+          "ad_type": "reward",
+          "enable": true,
+          "ad_ids": {
+            "reward": [
+              "ca-app-pub-3940256099942544/5224354917"
+            ]
+          }
+        },
+        "reward_inter_test": {
+          "type": "reward_inter",
+          "ad_type": "reward_inter",
+          "enable": true,
+          "ad_ids": {
+            "reward_inter": [
+              "ca-app-pub-3940256099942544/5354046379"
+            ]
+          }
+        },
+        "native_test_disabled": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": false,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Big1"
+        }
       }
     },
     "basic": {
-      "ads_splash": {
-        "format": "aoa"
+      "settings": {
+        "inter_gap_ms": 90000,
+        "open_inter_gap_ms": 30000,
+        "open_gap_ms": 90000
       },
-      "on_resume": {
-        "format": "aoa"
-      },
-      "banner_home": {
-        "format": "banner"
-      },
-      "inter_home": {
-        "format": "inter"
-      },
-      "banner_setting": {
-        "format": "banner"
-      },
-      "native_setting": {
-        "enable": true,
-        "template": "setting_card_amber"
-      },
-      "reward_test": {
-        "enable": true
-      },
-      "reward_inter_test": {
-        "enable": true
-      },
-      "native_test_disabled": {
-        "enable": false,
-        "template": "Big1"
+      "placements": {
+        "native_splash": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": false,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "cta_top_purple"
+        },
+        "ads_splash": {
+          "type": "splash",
+          "ad_type": "aoa",
+          "enable": true,
+          "ad_ids": {
+            "aoa": [
+              "ca-app-pub-3940256099942544/9257395921"
+            ]
+          }
+        },
+        "native_language": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": false,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Big1"
+        },
+        "native_language_2": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": false,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Big2"
+        },
+        "native_language_small": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": false,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Tiny1"
+        },
+        "inter_language": {
+          "type": "inter",
+          "ad_type": "inter_then_native",
+          "enable": false,
+          "ad_ids": {
+            "inter": [
+              "ca-app-pub-3940256099942544/1033173712"
+            ],
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Full1",
+          "wait_ms": 3000
+        },
+        "native_onboarding_1": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": false,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Big4"
+        },
+        "native_onboarding_2": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": false,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Big4"
+        },
+        "native_onboarding_3": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": false,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Big4"
+        },
+        "native_onboarding_4": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": false,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Big4"
+        },
+        "native_full_onboarding": {
+          "type": "onboarding",
+          "ad_type": "native",
+          "enable": false,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Full1",
+          "wait_ms": 3000,
+          "pages": [
+            2
+          ]
+        },
+        "inter_onboarding": {
+          "type": "inter",
+          "ad_type": "inter",
+          "enable": false,
+          "ad_ids": {
+            "inter": [
+              "ca-app-pub-3940256099942544/1033173712"
+            ]
+          }
+        },
+        "on_resume": {
+          "type": "resume",
+          "ad_type": "aoa",
+          "enable": true,
+          "ad_ids": {
+            "aoa": [
+              "ca-app-pub-3940256099942544/9257395921"
+            ]
+          },
+          "custom_ui": false
+        },
+        "native_welcome_back": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": false,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "cta_top_purple"
+        },
+        "banner_home": {
+          "type": "banner",
+          "ad_type": "banner",
+          "enable": true,
+          "ad_ids": {
+            "banner": [
+              "ca-app-pub-3940256099942544/6300978111"
+            ]
+          }
+        },
+        "native_home_feed": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": false,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "dark_card",
+          "templates": [
+            {
+              "template": "dark_card",
+              "desc": "Home"
+            },
+            {
+              "template": "Small2",
+              "desc": "Settings"
+            }
+          ]
+        },
+        "inter_home": {
+          "type": "inter",
+          "ad_type": "inter",
+          "enable": true,
+          "ad_ids": {
+            "inter": [
+              "ca-app-pub-3940256099942544/1033173712"
+            ]
+          }
+        },
+        "native_get_start": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": false,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Big1"
+        },
+        "native_get_start_2": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": false,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Big2"
+        },
+        "banner_setting": {
+          "type": "banner",
+          "ad_type": "banner",
+          "enable": true,
+          "ad_ids": {
+            "banner": [
+              "ca-app-pub-3940256099942544/6300978111"
+            ]
+          }
+        },
+        "native_setting": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": true,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "setting_card_amber"
+        },
+        "ads_test_aoa": {
+          "type": "splash",
+          "ad_type": "aoa",
+          "enable": false,
+          "ad_ids": {
+            "aoa": [
+              "ca-app-pub-3940256099942544/9257395921"
+            ]
+          }
+        },
+        "ads_test_inter": {
+          "type": "splash",
+          "ad_type": "inter",
+          "enable": false,
+          "ad_ids": {
+            "inter": [
+              "ca-app-pub-3940256099942544/1033173712"
+            ]
+          }
+        },
+        "inter_test_native_full": {
+          "type": "inter",
+          "ad_type": "native_as_inter",
+          "enable": false,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Full1",
+          "wait_ms": 3000
+        },
+        "banner_test_collapsible": {
+          "type": "banner",
+          "ad_type": "banner_collapsible",
+          "enable": false,
+          "ad_ids": {
+            "banner": [
+              "ca-app-pub-3940256099942544/6300978111"
+            ]
+          },
+          "refresh_ms": 30000
+        },
+        "banner_test_native_banner": {
+          "type": "banner",
+          "ad_type": "banner",
+          "enable": false,
+          "ad_ids": {
+            "banner": [
+              "ca-app-pub-3940256099942544/6300978111"
+            ]
+          }
+        },
+        "banner_test_native_banner_collapsible": {
+          "type": "banner",
+          "ad_type": "banner_collapsible",
+          "enable": false,
+          "ad_ids": {
+            "banner": [
+              "ca-app-pub-3940256099942544/6300978111"
+            ]
+          },
+          "collapsible_position": "top"
+        },
+        "banner_test_native": {
+          "type": "banner",
+          "ad_type": "native_as_banner",
+          "enable": false,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Small2"
+        },
+        "native_test_collap": {
+          "type": "banner",
+          "ad_type": "native_as_banner_collap",
+          "enable": false,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Collap1",
+          "open_ad_on_clicks": [
+            2,
+            4
+          ],
+          "collapsible_position": "top"
+        },
+        "native_test_collap_bottom": {
+          "type": "banner",
+          "ad_type": "native_as_banner_collap",
+          "enable": false,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Collap1",
+          "refresh_ms": 30000,
+          "collapsible_position": "bottom"
+        },
+        "reward_test": {
+          "type": "reward",
+          "ad_type": "reward",
+          "enable": true,
+          "ad_ids": {
+            "reward": [
+              "ca-app-pub-3940256099942544/5224354917"
+            ]
+          }
+        },
+        "reward_inter_test": {
+          "type": "reward_inter",
+          "ad_type": "reward_inter",
+          "enable": true,
+          "ad_ids": {
+            "reward_inter": [
+              "ca-app-pub-3940256099942544/5354046379"
+            ]
+          }
+        },
+        "native_test_disabled": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": false,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Big1"
+        }
       }
     }
   },
-  "ad_ids": {
-    "aoa_splash": [
-      "ca-app-pub-5839201746382519/8274610392",
-      "ca-app-pub-7193842056174928/3948271056",
-      "ca-app-pub-2649183750294618/6150392847"
-    ],
-    "inter_splash": [
-      "ca-app-pub-8401937264518293/1937460285",
-      "ca-app-pub-3928571046382917/7482916305",
-      "ca-app-pub-6150284937618402/2849371056"
-    ],
-    "native_inter_splash": [
-      "ca-app-pub-1738492057619384/5028173946",
-      "ca-app-pub-9284610375821946/8361940275",
-      "ca-app-pub-4817263950184726/7193058264"
-    ],
-    "native_splash": [
-      "ca-app-pub-6591827403951628/3748291056",
-      "ca-app-pub-2057384916273840/9182736450",
-      "ca-app-pub-8374916250381749/4618293750"
-    ],
-    "native_language": [
-      "ca-app-pub-3948172056384917/7281940635",
-      "ca-app-pub-7182946503817294/5938172046",
-      "ca-app-pub-5029381746293815/1847263950"
-    ],
-    "native_language_2": [
-      "ca-app-pub-8293746150283947/6158273940",
-      "ca-app-pub-4619283750192837/3928471056",
-      "ca-app-pub-1938472650193847/8273946150"
-    ],
-    "native_language_small": [
-      "ca-app-pub-5728193640281759/3946158270",
-      "ca-app-pub-9182736405819273/7461928305",
-      "ca-app-pub-3847261950384726/2059381746"
-    ],
-    "inter_language": [
-      "ca-app-pub-7281936405827193/9183746250",
-      "ca-app-pub-3059182746305918/4728193650",
-      "ca-app-pub-6192847350619284/8371052946"
-    ],
-    "native_inter_language": [
-      "ca-app-pub-8472916305847291/2059384716",
-      "ca-app-pub-1928374650192837/5847261930",
-      "ca-app-pub-6382917405638291/7293846150"
-    ],
-    "native_onboarding_1": [
-      "ca-app-pub-2938471056293847/6150293847",
-      "ca-app-pub-7192836405719283/3847261950",
-      "ca-app-pub-4059182736405918/8273941056"
-    ],
-    "native_onboarding_2": [
-      "ca-app-pub-9183746250918374/2938476150",
-      "ca-app-pub-3846150297384615/7192836450",
-      "ca-app-pub-5729384610572938/1847263950"
-    ],
-    "native_onboarding_3": [
-      "ca-app-pub-6273849105627384/9384716250",
-      "ca-app-pub-1938475620193847/6150293847",
-      "ca-app-pub-8405729163840572/7293846150"
-    ],
-    "native_onboarding_4": [
-      "ca-app-pub-4758291630475829/1938476250",
-      "ca-app-pub-9182637405918263/3847192056",
-      "ca-app-pub-6384729150638472/8273946150"
-    ],
-    "native_full_onboarding": [
-      "ca-app-pub-7293846150729384/6150283947",
-      "ca-app-pub-3847192056384719/9283746150",
-      "ca-app-pub-1938476250193847/5029381746"
-    ],
-    "inter_onboarding": [
-      "ca-app-pub-5729183640572918/8372946150",
-      "ca-app-pub-9183742056918374/3847261950",
-      "ca-app-pub-6283947150628394/7192836450"
-    ],
-    "native_inter_onboarding": [
-      "ca-app-pub-3947261850394726/8271936450",
-      "ca-app-pub-7193846250719384/1938472056",
-      "ca-app-pub-5829173640582917/6384729150"
-    ],
-    "on_resume": [
-      "ca-app-pub-8273946150827394/1938476250",
-      "ca-app-pub-3847269150384726/7192836405",
-      "ca-app-pub-6150293847615029/9283746150"
-    ],
-    "native_welcome_back": [
-      "ca-app-pub-1938472056193847/5728193640",
-      "ca-app-pub-7283946150728394/3847261950",
-      "ca-app-pub-4059182736405917/8273946150"
-    ],
-    "banner_home": [
-      "ca-app-pub-9182736450918273/3847192056",
-      "ca-app-pub-5729384610572937/6150283947",
-      "ca-app-pub-3847261950384725/7192836450"
-    ],
-    "native_home": [
-      "ca-app-pub-6273849150627384/1938472056",
-      "ca-app-pub-8192736450819273/3847261950",
-      "ca-app-pub-3948172650394817/7283946150"
-    ],
-    "native_collap_home": [
-      "ca-app-pub-7192836450719283/1938476250",
-      "ca-app-pub-5829381746582938/8273946150",
-      "ca-app-pub-3847261950384724/6150293847"
-    ],
-    "native_home_feed": [
-      "ca-app-pub-9183746250918373/3847192056",
-      "ca-app-pub-6273948150627394/7192836450",
-      "ca-app-pub-1938472650193846/8273946150"
-    ],
-    "inter_home": [
-      "ca-app-pub-5729183640572917/3847261950",
-      "ca-app-pub-8192736450819272/6150293847",
-      "ca-app-pub-3947261850394725/7192836450"
-    ],
-    "native_inter_home": [
-      "ca-app-pub-7283946150728393/1938476250",
-      "ca-app-pub-3847261950384723/8273946150",
-      "ca-app-pub-6150293847615028/3847192056"
-    ],
-    "banner_setting": [
-      "ca-app-pub-9182736450918272/7192836450",
-      "ca-app-pub-5729384610572936/1938476250",
-      "ca-app-pub-3948172650394816/8273946150"
-    ],
-    "native_get_start_2": [
-      "ca-app-pub-8293746150283947/6158273940"
-    ],
-    "native_setting": [
-      "ca-app-pub-3948172056384917/7281940635"
-    ],
-    "native_inter_test_native_full": [
-      "ca-app-pub-8472916305847291/2059384716"
-    ],
-    "banner_test_collapsible": [
-      "ca-app-pub-9182736450918273/3847192056"
-    ],
-    "banner_test_native_banner": [
-      "ca-app-pub-9182736450918273/3847192056"
-    ],
-    "banner_test_native_banner_collapsible": [
-      "ca-app-pub-9182736450918273/3847192056"
-    ],
-    "native_test_native": [
-      "ca-app-pub-6273849150627384/1938472056"
-    ],
-    "native_test_collap": [
-      "ca-app-pub-7192836450719283/1938476250"
-    ]
-  },
-  "ad_templates": {
+  "templates": {
     "cta_top_purple": {
       "base": "Big5",
       "cta_bg": "#7B2FA6",
@@ -347,19 +857,7 @@ const String demoAdConfigJson = r'''
     "setting_card_amber": {
       "base": "Big2",
       "cta_bg": "#FFC107"
-    },
-    "Big5": {
-      "cta_bg": "#7B2FA6"
     }
-  },
-  "pages": {
-    "native_onboarding": [
-      2,
-      4
-    ],
-    "native_full_onboarding": [
-      2
-    ]
   }
 }
 ''';

@@ -86,10 +86,14 @@ class DemoInlineAdCard extends StatefulWidget {
     required this.ads,
     required this.placementKey,
     super.key,
+    this.template,
   });
 
   final DemoAdsController ads;
   final String placementKey;
+
+  /// Template của màn này trong `templates` của placement (tên hoặc `desc`).
+  final String? template;
 
   @override
   State<DemoInlineAdCard> createState() => _DemoInlineAdCardState();
@@ -100,7 +104,10 @@ class _DemoInlineAdCardState extends State<DemoInlineAdCard> {
 
   @override
   Widget build(BuildContext context) {
-    final plan = widget.ads.scenarios.resolve(widget.placementKey);
+    final plan = widget.ads.scenarios.resolve(
+      widget.placementKey,
+      template: widget.template,
+    );
     final nativeSteps = plan.steps
         .where((step) => step.placement.type == AdType.native)
         .toList();
@@ -120,6 +127,8 @@ class _DemoInlineAdCardState extends State<DemoInlineAdCard> {
                   '${plan.steps.map((step) => step.branch).join(', ')} - '
                       '${plan.native?.placement.nativeFactoryId}',
             ),
+            if (plan.collapsiblePosition case final position?)
+              Text('collapsible_position: ${position.key}'),
             const SizedBox(height: 8),
             if (!plan.isEnabled)
               const Text('Disabled by this JSON')
@@ -133,6 +142,7 @@ class _DemoInlineAdCardState extends State<DemoInlineAdCard> {
                 ),
                 controller: widget.ads.ads,
                 placementKey: widget.placementKey,
+                template: widget.template,
                 expanded: expanded,
                 onCollapsed: () => setState(() => expanded = false),
               ),

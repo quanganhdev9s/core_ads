@@ -38,7 +38,6 @@ export 'src/script/ad_script.dart';
 export 'src/script/ad_config_enums.dart';
 export 'src/script/ad_scenario_coordinator.dart';
 export 'src/script/ad_scenario_controller.dart';
-export 'src/script/ad_scenario_keys.dart';
 export 'src/widgets/core_ad_slot.dart';
 export 'src/widgets/ads_loading_widget.dart';
 

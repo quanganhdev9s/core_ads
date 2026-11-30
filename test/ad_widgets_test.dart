@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/ad_config_json.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -406,9 +408,8 @@ void main() {
           as Map<Object?, Object?>)['collapsedFactoryId'],
       'Collap2Collapsed',
     );
-    await tester.pump(const Duration(seconds: 3));
-    expect(repository.clearedPlacements, isEmpty);
 
+    // Mở rộng lại bằng prop: không tải lại ad.
     await tester.pumpWidget(page());
     expanded = true;
     await tester.pumpWidget(page());
@@ -419,8 +420,88 @@ void main() {
       (layoutCalls.last.arguments as Map<Object?, Object?>)['collapsed'],
       false,
     );
-    await tester.pump(const Duration(seconds: 1));
-    expect(repository.clearedPlacements, isEmpty);
+
+    // Thu gọn lại rồi tới refresh_ms (tính từ lúc native hiện): tải ad mới và
+    // mở rộng lại.
+    await tester.tap(find.byType(NativeAdCloseButton));
+    await tester.pump();
+    expect(
+      (layoutCalls.last.arguments as Map<Object?, Object?>)['collapsed'],
+      true,
+    );
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(repository.clearedPlacements, [expandedPlacement]);
+    expect(repository.loadedNativePlacements.length, 2);
+    expect(tester.getSize(find.byType(AdsCollapsibleNative)).height, 170);
+    expect(
+      (layoutCalls.last.arguments as Map<Object?, Object?>)['collapsed'],
+      false,
+    );
+  });
+
+  testWidgets('collapse to banner shows the banner when the native fails', (
+    tester,
+  ) async {
+    final repository = _FakeAdsRepository()
+      ..nextNativeLoad = Future.value(
+        const AdResult.failure(AdFailure(code: 'no_fill', message: 'No fill')),
+      );
+    await CoreAds.initialize(_config(), repository: repository);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: AdsCollapsibleNative(
+            nativePlacement: _nativeA,
+            bannerPlacement: _bannerA,
+            nativeHeight: 120,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(AdsNative), findsNothing);
+    expect(
+      tester.widget<AdsBanner>(find.byType(AdsBanner)).placement,
+      _bannerA,
+    );
+  });
+
+  testWidgets('collapse to banner expands a new native at refresh time', (
+    tester,
+  ) async {
+    final repository = _FakeAdsRepository();
+    await CoreAds.initialize(_config(), repository: repository);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: AdsCollapsibleNative(
+            nativePlacement: _nativeA,
+            bannerPlacement: _bannerA,
+            nativeHeight: 120,
+            nativeRefreshRate: Duration(seconds: 2),
+            closeButton: SizedBox.square(
+              dimension: 24,
+              child: Text('collapse'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('collapse'));
+    await tester.pump();
+    expect(find.byType(AdsBanner), findsOneWidget);
+    expect(repository.loadedNativePlacements.length, 1);
+
+    // Tới refresh_ms khi đang hiện banner: tải native mới và mở rộng lại.
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(find.byType(AdsBanner), findsNothing);
+    expect(find.byType(AdsNative), findsOneWidget);
+    expect(repository.clearedPlacements, containsAll([_nativeA, _bannerA]));
+    expect(repository.loadedNativePlacements.length, 2);
   });
 
   testWidgets(
@@ -467,13 +548,22 @@ void main() {
   ) async {
     final repository = _FakeAdsRepository();
     final controller = AdScenarioController(
-      initialScript: AdScript.parse('''
-{"ad_settings": {"ads_profile": 1},
- "ad_placements": {"full": {
-   "native_language": {"enable": true, "template": "LanguageStart1"},
-   "native_language_2": {"enable": true, "template": "LanguageStart2"}
- }}}
-'''),
+      initialScript: AdScript.parse(
+        adConfigJson(
+          full: {
+            'native_language': {
+              'type': 'native',
+              'ad_type': 'native',
+              'template': 'Big1',
+            },
+            'native_language_2': {
+              'type': 'native',
+              'ad_type': 'native',
+              'template': 'Big2',
+            },
+          },
+        ),
+      ),
       resolveAdUnitIds: (name, type) => [name],
       buildAdsConfig: (ids) =>
           AdsConfig(environment: AdsEnvironment.test, adUnitIds: ids),
@@ -507,15 +597,33 @@ void main() {
     );
   });
 
-  testWidgets('language slot loads second ID only on first selection', (
+  testWidgets('language slot loads the second placement only once', (
     tester,
   ) async {
     final repository = _FakeAdsRepository();
     final controller = AdScenarioController(
-      initialScript: AdScript.parse('''
-{"ad_placements":{"full":{"native_language":{"template":"LanguageStart1"}}},
- "ad_ids":{"native_language":["first"],"native_language_2":["second"]}}
-'''),
+      initialScript: AdScript.parse(
+        adConfigJson(
+          full: {
+            'native_language': {
+              'type': 'native',
+              'ad_type': 'native',
+              'template': 'Big1',
+              'ad_ids': {
+                'native': ['first'],
+              },
+            },
+            'native_language_2': {
+              'type': 'native',
+              'ad_type': 'native',
+              'template': 'Big2',
+              'ad_ids': {
+                'native': ['second'],
+              },
+            },
+          },
+        ),
+      ),
       resolveAdUnitIds: (name, type) => [name],
       buildAdsConfig: (ids) =>
           AdsConfig(environment: AdsEnvironment.test, adUnitIds: ids),
@@ -524,6 +632,8 @@ void main() {
     );
     addTearDown(controller.dispose);
     await controller.initialize();
+    expect(controller.resolve('native_language').native!.ids, ['first']);
+    expect(controller.resolve('native_language_2').native!.ids, ['second']);
 
     Widget page(bool selected) => MaterialApp(
       home: Scaffold(
@@ -825,6 +935,9 @@ class _FakeAdsRepository implements AdsRepository {
 
   @override
   void updateFullscreenCooldown(FullscreenAdCooldownConfig cooldown) {}
+
+  @override
+  void markFullscreenShown(AdPlacement placement) {}
 
   @override
   Widget banner(AdPlacement placement) => const SizedBox.shrink();

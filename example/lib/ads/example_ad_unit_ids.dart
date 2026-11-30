@@ -11,6 +11,14 @@ class ExampleAdUnitIds {
         : 'ca-app-pub-3940256099942544/6300978111';
   }
 
+  /// Ad unit mẫu collapsible banner của Google: trả về quảng cáo test có phần
+  /// mở rộng / thu gọn (banner mẫu thường thì không có).
+  static String get collapsibleBanner {
+    return Platform.isIOS
+        ? 'ca-app-pub-3940256099942544/8388050270'
+        : 'ca-app-pub-3940256099942544/2014213617';
+  }
+
   static String get interstitial {
     return Platform.isIOS
         ? 'ca-app-pub-3940256099942544/4411468910'

@@ -18,6 +18,12 @@ class SettingsScreen extends StatelessWidget {
       children: [
         DemoInlineAdCard(ads: ads, placementKey: DemoAdKeys.bannerSetting),
         DemoInlineAdCard(ads: ads, placementKey: DemoAdKeys.nativeSetting),
+        // Cùng placement với Home nhưng template của màn Settings.
+        DemoInlineAdCard(
+          ads: ads,
+          placementKey: DemoAdKeys.nativeHomeFeed,
+          template: 'Settings',
+        ),
       ],
     ),
   );

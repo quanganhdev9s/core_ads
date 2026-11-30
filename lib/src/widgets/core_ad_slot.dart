@@ -19,7 +19,7 @@ class CoreAdSlot extends StatefulWidget {
     required this.controller,
     required this.placementKey,
     super.key,
-    this.onboardingPageIndex,
+    this.template,
     this.nativeHeight,
     this.collapsedNativeHeight,
     this.bannerConfig = const BannerAdConfig.banner(),
@@ -33,15 +33,20 @@ class CoreAdSlot extends StatefulWidget {
   final AdScenarioController controller;
   final String placementKey;
 
-  /// Zero-based PageView index for a multi-page onboarding native placement.
-  /// The script's `pages` values are one-based.
-  final int? onboardingPageIndex;
+  /// Template của màn này trong `templates` của placement, theo tên template
+  /// hoặc `desc`. Null dùng template chính (`template`).
+  final String? template;
 
   /// Overrides the height suggested by the selected native factory.
   final double? nativeHeight;
 
   /// Overrides the height suggested by the collapsed native factory.
   final double? collapsedNativeHeight;
+
+  /// Cấu hình banner của app (kích thước). Với `banner_collapsible`, hướng
+  /// neo lấy theo `collapsible_position` của config, không theo
+  /// `bannerConfig.collapsiblePosition`; app đặt slot ở đầu hay chân màn hình
+  /// theo `plan.collapsiblePosition`.
   final BannerAdConfig bannerConfig;
   final bool? expanded;
   final Widget? closeButton;
@@ -86,17 +91,11 @@ class _CoreAdSlotState extends State<CoreAdSlot> {
   @override
   Widget build(BuildContext context) {
     if (!widget.controller.isInitialized) return const SizedBox.shrink();
-    final plan = widget.controller.resolve(widget.placementKey);
+    final plan = widget.controller.resolve(
+      widget.placementKey,
+      template: widget.template,
+    );
     if (!plan.isEnabled) return const SizedBox.shrink();
-    if (widget.onboardingPageIndex case final index?) {
-      final selected = plan.nativeForIntro(index + 1);
-      if (selected == null || !_isInlineNative(selected)) {
-        return const SizedBox.shrink();
-      }
-      return _withSafeArea(
-        _singleFormatAd(selected, MediaQuery.sizeOf(context)),
-      );
-    }
     if (!_canRenderInline(plan)) {
       return _hideInvalidPlan(plan);
     }
@@ -110,7 +109,12 @@ class _CoreAdSlotState extends State<CoreAdSlot> {
       ),
       AdInlineMode.adMobCollapsibleBanner => AdsBanner(
         placement: plan.banner!.placement,
-        config: widget.bannerConfig.withCollapsible(true),
+        // Hướng neo theo `collapsible_position` của config; app đặt slot ở
+        // đầu hay chân màn hình theo cùng giá trị (`plan.collapsiblePosition`).
+        config: widget.bannerConfig.withCollapsible(
+          true,
+          position: plan.banner!.collapsiblePosition,
+        ),
         refreshRate: plan.banner!.refreshRate,
       ),
       AdInlineMode.native => AdsNative(
@@ -125,6 +129,7 @@ class _CoreAdSlotState extends State<CoreAdSlot> {
         nativeRefreshRate: plan.native!.refreshRate,
         collapsedNativeHeight: widget.collapsedNativeHeight,
         collapseClickCounts: plan.native!.collapseClickCounts,
+        collapsedAlignment: _collapsedAlignment(plan),
         expanded: widget.expanded,
         closeButton: widget.closeButton,
         onCollapsed: widget.onCollapsed,
@@ -156,6 +161,13 @@ class _CoreAdSlotState extends State<CoreAdSlot> {
       _ => const SizedBox.shrink(),
     };
   }
+
+  /// `collapsible_position`: thu gọn về mép trên / dưới của khung ban đầu; app
+  /// đặt slot ở cùng phía màn hình.
+  Alignment _collapsedAlignment(AdScenarioPlan plan) =>
+      plan.collapsiblePosition == AdCollapsiblePosition.top
+      ? Alignment.topCenter
+      : Alignment.bottomCenter;
 
   bool _canRenderInline(AdScenarioPlan plan) => switch (plan.inlineMode) {
     AdInlineMode.banner ||

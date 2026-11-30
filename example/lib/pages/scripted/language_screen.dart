@@ -86,7 +86,8 @@ class _LanguageScreenState extends State<LanguageScreen> {
           const SizedBox(height: 12),
           if (!_showNext && settings.languageShowLoading)
             const Center(child: CircularProgressIndicator())
-          else if (_showNext && settings.languageNextStyle == 'icon')
+          else if (_showNext &&
+              settings.languageNextStyle == AdNextButtonStyle.icon)
             Align(
               alignment: Alignment.centerRight,
               child: IconButton.filled(

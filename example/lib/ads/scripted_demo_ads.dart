@@ -14,6 +14,18 @@ abstract final class ScriptedDemoAds {
     String json, {
     required AdScriptScenario scenario,
   }) {
+    // Placement banner_collapsible (ở cả 2 bộ) dùng ad unit test collapsible
+    // của Google để thấy được phần mở rộng / thu gọn.
+    final collapsibleBanners = {
+      for (final profile in [AdScriptScenario.full, AdScriptScenario.basic])
+        for (final placement in AdScript.parse(
+          json,
+          scenario: profile,
+          useTestIds: true,
+        ).placements.values)
+          if (placement.configFormat == AdConfigFormat.bannerCollapsible)
+            placement.key,
+    };
     return AdScenarioController(
       initialScript: AdScript.parse(json, scenario: scenario, useTestIds: true),
       useTestIds: true,
@@ -22,6 +34,8 @@ abstract final class ScriptedDemoAds {
           AdType.appOpen => ExampleAdUnitIds.appOpen,
           AdType.interstitial => ExampleAdUnitIds.interstitial,
           AdType.native => ExampleAdUnitIds.native,
+          AdType.banner when collapsibleBanners.contains(name) =>
+            ExampleAdUnitIds.collapsibleBanner,
           AdType.banner => ExampleAdUnitIds.banner,
           AdType.rewarded => ExampleAdUnitIds.rewarded,
           AdType.rewardedInterstitial => ExampleAdUnitIds.rewardedInterstitial,

@@ -3,8 +3,9 @@ import 'dart:async';
 import 'package:core_ads/core_ads.dart';
 import 'package:flutter/material.dart';
 
+import '../app/example_navigator.dart';
+import '../pages/scripted/welcome_back_screen.dart';
 import 'demo_ad_config.dart';
-import 'app_ad_profile.dart';
 import 'demo_ad_loading.dart';
 import 'scripted_demo_ads.dart';
 import 'demo_ad_keys.dart';
@@ -26,7 +27,6 @@ class DemoAdsController extends ChangeNotifier {
   bool isBusy = false;
   String? error;
   int rewardCount = 0;
-  bool _splashNeedsFallback = false;
   final List<String> events = [];
 
   /// Controller của package sau khi [initialize] thành công.
@@ -38,19 +38,20 @@ class DemoAdsController extends ChangeNotifier {
   /// Cho biết đã có cấu hình ads sẵn sàng để các màn hình sử dụng.
   bool get isReady => _ads != null && !isInitializing;
 
-  /// Splash hết thời gian chờ hoặc không có ad để hiện; Language sẽ dùng fallback.
-  void markSplashAdSkipped() {
-    _splashNeedsFallback = true;
-    log('ads_splash: skipped before show');
-  }
+  /// Bộ quảng cáo cho nhóm user đang giả lập, theo `ads_profile` của JSON.
+  AdScriptScenario _scenario() => AdScript.selectScenario(
+    demoAdConfigJson,
+    isPremium: isPremium,
+    isMarketingUser: isMarketingUser,
+    isTestDevice: isTestAdDevice,
+  );
 
-  /// Nạp config v2, khởi tạo lại CoreAds và đặt lại log/bộ đếm test.
+  /// Nạp config, khởi tạo lại CoreAds và đặt lại log/bộ đếm test.
   Future<void> initialize() async {
     if (isInitializing || isBusy) return;
     isInitializing = true;
     error = null;
     rewardCount = 0;
-    _splashNeedsFallback = false;
     events.clear();
     final previous = _ads;
     _ads = null;
@@ -59,14 +60,7 @@ class DemoAdsController extends ChangeNotifier {
 
     AdScenarioController? loaded;
     try {
-      loaded = ScriptedDemoAds.loadConfig(
-        selectAppAdScenario(
-          demoAdConfigJson,
-          isMarketingUser: isMarketingUser,
-          isTestAdDevice: isTestAdDevice,
-          isPremium: isPremium,
-        ),
-      );
+      loaded = ScriptedDemoAds.loadConfig(_scenario());
       final result = await loaded.initialize();
       if (_disposed) {
         loaded.dispose();
@@ -77,8 +71,18 @@ class DemoAdsController extends ChangeNotifier {
         error = 'Initialize: ${failure.code} — ${failure.message}';
         return;
       }
+      // Quảng cáo khi quay lại app; màn Welcome Back là UI của app.
+      loaded.startResumeAds(
+        navigatorKey: exampleNavigatorKey,
+        loading: const DemoAdLoading(),
+        welcomeBack: (context, request) =>
+            DemoWelcomeBackScreen(ads: this, request: request),
+      );
       _ads = loaded;
-      log('Loaded config v2: ${ads.script.placements.length} placements');
+      log(
+        'Loaded config ${ads.script.configVersion}: '
+        '${ads.script.placements.length} placements',
+      );
     } catch (exception) {
       loaded?.dispose();
       error = 'Script error: $exception';
@@ -88,7 +92,8 @@ class DemoAdsController extends ChangeNotifier {
     }
   }
 
-  /// Đổi nhóm user giả lập rồi nạp lại JSON để kiểm tra ads_profile.
+  /// Đổi nhóm user giả lập (attribution Adjust về, mua Premium, máy test).
+  /// Package đổi bộ quảng cáo ngay trong phiên, giữ bộ đếm `step`.
   Future<void> setAudience({
     bool? marketing,
     bool? testDevice,
@@ -98,10 +103,19 @@ class DemoAdsController extends ChangeNotifier {
     isMarketingUser = marketing ?? isMarketingUser;
     isTestAdDevice = testDevice ?? isTestAdDevice;
     isPremium = premium ?? isPremium;
-    await initialize();
+    if (!isReady) {
+      await initialize();
+      return;
+    }
+    final result = await ads.updateAudience(
+      isPremium: isPremium,
+      isMarketingUser: isMarketingUser,
+      isTestDevice: isTestAdDevice,
+    );
+    log('audience → ${ads.script.scenario.name}: ${_resultText(result)}');
   }
 
-  /// Áp dụng lại config v2 mà vẫn giữ bộ đếm gọi inter của phiên hiện tại.
+  /// Áp dụng lại config mà vẫn giữ bộ đếm gọi inter của phiên hiện tại.
   /// Chỉ gọi khi đang ở Overview, nơi không có ad slot đang hiển thị.
   Future<void> applyConfigLive() async {
     if (!isReady || isBusy) return;
@@ -110,20 +124,15 @@ class DemoAdsController extends ChangeNotifier {
     try {
       final result = await ads.applyRemoteJson(
         demoAdConfigJson,
-        scenario: selectAppAdScenario(
-          demoAdConfigJson,
-          isMarketingUser: isMarketingUser,
-          isTestAdDevice: isTestAdDevice,
-          isPremium: isPremium,
-        ),
+        scenario: _scenario(),
       );
       if (result.isFailure) {
-        log('Apply config v2: ${_resultText(result)}');
+        log('Apply config: ${_resultText(result)}');
         return;
       }
-      log('Applied config v2 without resetting inter call counts');
+      log('Applied config without resetting inter call counts');
     } catch (exception) {
-      log('Apply config v2: $exception');
+      log('Apply config: $exception');
     } finally {
       isBusy = false;
       _notify();
@@ -143,20 +152,18 @@ class DemoAdsController extends ChangeNotifier {
     isBusy = true;
     _notify();
     try {
-      final effectiveKey =
-          key == DemoAdKeys.interLanguage &&
-              _splashNeedsFallback &&
-              ads.script.settings.splashFallback == DemoAdKeys.interLanguage
-          ? DemoAdKeys.interLanguageFallback
-          : key;
-      if (key == DemoAdKeys.interLanguage) _splashNeedsFallback = false;
-      final plan = ads.resolve(effectiveKey);
-      log(
-        '$effectiveKey → ${plan.steps.map((step) => step.branch).join(' → ')}',
-      );
+      final plan =
+          ads.isSplashFallbackPending &&
+              ads.script.settings.splashFallback.contains(key)
+          ? ads.coordinator.resolveSplashFallback(key)
+          : ads.resolve(key);
+      if (plan.steps.isNotEmpty && ads.isSplashFallbackPending) {
+        log('$key: splash fallback pending');
+      }
+      log('$key → ${plan.steps.map((step) => step.branch).join(' → ')}');
       final result = await ads.showFullscreenAds(
         context,
-        effectiveKey,
+        key,
         loading: const DemoAdLoading(),
         preloadNextAd: preloadNextAd,
         onBeforeInterstitialShow: (placement) =>
@@ -166,13 +173,61 @@ class DemoAdsController extends ChangeNotifier {
         log('show $key: ${_resultText(result.fullscreenResult!)}');
       }
       log('native shown: ${result.nativeAdShown}');
-      if (key == DemoAdKeys.adsSplash) {
-        _splashNeedsFallback =
-            result.fullscreenResult?.isSuccess != true && !result.nativeAdShown;
-      }
       if (context.mounted) onComplete?.call();
     } catch (exception) {
       log('$key: $exception');
+    } finally {
+      isBusy = false;
+      _notify();
+    }
+  }
+
+  /// Trang native toàn màn hình sau trang Onboarding [page] (đếm từ 1); package
+  /// chỉ mở khi [page] nằm trong `pages`.
+  Future<void> showOnboardingAds(BuildContext context, int page) async {
+    if (!isReady || isBusy) return;
+    isBusy = true;
+    _notify();
+    try {
+      final result = await ads.showOnboardingAds(
+        context,
+        DemoAdKeys.nativeFullOnboarding,
+        page: page,
+        loading: const DemoAdLoading(),
+      );
+      log('onboarding page $page → native shown: ${result.nativeAdShown}');
+    } catch (exception) {
+      log('onboarding: $exception');
+    } finally {
+      isBusy = false;
+      _notify();
+    }
+  }
+
+  /// Quảng cáo Splash. `splash_timeout_ms` do app xử lý: ở đây truyền làm
+  /// `readyTimeout`, hết giờ thì vào app luôn. Không hiện được ad thì package
+  /// tự đánh dấu để bù ở `splash_fallback`.
+  Future<void> showSplash(
+    BuildContext context, {
+    VoidCallback? onComplete,
+  }) async {
+    if (!isReady || isBusy) return;
+    isBusy = true;
+    _notify();
+    try {
+      final result = await ads.showSplashAds(
+        context,
+        DemoAdKeys.adsSplash,
+        loading: const DemoAdLoading(),
+        readyTimeout: ads.script.settings.splashTimeout,
+      );
+      log(
+        'ads_splash: ${result.adShown ? 'shown' : 'not shown'}'
+        '${ads.isSplashFallbackPending ? ' → splash_fallback pending' : ''}',
+      );
+      if (context.mounted) onComplete?.call();
+    } catch (exception) {
+      log('ads_splash: $exception');
     } finally {
       isBusy = false;
       _notify();

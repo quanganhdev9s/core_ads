@@ -6,14 +6,19 @@ class FullscreenAdCooldownConfig {
     this.appOpenInterval = const Duration(seconds: 7),
     this.interstitialAppOpenInterval = const Duration(seconds: 7),
     this.ignoredInterstitialPlacementKeys = const {},
+    this.ignoredAppOpenPlacementKeys = const {},
   });
 
   /// Minimum duration between two interstitial ads.
   final Duration interstitialInterval;
 
-  /// Concrete interstitial placement keys excluded from the inter-to-inter gap.
-  /// They still participate in the interstitial-to-app-open gap.
+  /// Concrete interstitial placement keys outside every fullscreen gap: they
+  /// are never blocked by a gap and their shows do not start one.
   final Set<String> ignoredInterstitialPlacementKeys;
+
+  /// Concrete app open placement keys outside every fullscreen gap, like
+  /// [ignoredInterstitialPlacementKeys].
+  final Set<String> ignoredAppOpenPlacementKeys;
 
   /// Minimum duration between two app open ads.
   final Duration appOpenInterval;

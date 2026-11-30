@@ -170,6 +170,11 @@ class AdsRepositoryImpl implements AdsRepository {
   }
 
   @override
+  void markFullscreenShown(AdPlacement placement) {
+    fullscreenAdController.markShown(placement);
+  }
+
+  @override
   Widget banner(AdPlacement placement) {
     if (placement.type != AdType.banner) {
       return const SizedBox.shrink();

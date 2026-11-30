@@ -1,30 +1,63 @@
+import '../ads/native/native_ad_template.dart';
 import '../ads/native/native_ad_type.dart';
 
-/// Nút đóng native toàn màn hình trong luồng onboarding.
-enum OnboardingFullCloseButtonStyle {
-  x('x', false),
-  next('next', true);
+export '../ads/banner/banner_ad_config.dart' show AdCollapsiblePosition;
 
-  const OnboardingFullCloseButtonStyle(this.key, this.textButton);
+/// Bộ quảng cáo áp cho user hiện tại: tắt hết, `profiles.full` hoặc
+/// `profiles.basic`.
+enum AdScriptScenario { off, full, basic }
 
-  final String key;
-  final bool textButton;
+/// Giá trị `ads_profile` ở gốc file: nhóm user nào dùng bộ FULL.
+enum AdsProfile {
+  /// `0`: tắt mọi quảng cáo.
+  off(0),
 
-  static OnboardingFullCloseButtonStyle fromJson(Object? value) =>
-      value == x.key ? x : next;
+  /// `1`: mọi user dùng FULL.
+  fullAll(1),
+
+  /// `2`: user từ marketing (Adjust) dùng FULL, user tự nhiên / chưa rõ nguồn
+  /// dùng BASIC.
+  fullMarketing(2),
+
+  /// `3`: mọi user dùng FULL, riêng máy test dùng BASIC.
+  fullExceptTest(3);
+
+  const AdsProfile(this.value);
+  final int value;
+
+  /// Không có key thì dùng `1`; giá trị khác 0..3 là lỗi cấu hình.
+  static AdsProfile fromJson(Object? value) {
+    if (value == null) return fullAll;
+    if (value is num && value == value.roundToDouble()) {
+      for (final profile in values) {
+        if (profile.value == value) return profile;
+      }
+    }
+    throw FormatException('ads_profile must be 0, 1, 2 or 3, got $value');
+  }
+
+  /// Chọn bộ quảng cáo cho user hiện tại. User Premium luôn không có quảng cáo.
+  AdScriptScenario scenarioFor({
+    required bool isPremium,
+    required bool isMarketingUser,
+    required bool isTestDevice,
+  }) {
+    if (isPremium) return AdScriptScenario.off;
+    return switch (this) {
+      off => AdScriptScenario.off,
+      fullAll => AdScriptScenario.full,
+      fullMarketing =>
+        isMarketingUser ? AdScriptScenario.full : AdScriptScenario.basic,
+      fullExceptTest =>
+        isTestDevice ? AdScriptScenario.basic : AdScriptScenario.full,
+    };
+  }
 }
 
-/// Các key dùng để tìm và chuẩn hóa template từ ad config v2.
-abstract final class AdConfigTemplateKeys {
-  static const templates = 'ad_templates';
-  static const placementTemplate = 'template';
-  static const base = 'base';
-  static const resolvedTemplate = 'native_template';
-}
-
-/// Nhóm placement nội bộ, suy ra từ tiền tố key trong config v2.
+/// Giá trị `type` của placement: loại vị trí quảng cáo trong app.
 enum AdConfigType {
   splash('splash'),
+  onboarding('onboarding'),
   inter('inter'),
   banner('banner'),
   resume('resume'),
@@ -35,74 +68,171 @@ enum AdConfigType {
   const AdConfigType(this.key);
   final String key;
 
-  /// Suy ra nhóm từ key; trả về null khi key không đúng quy ước đặt tên.
-  static AdConfigType? fromPlacementKey(String key) {
-    if (key == 'on_resume') return resume;
-    if (key.startsWith('reward_inter_')) return rewardInter;
-    if (key.startsWith('reward_')) return reward;
-    if (key.startsWith('ads_')) return splash;
-    if (key.startsWith('inter_')) return inter;
-    if (key.startsWith('banner_')) return banner;
-    if (key.startsWith('native_')) return native;
+  static AdConfigType? fromKey(Object? value) {
+    for (final type in values) {
+      if (type.key == value) return type;
+    }
     return null;
   }
 
-  bool get requiresFormat => switch (this) {
-    native || reward || rewardInter => false,
-    _ => true,
-  };
-
+  /// Các `ad_type` mà loại vị trí này cho phép.
   bool allows(AdConfigFormat format) => switch (this) {
-    splash => switch (format) {
+    splash || resume => switch (format) {
       AdConfigFormat.aoa ||
       AdConfigFormat.inter ||
-      AdConfigFormat.interThenNativeFull => true,
+      AdConfigFormat.nativeAsInter ||
+      AdConfigFormat.interThenNative => true,
       _ => false,
     },
     inter => switch (format) {
       AdConfigFormat.inter ||
-      AdConfigFormat.nativeFull ||
-      AdConfigFormat.interThenNativeFull => true,
+      AdConfigFormat.nativeAsInter ||
+      AdConfigFormat.interThenNative => true,
       _ => false,
     },
     banner => switch (format) {
       AdConfigFormat.banner ||
       AdConfigFormat.bannerCollapsible ||
-      AdConfigFormat.native ||
-      AdConfigFormat.nativeCollapsible => true,
+      AdConfigFormat.nativeAsBanner ||
+      AdConfigFormat.nativeAsBannerCollap => true,
       _ => false,
     },
-    resume =>
-      format == AdConfigFormat.aoa || format == AdConfigFormat.welcomeBack,
-    native || reward || rewardInter => false,
+    onboarding || native => format == AdConfigFormat.native,
+    reward => format == AdConfigFormat.reward,
+    rewardInter => format == AdConfigFormat.rewardInter,
   };
 }
 
-/// Giá trị `format`; chỉ hợp lệ khi [AdConfigType.allows] trả về true.
+/// Giá trị `ad_type` của placement: quảng cáo nào và hiện theo luồng nào.
 enum AdConfigFormat {
   aoa('aoa'),
+  native('native'),
   inter('inter'),
-  interThenNativeFull('inter_then_native_full'),
-  nativeFull('native_full'),
   banner('banner'),
   bannerCollapsible('banner_collapsible'),
-  native('native'),
-  nativeCollapsible('native_collapsible'),
-  welcomeBack('welcome_back');
+  reward('reward'),
+  rewardInter('reward_inter'),
+  nativeAsInter('native_as_inter'),
+  interThenNative('inter_then_native'),
+  nativeAsBanner('native_as_banner'),
+  nativeAsBannerCollap('native_as_banner_collap');
 
   const AdConfigFormat(this.key);
   final String key;
 
-  static AdConfigFormat parse(String value) => values.firstWhere(
-    (format) => format.key == value,
-    orElse: () => throw FormatException('Unknown ad format: $value'),
-  );
+  static AdConfigFormat? fromKey(Object? value) {
+    for (final format in values) {
+      if (format.key == value) return format;
+    }
+    return null;
+  }
+
+  /// Loại Ad Unit cần có trong `ad_ids`, theo thứ tự hiển thị.
+  List<AdUnitKind> get unitKinds => switch (this) {
+    aoa => const [AdUnitKind.aoa],
+    inter => const [AdUnitKind.inter],
+    interThenNative => const [AdUnitKind.inter, AdUnitKind.native],
+    native ||
+    nativeAsInter ||
+    nativeAsBanner ||
+    nativeAsBannerCollap => const [AdUnitKind.native],
+    banner || bannerCollapsible => const [AdUnitKind.banner],
+    reward => const [AdUnitKind.reward],
+    rewardInter => const [AdUnitKind.rewardInter],
+  };
+
+  /// Ad type có dựng native theo template hay không.
+  bool get usesNativeTemplate => unitKinds.contains(AdUnitKind.native);
+
+  /// Hiện toàn màn hình kiểu Inter: bị `inter_gap_ms` giới hạn.
+  bool get isInterLike =>
+      this == inter || this == nativeAsInter || this == interThenNative;
 }
 
-/// Các template có sẵn trong tab `templates`.
-///
-/// Tên template tự tạo trong `ad_templates` là key động; các key trùng enum
-/// có thể ghi đè style của factory mặc định.
+/// Loại Ad Unit (key bên trong `ad_ids`).
+enum AdUnitKind {
+  aoa('aoa'),
+  inter('inter'),
+  native('native'),
+  banner('banner'),
+  reward('reward'),
+  rewardInter('reward_inter');
+
+  const AdUnitKind(this.key);
+  final String key;
+
+  static AdUnitKind? fromKey(String value) {
+    for (final kind in values) {
+      if (kind.key == value) return kind;
+    }
+    return null;
+  }
+}
+
+/// Giá trị `fallback` của luồng Interstitial → Native full.
+enum AdFallbackMode {
+  /// Vẫn hiện quảng cáo đã tải được.
+  showAvailable('show_available'),
+
+  /// Thiếu 1 trong 2 thì bỏ qua cả luồng.
+  skip('skip');
+
+  const AdFallbackMode(this.key);
+  final String key;
+}
+
+/// Kiểu nút xác nhận ở màn Language và nút Next ở Onboarding.
+enum AdNextButtonStyle {
+  /// Nút có chữ.
+  text('text'),
+
+  /// Nút dạng icon.
+  icon('icon');
+
+  const AdNextButtonStyle(this.key);
+  final String key;
+}
+
+/// Vị trí cụm chấm chỉ trang so với nút Next ở Onboarding.
+enum AdIndicatorPosition {
+  /// Chấm ở trên, nút Next ở dưới cùng.
+  above('above'),
+
+  /// Nút Next ở trên, chấm ở dưới cùng.
+  below('below');
+
+  const AdIndicatorPosition(this.key);
+  final String key;
+}
+
+/// Nút trên trang native toàn màn hình chèn giữa các trang Onboarding.
+enum OnboardingFullCloseButtonStyle {
+  x('x', false),
+  next('next', true);
+
+  const OnboardingFullCloseButtonStyle(this.key, this.textButton);
+
+  final String key;
+  final bool textButton;
+}
+
+/// Các key template trong config.
+abstract final class AdConfigTemplateKeys {
+  /// Template riêng ở gốc file.
+  static const templates = 'templates';
+
+  /// Template chính của placement.
+  static const placementTemplate = 'template';
+
+  /// Danh sách template của placement khi dùng từ 2 template.
+  static const placementTemplates = 'templates';
+
+  static const base = 'base';
+}
+
+/// Template gốc config được dùng: đúng danh sách trong tài liệu cấu hình.
+/// SDK còn template khác (Small5, Card1, LanguageStart1/2…) cho widget dùng
+/// trực tiếp, nhưng config không nhận.
 enum AdConfigTemplate {
   big1('Big1'),
   big2('Big2'),
@@ -117,7 +247,6 @@ enum AdConfigTemplate {
   small2('Small2'),
   small3('Small3'),
   small4('Small4'),
-  small5('Small5'),
   tiny1('Tiny1'),
   tiny2('Tiny2'),
   collap1('Collap1'),
@@ -127,10 +256,7 @@ enum AdConfigTemplate {
   full2('Full2'),
   full3('Full3'),
   full4('Full4'),
-  full5('Full5'),
-  card1('Card1'),
-  languageStart1('LanguageStart1'),
-  languageStart2('LanguageStart2');
+  full5('Full5');
 
   const AdConfigTemplate(this.key);
   final String key;
@@ -150,4 +276,38 @@ enum AdConfigTemplate {
     }
     return null;
   }
+}
+
+/// Nhóm template, dùng để kiểm template có hợp với ad type không.
+enum AdTemplateGroup {
+  big,
+  small,
+  tiny,
+  full,
+  collapsible;
+
+  /// Nhóm của template; null với template không thuộc nhóm nào trong tài
+  /// liệu cấu hình (vd Card).
+  static AdTemplateGroup? ofFactory(String factoryId) =>
+      switch (NativeAdTemplate.forFactory(factoryId).skeletonKind) {
+        NativeAdSkeletonKind.tiny || NativeAdSkeletonKind.tinyCircle => tiny,
+        NativeAdSkeletonKind.small || NativeAdSkeletonKind.smallIcon => small,
+        NativeAdSkeletonKind.big || NativeAdSkeletonKind.bigButtonFirst => big,
+        NativeAdSkeletonKind.full => full,
+        NativeAdSkeletonKind.collapsible => collapsible,
+        NativeAdSkeletonKind.card => null,
+      };
+
+  /// Nhóm template mà [format] của loại vị trí [type] cho phép.
+  static Set<AdTemplateGroup> allowedFor(
+    AdConfigType type,
+    AdConfigFormat format,
+  ) => switch (format) {
+    AdConfigFormat.nativeAsInter || AdConfigFormat.interThenNative => {full},
+    AdConfigFormat.nativeAsBanner => {small, tiny},
+    AdConfigFormat.nativeAsBannerCollap => {collapsible},
+    AdConfigFormat.native when type == AdConfigType.onboarding => {full},
+    AdConfigFormat.native => {big, small, tiny, full},
+    _ => const {},
+  };
 }
