@@ -21,6 +21,13 @@ abstract final class NativeAdCollapseService {
     );
   }
 
+  /// Đưa native view của [placementKey] về layout mở rộng và giữ binding, để
+  /// widget gắn lại view (ad còn trong cache) vẫn đổi layout được.
+  static void reset(String placementKey) {
+    unawaited(_invoke('reset', {'placementKey': placementKey}));
+  }
+
+  /// Bỏ binding của [placementKey], dùng khi ad (và view của nó) bị huỷ.
   static void clear(String placementKey) {
     unawaited(_invoke('clear', {'placementKey': placementKey}));
   }

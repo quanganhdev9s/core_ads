@@ -1,5 +1,6 @@
 import 'package:core_ads/core_ads.dart';
 import 'package:core_ads/src/ads/exclusive_ad_mount.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -477,7 +478,343 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(_adIn('A', _p), findsOneWidget);
   });
+
+  group('one placement on screens that exist together', () {
+    testWidgets('push and pop', (tester) async {
+      await _initCoreAds();
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(navigatorKey: navigator, home: _nativeScreen('A')),
+      );
+      await _pumpEachFrame(tester, 'open A');
+      _expectAdOnlyIn('A');
+
+      navigator.currentState!.push(
+        MaterialPageRoute<void>(builder: (_) => _nativeScreen('B')),
+      );
+      await _pumpEachFrame(tester, 'push B');
+      _expectAdOnlyIn('B');
+      // A vẫn trong stack: chỗ ad của A là khoảng trống đúng cỡ ad.
+      expect(_nativeSizeIn(tester, 'A'), _nativeSizeIn(tester, 'B'));
+
+      navigator.currentState!.pop();
+      await _pumpEachFrame(tester, 'pop B');
+      _expectAdOnlyIn('A');
+    });
+
+    testWidgets('three screens, then popUntil the first', (tester) async {
+      await _initCoreAds();
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(navigatorKey: navigator, home: _nativeScreen('A')),
+      );
+      await _pumpEachFrame(tester, 'open A');
+      for (final name in ['B', 'C']) {
+        navigator.currentState!.push(
+          MaterialPageRoute<void>(builder: (_) => _nativeScreen(name)),
+        );
+        await _pumpEachFrame(tester, 'push $name');
+        _expectAdOnlyIn(name);
+      }
+
+      navigator.currentState!.popUntil((route) => route.isFirst);
+      await _pumpEachFrame(tester, 'popUntil A');
+      _expectAdOnlyIn('A');
+      expect(
+        find.byKey(const ValueKey('C'), skipOffstage: false),
+        findsNothing,
+      );
+    });
+
+    testWidgets('pushReplacement', (tester) async {
+      await _initCoreAds();
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(navigatorKey: navigator, home: _nativeScreen('A')),
+      );
+      await _pumpEachFrame(tester, 'open A');
+
+      navigator.currentState!.pushReplacement(
+        MaterialPageRoute<void>(builder: (_) => _nativeScreen('B')),
+      );
+      await _pumpEachFrame(tester, 'replace A by B');
+      _expectAdOnlyIn('B');
+      expect(
+        find.byKey(const ValueKey('A'), skipOffstage: false),
+        findsNothing,
+      );
+    });
+
+    testWidgets('pushAndRemoveUntil, like go()', (tester) async {
+      await _initCoreAds();
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(navigatorKey: navigator, home: _nativeScreen('A')),
+      );
+      await _pumpEachFrame(tester, 'open A');
+      navigator.currentState!.push(
+        MaterialPageRoute<void>(builder: (_) => _nativeScreen('B')),
+      );
+      await _pumpEachFrame(tester, 'push B');
+
+      navigator.currentState!.pushAndRemoveUntil(
+        MaterialPageRoute<void>(builder: (_) => _nativeScreen('C')),
+        (_) => false,
+      );
+      await _pumpEachFrame(tester, 'go C');
+      _expectAdOnlyIn('C');
+      expect(
+        find.byKey(const ValueKey('A'), skipOffstage: false),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('B'), skipOffstage: false),
+        findsNothing,
+      );
+    });
+
+    testWidgets('Navigator.pages changes, like go_router', (tester) async {
+      await _initCoreAds();
+      Page<void> page(String name) => MaterialPage<void>(
+        key: ValueKey('page$name'),
+        child: _nativeScreen(name),
+      );
+      var pages = <Page<void>>[page('A')];
+      late StateSetter setPages;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StatefulBuilder(
+            builder: (context, setState) {
+              setPages = setState;
+              return Navigator(pages: List.of(pages), onDidRemovePage: (_) {});
+            },
+          ),
+        ),
+      );
+      await _pumpEachFrame(tester, 'open A');
+
+      for (final (label, next, top) in [
+        ('push B', [page('A'), page('B')], 'B'),
+        ('drop A under B', [page('B')], 'B'),
+        ('go A', [page('A')], 'A'),
+        ('go B', [page('B')], 'B'),
+      ]) {
+        setPages(() => pages = next);
+        await _pumpEachFrame(tester, label);
+        _expectAdOnlyIn(top);
+      }
+    });
+
+    testWidgets('pop while the ad is still moving to the pushed screen', (
+      tester,
+    ) async {
+      await _initCoreAds();
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(navigatorKey: navigator, home: _nativeScreen('A')),
+      );
+      await _pumpEachFrame(tester, 'open A');
+
+      // Ad đổi chỗ qua 2 frame: pop ở frame 0, 1, 2, 3 sau khi push.
+      for (var popAfter = 0; popAfter < 4; popAfter++) {
+        navigator.currentState!.push(
+          MaterialPageRoute<void>(builder: (_) => _nativeScreen('B')),
+        );
+        for (var frame = 0; frame < popAfter; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(tester.takeException(), isNull);
+        }
+        navigator.currentState!.pop();
+        await _pumpEachFrame(tester, 'pop after $popAfter frames');
+        _expectAdOnlyIn('A');
+      }
+    });
+
+    testWidgets('two pushes in one frame, then two pops in one frame', (
+      tester,
+    ) async {
+      await _initCoreAds();
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(navigatorKey: navigator, home: _nativeScreen('A')),
+      );
+      await _pumpEachFrame(tester, 'open A');
+
+      for (final name in ['B', 'C']) {
+        navigator.currentState!.push(
+          MaterialPageRoute<void>(builder: (_) => _nativeScreen(name)),
+        );
+      }
+      await _pumpEachFrame(tester, 'push B and C');
+      _expectAdOnlyIn('C');
+
+      navigator.currentState!
+        ..pop()
+        ..pop();
+      await _pumpEachFrame(tester, 'pop C and B');
+      _expectAdOnlyIn('A');
+    });
+
+    testWidgets('a transparent route over a screen with the placement', (
+      tester,
+    ) async {
+      await _initCoreAds();
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(navigatorKey: navigator, home: _nativeScreen('A')),
+      );
+      await _pumpEachFrame(tester, 'open A');
+
+      navigator.currentState!.push(
+        PageRouteBuilder<void>(
+          opaque: false,
+          pageBuilder: (_, _, _) => _nativeScreen('B'),
+        ),
+      );
+      await _pumpEachFrame(tester, 'push transparent B');
+      // A vẫn được vẽ phía sau nhưng không còn là route current.
+      _expectAdOnlyIn('B');
+
+      navigator.currentState!.pop();
+      await _pumpEachFrame(tester, 'pop transparent B');
+      _expectAdOnlyIn('A');
+    });
+
+    testWidgets('iOS back swipe: cancelled, then completed', (tester) async {
+      await _initCoreAds();
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(navigatorKey: navigator, home: _nativeScreen('A')),
+      );
+      await _pumpEachFrame(tester, 'open A');
+      navigator.currentState!.push(
+        CupertinoPageRoute<void>(builder: (_) => _nativeScreen('B')),
+      );
+      await _pumpEachFrame(tester, 'push B');
+      _expectAdOnlyIn('B');
+
+      Future<void> swipe(double distance, String label) async {
+        final gesture = await tester.startGesture(const Offset(5, 300));
+        for (var moved = 0.0; moved < distance; moved += 40) {
+          await gesture.moveBy(const Offset(40, 0));
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(tester.takeException(), isNull, reason: '$label, drag');
+        }
+        await gesture.up();
+        await _pumpEachFrame(tester, label);
+      }
+
+      // Kéo ít rồi thả: huỷ, B vẫn ở trên.
+      await swipe(120, 'cancelled swipe');
+      _expectAdOnlyIn('B');
+
+      // Vuốt quá nửa màn: pop về A.
+      await swipe(560, 'completed swipe');
+      _expectAdOnlyIn('A');
+      expect(
+        find.byKey(const ValueKey('B'), skipOffstage: false),
+        findsNothing,
+      );
+    });
+
+    testWidgets('refresh while both screens exist', (tester) async {
+      await _initCoreAds();
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(navigatorKey: navigator, home: _nativeScreen('A')),
+      );
+      await _pumpEachFrame(tester, 'open A');
+      navigator.currentState!.push(
+        MaterialPageRoute<void>(builder: (_) => _nativeScreen('B')),
+      );
+      await _pumpEachFrame(tester, 'push B');
+
+      // refresh_ms / CoreAds.clear: AdsNative ở cả 2 màn tải lại cùng lúc.
+      await CoreAds.clear(_p);
+      await _pumpEachFrame(tester, 'refresh');
+      _expectAdOnlyIn('B');
+
+      navigator.currentState!.pop();
+      await _pumpEachFrame(tester, 'pop B');
+      _expectAdOnlyIn('A');
+    });
+
+    testWidgets('collapsible native slots on stacked screens', (tester) async {
+      await _initCoreAds();
+      Widget screen(String name) => _page(name, [
+        const AdsCollapsibleNative(
+          nativePlacement: _p,
+          nativeHeight: 120,
+          // Như CoreAdSlot: ad giữ trong cache khi rời màn.
+          nativeClearOnDispose: false,
+        ),
+      ]);
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(navigatorKey: navigator, home: screen('A')),
+      );
+      await _pumpEachFrame(tester, 'open A');
+
+      navigator.currentState!.push(
+        MaterialPageRoute<void>(builder: (_) => screen('B')),
+      );
+      await _pumpEachFrame(tester, 'push B');
+      _expectAdOnlyIn('B');
+
+      navigator.currentState!.pop();
+      await _pumpEachFrame(tester, 'pop B');
+      _expectAdOnlyIn('A');
+
+      // Mở lại màn B mới (B cũ đã bị huỷ), như mở lại màn sau khi Back.
+      navigator.currentState!.push(
+        MaterialPageRoute<void>(builder: (_) => screen('B')),
+      );
+      await _pumpEachFrame(tester, 'reopen B');
+      _expectAdOnlyIn('B');
+    });
+  });
 }
+
+Future<void> _initCoreAds() async {
+  await CoreAds.initialize(
+    AdsConfig(environment: AdsEnvironment.test, adUnitIds: AdUnitIds({})),
+    repository: _FakeRepository(),
+  );
+  addTearDown(CoreAds.dispose);
+}
+
+/// Màn có 1 [AdsNative] của [_p], gắn ad qua CoreAds như app thật.
+Widget _nativeScreen(String name) =>
+    _page(name, [const AdsNative(placement: _p, height: 50)]);
+
+/// Pump từng frame 16ms tới khi không còn frame cần vẽ. Frame nào cũng phải
+/// không có lỗi "AdWidget is already in the Widget tree" và ad chỉ ở 1 chỗ.
+Future<void> _pumpEachFrame(WidgetTester tester, String label) async {
+  for (var frame = 0; frame < 200; frame++) {
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(tester.takeException(), isNull, reason: '$label, frame $frame');
+    expect(
+      find.text('ad:${_p.key}', skipOffstage: false).evaluate().length,
+      lessThanOrEqualTo(1),
+      reason: '$label, frame $frame',
+    );
+    if (!tester.binding.hasScheduledFrame) return;
+  }
+  fail('$label: frames did not settle');
+}
+
+/// Ad của [_p] chỉ nằm ở màn [name].
+void _expectAdOnlyIn(String name) {
+  expect(_adIn(name, _p), findsOneWidget, reason: 'ad should be in $name');
+  expect(find.text('ad:${_p.key}', skipOffstage: false), findsOneWidget);
+}
+
+Size _nativeSizeIn(WidgetTester tester, String name) => tester.getSize(
+  find.descendant(
+    of: find.byKey(ValueKey(name), skipOffstage: false),
+    matching: find.byType(AdsNative, skipOffstage: false),
+  ),
+);
 
 class _FakeRepository implements AdsRepository {
   final List<String> cleared = [];

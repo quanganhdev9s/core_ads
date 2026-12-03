@@ -543,6 +543,298 @@ void main() {
     },
   );
 
+  testWidgets('native retries after refresh_ms when the load fails', (
+    tester,
+  ) async {
+    final repository = _FakeAdsRepository()
+      ..nextNativeLoad = Future.value(
+        const AdResult.failure(AdFailure(code: 'no_fill', message: 'No fill')),
+      );
+    await CoreAds.initialize(_config(), repository: repository);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: AdsNative(
+            placement: _nativeA,
+            refreshRate: Duration(seconds: 2),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(repository.nativeLoadCount, 1);
+
+    final retryLoad = Completer<AdResult<void>>();
+    repository.nextNativeLoad = retryLoad.future;
+    await tester.pump(const Duration(seconds: 1));
+    expect(repository.nativeLoadCount, 1);
+    await tester.pump(const Duration(seconds: 1));
+    expect(repository.nativeLoadCount, 2);
+    // Thử lại sau lỗi: giữ phần lỗi, không hiện shimmer.
+    await tester.pump();
+    expect(find.byType(NativeAdShimmer), findsNothing);
+
+    retryLoad.complete(const AdResult.success(null));
+    await tester.pump();
+    await tester.pump();
+    // Ad mới hiện: chu kỳ refresh bình thường bắt đầu từ đây.
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(repository.clearedPlacements, [_nativeA]);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('native retry after a failure waits until the app resumes', (
+    tester,
+  ) async {
+    final repository = _FakeAdsRepository()
+      ..nextNativeLoad = Future.value(
+        const AdResult.failure(AdFailure(code: 'no_fill', message: 'No fill')),
+      );
+    await CoreAds.initialize(_config(), repository: repository);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: AdsNative(
+            placement: _nativeA,
+            refreshRate: Duration(seconds: 2),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(seconds: 3));
+    expect(repository.nativeLoadCount, 1);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(repository.nativeLoadCount, 2);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('shared collapsible native hides on failure until a retry', (
+    tester,
+  ) async {
+    final repository = _FakeAdsRepository()
+      ..nextNativeLoad = Future.value(
+        const AdResult.failure(AdFailure(code: 'no_fill', message: 'No fill')),
+      );
+    await CoreAds.initialize(_config(), repository: repository);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: AdsCollapsibleNative(
+            nativePlacement: _nativeA,
+            nativeHeight: 120,
+            nativeRefreshRate: Duration(seconds: 2),
+            closeButton: SizedBox.square(
+              dimension: 24,
+              child: Text('collapse'),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(tester.getSize(find.byType(AdsCollapsibleNative)).height, 120);
+    await tester.pump();
+    expect(tester.getSize(find.byType(AdsCollapsibleNative)).height, 0);
+    expect(find.text('collapse'), findsNothing);
+
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(repository.nativeLoadCount, 2);
+    expect(tester.getSize(find.byType(AdsCollapsibleNative)).height, 120);
+    expect(find.text('collapse'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('the last shared collapsible native resets the cached view', (
+    tester,
+  ) async {
+    final layoutCalls = _recordCollapseLayout(tester);
+    final repository = _FakeAdsRepository();
+    await CoreAds.initialize(_config(), repository: repository);
+    await tester.pumpWidget(
+      MaterialApp(home: Scaffold(body: _sharedCollapsible('home'))),
+    );
+    await tester.pump();
+    await tester.tap(find.text('home'));
+    await tester.pump();
+    expect(_lastCollapsed(layoutCalls), isTrue);
+
+    // Ad còn trong cache, không còn ai dùng view: view về layout mở rộng và
+    // giữ binding cho lần mount sau.
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(layoutCalls.last.method, 'reset');
+    expect(layoutCalls.map((call) => call.method), isNot(contains('clear')));
+    expect(repository.clearedPlacements, isEmpty);
+  });
+
+  testWidgets('a slot leaving keeps the remaining slot state', (tester) async {
+    final layoutCalls = _recordCollapseLayout(tester);
+    final repository = _FakeAdsRepository();
+    await CoreAds.initialize(_config(), repository: repository);
+    Widget page({required bool second}) => MaterialApp(
+      home: Scaffold(
+        body: Column(
+          children: [
+            _sharedCollapsible('first'),
+            if (second) _sharedCollapsible('second'),
+          ],
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(page(second: true));
+    await tester.pump();
+    await tester.tap(find.text('first'));
+    await tester.pump();
+    expect(_slotHeight(tester, 'first'), lessThan(300));
+    expect(_lastCollapsed(layoutCalls), isTrue);
+    layoutCalls.clear();
+
+    await tester.pumpWidget(page(second: false));
+    await tester.pump();
+    expect(layoutCalls, isEmpty);
+    expect(_slotHeight(tester, 'first'), lessThan(300));
+  });
+
+  testWidgets('back gives the view the lower screen state during the pop', (
+    tester,
+  ) async {
+    final layoutCalls = _recordCollapseLayout(tester);
+    final repository = _FakeAdsRepository();
+    await CoreAds.initialize(_config(), repository: repository);
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navigator,
+        home: Scaffold(body: _sharedCollapsible('home')),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('home'));
+    await tester.pump();
+    expect(_lastCollapsed(layoutCalls), isTrue);
+    layoutCalls.clear();
+
+    // Push: màn mới chưa giữ view thì không đổi layout của view Home đang hiện.
+    unawaited(
+      navigator.currentState!.push(
+        MaterialPageRoute<void>(
+          builder: (_) => Scaffold(body: _sharedCollapsible('guide')),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(layoutCalls, isEmpty);
+    await tester.pumpAndSettle();
+    expect(_lastCollapsed(layoutCalls), isFalse);
+    expect(_slotHeight(tester, 'guide'), 300);
+    layoutCalls.clear();
+
+    // Back: ngay khi animation pop bắt đầu, view về trạng thái thu gọn của
+    // Home, lúc màn Guide còn chưa bị huỷ.
+    navigator.currentState!.pop();
+    for (var frame = 0; frame < 4; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(find.byKey(const ValueKey('guide')), findsOneWidget);
+    expect(_lastCollapsed(layoutCalls), isTrue);
+
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('guide')), findsNothing);
+    expect(_lastCollapsed(layoutCalls), isTrue);
+    expect(
+      layoutCalls.map((call) => call.method),
+      everyElement('setCollapsed'),
+    );
+    expect(_slotHeight(tester, 'home'), lessThan(300));
+  });
+
+  testWidgets('switching tabs gives the view the visible tab state', (
+    tester,
+  ) async {
+    final layoutCalls = _recordCollapseLayout(tester);
+    final repository = _FakeAdsRepository();
+    await CoreAds.initialize(_config(), repository: repository);
+    var tab = 0;
+    late StateSetter setTab;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) {
+              setTab = setState;
+              return IndexedStack(
+                index: tab,
+                children: [
+                  _sharedCollapsible('tab0'),
+                  _sharedCollapsible('tab1'),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('tab0'));
+    await tester.pump();
+    expect(_lastCollapsed(layoutCalls), isTrue);
+
+    setTab(() => tab = 1);
+    await tester.pumpAndSettle();
+    expect(_lastCollapsed(layoutCalls), isFalse);
+    expect(_slotHeight(tester, 'tab1'), 300);
+
+    setTab(() => tab = 0);
+    await tester.pumpAndSettle();
+    expect(_lastCollapsed(layoutCalls), isTrue);
+    expect(_slotHeight(tester, 'tab0'), lessThan(300));
+  });
+
+  testWidgets(
+    'disposing a collapsible native that clears its ad drops the view',
+    (tester) async {
+      final layoutCalls = <MethodCall>[];
+      const channel = MethodChannel('core_ads/collapsible_native');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        layoutCalls.add(call);
+        return null;
+      });
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        );
+      });
+      final repository = _FakeAdsRepository();
+      await CoreAds.initialize(_config(), repository: repository);
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: AdsCollapsibleNative(
+              nativePlacement: _nativeA,
+              nativeHeight: 120,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(repository.clearedPlacements, [_nativeA]);
+      expect(layoutCalls.last.method, 'clear');
+    },
+  );
+
   testWidgets('language selection loads a separate native placement', (
     tester,
   ) async {
@@ -877,6 +1169,46 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 }
+
+/// Ghi lại lệnh gửi xuống `core_ads/collapsible_native`.
+List<MethodCall> _recordCollapseLayout(WidgetTester tester) {
+  final calls = <MethodCall>[];
+  const channel = MethodChannel('core_ads/collapsible_native');
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+    call,
+  ) async {
+    calls.add(call);
+    return null;
+  });
+  addTearDown(() {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      null,
+    );
+  });
+  return calls;
+}
+
+/// `collapsed` của lệnh `setCollapsed` cuối cùng; null nếu chưa có.
+bool? _lastCollapsed(List<MethodCall> calls) {
+  for (final call in calls.reversed) {
+    if (call.method != 'setCollapsed') continue;
+    return (call.arguments as Map<Object?, Object?>)['collapsed'] as bool?;
+  }
+  return null;
+}
+
+/// Collapsible dùng chung native của `_nativeA`; nút thu gọn có chữ [label].
+Widget _sharedCollapsible(String label) => AdsCollapsibleNative(
+  key: ValueKey(label),
+  nativePlacement: _nativeA,
+  nativeHeight: 300,
+  nativeClearOnDispose: false,
+  closeButton: SizedBox.square(dimension: 24, child: Text(label)),
+);
+
+double _slotHeight(WidgetTester tester, String label) =>
+    tester.getSize(find.byKey(ValueKey(label), skipOffstage: false)).height;
 
 const _bannerA = AdPlacement(key: 'banner_a', type: AdType.banner);
 const _bannerB = AdPlacement(key: 'banner_b', type: AdType.banner);

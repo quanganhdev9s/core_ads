@@ -27,6 +27,9 @@ public final class CoreAdsPlugin: NSObject, FlutterPlugin {
           collapsedFactoryId: args?["collapsedFactoryId"] as? String
         )
         result(nil)
+      case "reset":
+        NativeCollapsibleState.shared.reset(key)
+        result(nil)
       case "clear":
         NativeCollapsibleState.shared.clear(key)
         result(nil)

@@ -347,7 +347,8 @@ void main() {
         },
       },
     );
-    final ads = controller(source);
+    // Native tải được: slot giữ kích thước theo template.
+    final ads = repositoryController(source, _ScenarioRepository());
     expect((await ads.initialize()).isSuccess, isTrue);
     await tester.pumpWidget(
       MaterialApp(
@@ -392,6 +393,37 @@ void main() {
     );
     await tester.pumpWidget(const SizedBox.shrink());
     ads.dispose();
+    await CoreAds.dispose();
+  });
+
+  testWidgets('collapsible native slot shrinks to nothing when native fails', (
+    tester,
+  ) async {
+    final source = adConfigJson(
+      full: {
+        'banner_result': {
+          'type': 'banner',
+          'ad_type': 'native_as_banner_collap',
+          'template': 'Collap1',
+        },
+      },
+    );
+    final repository = _ScenarioRepository()..failLoadTypes.add(AdType.native);
+    final ads = repositoryController(source, repository);
+    expect((await ads.initialize()).isSuccess, isTrue);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CoreAdSlot(controller: ads, placementKey: 'banner_result'),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.getSize(find.byType(AdsCollapsibleNative)).height, 0);
+    expect(find.byType(NativeAdShimmer), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    ads.dispose();
+    await CoreAds.dispose();
   });
 
   test(

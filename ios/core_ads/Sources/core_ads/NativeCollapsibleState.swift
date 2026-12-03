@@ -48,15 +48,18 @@ final class NativeCollapsibleState {
   ) {
     let desired = Desired(collapsed: collapsed, collapsedFactoryId: collapsedFactoryId)
     desiredByPlacement[placementKey] = desired
-    guard var bindings = bindingsByPlacement[placementKey] else { return }
-    bindings.removeAll { binding in
-      guard binding.view != nil, binding.ad != nil else { return true }
-      apply(placementKey, binding: binding, desired: desired)
-      return false
-    }
-    bindingsByPlacement[placementKey] = bindings.isEmpty ? nil : bindings
+    applyToBindings(placementKey, desired: desired)
   }
 
+  /// Widget rời màn nhưng ad còn trong cache: đưa view về layout mở rộng và giữ
+  /// binding, vì google_mobile_ads gắn lại đúng view này ở lần mount sau mà
+  /// không gọi factory (bind) lần nữa.
+  func reset(_ placementKey: String) {
+    desiredByPlacement.removeValue(forKey: placementKey)
+    applyToBindings(placementKey, desired: Desired(collapsed: false, collapsedFactoryId: nil))
+  }
+
+  /// Ad bị huỷ cùng view: bỏ binding; ad mới sẽ bind lại.
   func clear(_ placementKey: String) {
     desiredByPlacement.removeValue(forKey: placementKey)
     bindingsByPlacement.removeValue(forKey: placementKey)
@@ -65,6 +68,16 @@ final class NativeCollapsibleState {
   func clearAll() {
     desiredByPlacement.removeAll()
     bindingsByPlacement.removeAll()
+  }
+
+  private func applyToBindings(_ placementKey: String, desired: Desired) {
+    guard var bindings = bindingsByPlacement[placementKey] else { return }
+    bindings.removeAll { binding in
+      guard binding.view != nil, binding.ad != nil else { return true }
+      apply(placementKey, binding: binding, desired: desired)
+      return false
+    }
+    bindingsByPlacement[placementKey] = bindings.isEmpty ? nil : bindings
   }
 
   private func apply(_ placementKey: String, binding: Binding, desired: Desired) {

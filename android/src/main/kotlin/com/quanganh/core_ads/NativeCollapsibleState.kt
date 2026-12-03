@@ -39,11 +39,20 @@ internal object NativeCollapsibleState {
     fun setCollapsed(placementKey: String, collapsed: Boolean, collapsedFactoryId: String?) {
         val desired = Desired(collapsed, collapsedFactoryId)
         desiredByPlacement[placementKey] = desired
-        val binding = bindingsByPlacement[placementKey] ?: return
-        if (binding.view.get() == null) bindingsByPlacement.remove(placementKey)
-        else apply(placementKey, binding, desired)
+        applyToBinding(placementKey, desired)
     }
 
+    /**
+     * Widget rời màn nhưng ad còn trong cache: đưa view về layout mở rộng và giữ
+     * binding, vì google_mobile_ads gắn lại đúng view này ở lần mount sau mà không
+     * gọi factory (bind) lần nữa.
+     */
+    fun reset(placementKey: String) {
+        desiredByPlacement.remove(placementKey)
+        applyToBinding(placementKey, Desired(collapsed = false, collapsedFactoryId = null))
+    }
+
+    /** Ad bị huỷ cùng view: bỏ binding; ad mới sẽ bind lại. */
     fun clear(placementKey: String) {
         desiredByPlacement.remove(placementKey)
         bindingsByPlacement.remove(placementKey)
@@ -52,6 +61,12 @@ internal object NativeCollapsibleState {
     fun clearAll() {
         desiredByPlacement.clear()
         bindingsByPlacement.clear()
+    }
+
+    private fun applyToBinding(placementKey: String, desired: Desired) {
+        val binding = bindingsByPlacement[placementKey] ?: return
+        if (binding.view.get() == null) bindingsByPlacement.remove(placementKey)
+        else apply(placementKey, binding, desired)
     }
 
     private fun apply(placementKey: String, binding: Binding, desired: Desired) {

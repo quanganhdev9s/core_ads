@@ -9,6 +9,8 @@ import '../../app_ads.dart';
 
 import '../../ads/banner/ads_banner.dart';
 import '../../ads/banner/banner_ad_config.dart';
+import '../exclusive_ad_mount.dart'
+    show AdMountAcquiredNotification, AdPlacementUsers, ExclusiveAdMount;
 import '../../core/config/ad_placement.dart';
 import '../../core/enums/ad_type.dart';
 import '../../core/results/ad_failure.dart';
@@ -29,6 +31,16 @@ import 'native_ad_type.dart';
 /// Tới [nativeRefreshRate] (tính từ lúc native hiện), widget tải native mới và
 /// mở rộng lại, kể cả khi đang thu gọn. Với [bannerPlacement], native không
 /// tải được thì widget hiện luôn banner và thử native lại ở lần refresh sau.
+/// Không có [bannerPlacement] (và không có [nativeError] / [nativeErrorBuilder]
+/// / [showRetryButton]) thì native lỗi hoặc bị tắt làm khung co về cao 0;
+/// [AdsNative] vẫn nằm trong cây để tự thử lại theo [nativeRefreshRate], tải
+/// được thì khung mở rộng lại.
+///
+/// Khi dùng chung native của [nativePlacement] (không có placement thu gọn),
+/// mỗi widget giữ trạng thái thu gọn / mở rộng riêng, và native view đổi layout
+/// theo widget đang hiện nó: lúc ad về một chỗ (mở màn, Back về, đổi tab),
+/// view được đưa về trạng thái của chỗ đó trước khi gắn lại. Widget cuối cùng
+/// dùng view bị huỷ mà ad còn trong cache thì view về layout mở rộng.
 ///
 /// `open_ad_on_clicks` từ kịch bản ads được truyền vào [collapseClickCounts].
 /// `_collapseTapCount` bắt đầu bằng 0. Mỗi lần người dùng bấm rồi nhả trên nút
@@ -174,6 +186,12 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
   bool _expanded = true;
   bool _showCollapseButton = false;
   bool _nativeReady = false;
+
+  /// Native lỗi / bị tắt; xoá khi tải được ad.
+  bool _nativeFailed = false;
+
+  /// Chỗ gắn ad trong cây con đã nhận view gần nhất (xem [_holdsView]).
+  Object? _viewMount;
   int _collapseTapCount = 0;
   final GlobalKey _closeButtonKey = GlobalKey();
   final Set<int> _ignoredPointers = <int>{};
@@ -194,6 +212,17 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
 
   bool get _reuseExpandedPlacement =>
       widget.bannerPlacement == null && widget.collapsedNativePlacement == null;
+
+  /// Native lỗi mà không có banner dự phòng hay UI lỗi: khung co về 0 thay vì
+  /// để trống bằng chiều cao mở rộng. Đang thu gọn sang native nhỏ riêng thì
+  /// không ẩn, vì native nhỏ là ad khác.
+  bool get _hideFailedNative =>
+      _nativeFailed &&
+      (_expanded || _reuseExpandedPlacement) &&
+      widget.bannerPlacement == null &&
+      widget.nativeError == null &&
+      widget.nativeErrorBuilder == null &&
+      !widget.showRetryButton;
 
   bool get _isIosCollap1 =>
       defaultTargetPlatform == TargetPlatform.iOS &&
@@ -265,6 +294,7 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
           widget.collapsedNativePlacement!.type == AdType.native,
     );
     _expanded = widget.expanded ?? true;
+    if (_reuseExpandedPlacement) _addSharedViewUser(widget.nativePlacement.key);
     _syncCollapseLayout();
   }
 
@@ -272,7 +302,14 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
   void dispose() {
     _collapsedRefreshTimer?.cancel();
     if (_reuseExpandedPlacement) {
-      NativeAdCollapseService.clear(widget.nativePlacement.key);
+      // AdsNative con đã bị huỷ trước widget này: ad chỉ rời cache khi
+      // nativeClearOnDispose và không còn widget nào dùng placement.
+      _releaseSharedView(
+        widget.nativePlacement,
+        adKept:
+            !widget.nativeClearOnDispose ||
+            AdPlacementUsers.count(widget.nativePlacement) > 0,
+      );
     }
     super.dispose();
   }
@@ -293,15 +330,31 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
         _startCollapsedRefresh();
       }
     }
-    if (oldWidget.nativePlacement != widget.nativePlacement) {
-      if (oldWidget.bannerPlacement == null &&
-          oldWidget.collapsedNativePlacement == null) {
-        NativeAdCollapseService.clear(oldWidget.nativePlacement.key);
+    final oldReuse =
+        oldWidget.bannerPlacement == null &&
+        oldWidget.collapsedNativePlacement == null;
+    if (oldWidget.nativePlacement != widget.nativePlacement ||
+        oldReuse != _reuseExpandedPlacement) {
+      if (oldReuse) {
+        // AdsNative con chưa cập nhật nên vẫn tính là 1 người dùng placement cũ.
+        _releaseSharedView(
+          oldWidget.nativePlacement,
+          adKept:
+              !oldWidget.nativeClearOnDispose ||
+              AdPlacementUsers.count(oldWidget.nativePlacement) > 1,
+        );
       }
+      if (_reuseExpandedPlacement) {
+        _addSharedViewUser(widget.nativePlacement.key);
+      }
+    }
+    if (oldWidget.nativePlacement != widget.nativePlacement) {
       _collapseTapCount = 0;
       _ignoredPointers.clear();
       _showCollapseButton = false;
       _nativeReady = false;
+      _nativeFailed = false;
+      _viewMount = null;
       _loadedOnce = false;
       _nativeVisibleAt = null;
       _collapsedRefreshTimer?.cancel();
@@ -314,7 +367,9 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
     final collapsedHeight = _collapsedHeight(context);
     return SizedBox(
       width: widget.width,
-      height: _expanded
+      height: _hideFailedNative
+          ? 0
+          : _expanded
           ? widget.nativeHeight
           : widget.bannerPlacement != null
           ? widget.bannerConfig.resolvedHeight
@@ -329,7 +384,7 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
 
   Widget _buildSharedNative(double collapsedHeight) {
     final height = _expanded ? widget.nativeHeight : collapsedHeight;
-    return Container(
+    final content = Container(
       color: _expanded ? null : widget.bannerBackgroundColor,
       alignment: widget.collapsedAlignment,
       child: Listener(
@@ -341,15 +396,16 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
           children: [
             AdsNative(
               placement: widget.nativePlacement,
-              loading:
-                  widget.nativeLoading ??
-                  NativeAdShimmer(
-                    factoryId: _expanded
-                        ? widget.nativePlacement.nativeFactoryId
-                        : _collapsedNativePlacement.nativeFactoryId,
-                    width: widget.width,
-                    height: height,
-                  ),
+              loading: _hideFailedNative
+                  ? const SizedBox.shrink()
+                  : widget.nativeLoading ??
+                        NativeAdShimmer(
+                          factoryId: _expanded
+                              ? widget.nativePlacement.nativeFactoryId
+                              : _collapsedNativePlacement.nativeFactoryId,
+                          width: widget.width,
+                          height: height,
+                        ),
               error: widget.nativeError,
               errorBuilder: widget.nativeErrorBuilder,
               width: widget.width,
@@ -377,6 +433,10 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
         ),
       ),
     );
+    return NotificationListener<AdMountAcquiredNotification>(
+      onNotification: _onViewAcquired,
+      child: content,
+    );
   }
 
   Widget _buildExpanded() {
@@ -389,13 +449,14 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
         children: [
           AdsNative(
             placement: widget.nativePlacement,
-            loading:
-                widget.nativeLoading ??
-                NativeAdShimmer(
-                  factoryId: widget.nativePlacement.nativeFactoryId,
-                  width: widget.width,
-                  height: widget.nativeHeight,
-                ),
+            loading: _hideFailedNative
+                ? const SizedBox.shrink()
+                : widget.nativeLoading ??
+                      NativeAdShimmer(
+                        factoryId: widget.nativePlacement.nativeFactoryId,
+                        width: widget.width,
+                        height: widget.nativeHeight,
+                      ),
             error: widget.nativeError,
             errorBuilder: widget.nativeErrorBuilder,
             width: widget.width,
@@ -549,8 +610,58 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
     });
   }
 
+  /// Widget đang mount dùng chung native view, theo placement key (cùng key
+  /// với binding phía native).
+  static final Map<String, Set<_AdsCollapsibleNativeState>> _sharedViewUsers =
+      {};
+
+  void _addSharedViewUser(String key) =>
+      (_sharedViewUsers[key] ??= <_AdsCollapsibleNativeState>{}).add(this);
+
+  /// Widget này thôi dùng native view của [placement].
+  ///
+  /// Ad bị xoá thì chỉ bỏ binding; ad mới tạo view mới và bind lại. Ad còn
+  /// trong cache mà còn widget khác dùng chung view thì để nguyên: widget nào
+  /// nhận view sẽ tự đưa view về trạng thái của mình. Không còn ai thì view về
+  /// layout mở rộng cho lần mount sau, binding giữ nguyên để vẫn thu gọn được.
+  void _releaseSharedView(AdPlacement placement, {required bool adKept}) {
+    final key = placement.key;
+    final users = _sharedViewUsers[key];
+    users?.remove(this);
+    if (users != null && users.isEmpty) _sharedViewUsers.remove(key);
+    if (!adKept) {
+      NativeAdCollapseService.clear(key);
+      return;
+    }
+    if (_sharedViewUsers.containsKey(key)) return;
+    NativeAdCollapseService.reset(key);
+  }
+
+  /// Còn widget khác đang mount dùng chung native view với widget này.
+  bool get _sharesViewWithOthers =>
+      (_sharedViewUsers[widget.nativePlacement.key]?.length ?? 0) > 1;
+
+  /// [ExclusiveAdMount] trong cây con của widget này đang giữ ad.
+  bool get _holdsView {
+    final mount = _viewMount;
+    return mount != null &&
+        ExclusiveAdMount.isHolding(widget.nativePlacement, mount);
+  }
+
+  /// Ad vừa về chỗ của widget này (mở màn, Back về, đổi tab): đưa view về
+  /// trạng thái thu gọn / mở rộng của widget này trước khi `AdWidget` gắn lại.
+  bool _onViewAcquired(AdMountAcquiredNotification notification) {
+    if (notification.placement != widget.nativePlacement) return false;
+    _viewMount = notification.mount;
+    _syncCollapseLayout();
+    return true;
+  }
+
   void _syncCollapseLayout() {
     if (!_reuseExpandedPlacement) return;
+    // Nhiều widget dùng chung 1 view: chỉ widget đang giữ view đổi layout,
+    // widget còn lại đồng bộ khi nhận view (xem [_onViewAcquired]).
+    if (_sharesViewWithOthers && !_holdsView) return;
     NativeAdCollapseService.setCollapsed(
       placementKey: widget.nativePlacement.key,
       collapsed: !_expanded,
@@ -579,8 +690,11 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
   void _onExpandedLoaded() {
     _nativeReady = true;
     _loadedOnce = true;
-    if (mounted && _expanded && !_showCollapseButton) {
-      setState(() => _showCollapseButton = true);
+    if (mounted && (_nativeFailed || (_expanded && !_showCollapseButton))) {
+      setState(() {
+        _nativeFailed = false;
+        if (_expanded) _showCollapseButton = true;
+      });
     }
     _syncCollapseLayout();
     widget.onNativeLoaded?.call();
@@ -588,8 +702,13 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
 
   void _onExpandedFailed(AdFailure failure) {
     _nativeReady = false;
-    if (mounted && _showCollapseButton) {
-      setState(() => _showCollapseButton = false);
+    if (mounted && (_showCollapseButton || !_nativeFailed)) {
+      setState(() {
+        _showCollapseButton = false;
+        // Không có banner: khung co về 0 (xem [_hideFailedNative]); AdsNative
+        // vẫn ở trong cây để thử lại theo refresh_ms.
+        _nativeFailed = true;
+      });
     }
     // Có banner: native không tải được thì hiện luôn banner, lần refresh sau
     // thử native lại.

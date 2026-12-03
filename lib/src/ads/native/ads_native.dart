@@ -22,6 +22,10 @@ import 'native_ad_shimmer.dart';
 /// - Hết [refreshRate], widget xóa ad hiện tại qua [CoreAds.clear]. Thông báo
 ///   reload từ CoreAds khiến widget tải ad mới và bắt đầu chu kỳ tiếp theo
 ///   sau khi ad mới xuất hiện. Lỗi tải hiển thị [error] hoặc [errorBuilder].
+/// - Tải lỗi mà có [refreshRate]: hết [refreshRate] tính từ lúc lỗi, widget
+///   tải lại. Nếu lúc đó màn không hiện (route bị che, app ở nền) thì đợi màn
+///   hiện lại mới tải. Trong lúc thử lại, widget vẫn hiện phần lỗi thay vì
+///   [loading], để khung không nháy shimmer mỗi lần thử.
 /// - `open_ad_on_clicks` không thuộc widget này. [AdsCollapsibleNative] nhận các
 ///   lần bấm cần bỏ qua qua `collapseClickCounts` và quản lý nút thu gọn.
 class AdsNative extends StatefulWidget {
@@ -84,7 +88,8 @@ class AdsNative extends StatefulWidget {
   /// Whether to clear the cached native ad when this widget is disposed.
   final bool clearOnDispose;
 
-  /// Reloads while visible, measured from each successful render.
+  /// Reloads while visible, measured from each successful render. After a
+  /// failed load, retries once this interval has passed since the failure.
   final Duration? refreshRate;
 
   @override
@@ -95,6 +100,15 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
   final GlobalKey _adKey = GlobalKey();
   Future<AdResult<void>>? _loadFuture;
   Timer? _refreshTimer;
+
+  /// Hẹn thử lại sau khi tải lỗi (theo [AdsNative.refreshRate]).
+  Timer? _failureRetryTimer;
+
+  /// Đã tới hạn thử lại nhưng màn đang không hiện: thử khi màn hiện lại.
+  bool _failureRetryDue = false;
+
+  /// Lượt tải đang chạy là lượt tự thử lại sau lỗi: giữ phần hiển thị lỗi.
+  bool _retryingAfterFailure = false;
   ScrollPosition? _scrollPosition;
   DateTime? _lastVisibleAt;
   bool _appResumed = true;
@@ -119,6 +133,7 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _refreshTimer?.cancel();
+    _cancelFailureRetry();
     _scrollPosition?.removeListener(_scheduleVisibilityCheck);
     AdsReloadNotifier.instance.removePlacementListener(_handlePlacementReload);
     AdsReloadNotifier.instance.removeTypeListener(_handleTypeReload);
@@ -148,6 +163,8 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.placement != widget.placement) {
       _refreshTimer?.cancel();
+      _cancelFailureRetry();
+      _retryingAfterFailure = false;
       _lastVisibleAt = null;
       _loadedToken = -1;
       AdPlacementUsers.add(widget.placement);
@@ -157,12 +174,16 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
       }
       _loadFuture = _load();
     } else if (oldWidget.refreshRate != widget.refreshRate) {
-      if (oldWidget.refreshRate == null && widget.refreshRate != null &&
+      if (oldWidget.refreshRate == null &&
+          widget.refreshRate != null &&
           _lastVisibleAt != null) {
         // Resume the refresh interval from when this ad becomes active again.
         _lastVisibleAt = DateTime.now();
       }
       _startRefreshTimer();
+      if (_failureRetryTimer != null || _failureRetryDue) {
+        _startFailureRetryTimer();
+      }
     }
   }
 
@@ -183,6 +204,7 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
       future: _loadFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
+          if (_retryingAfterFailure) return _buildError(context);
           return widget.loading ??
               NativeAdShimmer(
                 factoryId: widget.placement.nativeFactoryId,
@@ -232,6 +254,7 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
         case AdFailed<void>(failure: final failure):
           _refreshTimer?.cancel();
           _lastVisibleAt = null;
+          _startFailureRetryTimer();
           widget.onFailed?.call(failure);
       }
 
@@ -239,17 +262,46 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
     });
   }
 
-  void _retry() {
+  void _retry() => _reload(afterFailure: false);
+
+  void _reload({required bool afterFailure}) {
     if (!mounted) {
       return;
     }
 
     _refreshTimer?.cancel();
+    _cancelFailureRetry();
     _lastVisibleAt = null;
     _loadedToken = -1;
     setState(() {
+      _retryingAfterFailure = afterFailure;
       _loadFuture = _load();
     });
+  }
+
+  void _startFailureRetryTimer() {
+    _cancelFailureRetry();
+    final delay = widget.refreshRate;
+    if (delay == null || delay <= Duration.zero) return;
+    _failureRetryTimer = Timer(delay, () {
+      _failureRetryTimer = null;
+      if (!mounted) return;
+      _failureRetryDue = true;
+      _retryAfterFailureIfShowing();
+    });
+  }
+
+  void _cancelFailureRetry() {
+    _failureRetryTimer?.cancel();
+    _failureRetryTimer = null;
+    _failureRetryDue = false;
+  }
+
+  /// Tới hạn thử lại sau lỗi: tải lại nếu màn đang hiện, nếu không thì đợi
+  /// [_scheduleVisibilityCheck] (route hiện lại, app resume) gọi lại.
+  void _retryAfterFailureIfShowing() {
+    if (!_failureRetryDue || !mounted || !_isHostShowing(context)) return;
+    _reload(afterFailure: true);
   }
 
   void _scheduleVisibilityCheck() {
@@ -258,6 +310,10 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _visibilityCheckScheduled = false;
       if (!mounted) return;
+      if (_failureRetryDue) {
+        _retryAfterFailureIfShowing();
+        return;
+      }
       if (_loadedToken != _loadToken || !_isAdVisible()) {
         _refreshTimer?.cancel();
         _lastVisibleAt = null;
@@ -273,25 +329,13 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
   bool _isAdVisible() {
     final adContext = _adKey.currentContext;
     final renderObject = adContext?.findRenderObject();
-    if (!_appResumed ||
-        adContext == null ||
+    if (adContext == null ||
         renderObject is! RenderBox ||
         !renderObject.attached ||
         !renderObject.hasSize ||
-        !TickerMode.valuesOf(adContext).enabled ||
-        ModalRoute.of(adContext)?.isCurrent == false) {
+        !_isHostShowing(adContext)) {
       return false;
     }
-
-    var offstage = false;
-    adContext.visitAncestorElements((element) {
-      if (element.widget case Offstage(offstage: true)) {
-        offstage = true;
-        return false;
-      }
-      return true;
-    });
-    if (offstage) return false;
 
     final adBounds =
         renderObject.localToGlobal(Offset.zero) & renderObject.size;
@@ -307,6 +351,26 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
       if (!adBounds.overlaps(viewportBounds)) return false;
     }
     return true;
+  }
+
+  /// Màn chứa [context] đang hiện: app ở foreground, route current, ticker bật
+  /// và không nằm trong [Offstage].
+  bool _isHostShowing(BuildContext context) {
+    if (!_appResumed ||
+        !TickerMode.valuesOf(context).enabled ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return false;
+    }
+
+    var offstage = false;
+    context.visitAncestorElements((element) {
+      if (element.widget case Offstage(offstage: true)) {
+        offstage = true;
+        return false;
+      }
+      return true;
+    });
+    return !offstage;
   }
 
   void _startRefreshTimer() {

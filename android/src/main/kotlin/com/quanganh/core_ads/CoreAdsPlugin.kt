@@ -27,6 +27,10 @@ class CoreAdsPlugin : FlutterPlugin {
                             result.success(null)
                         }
                     }
+                    "reset" -> {
+                        NativeCollapsibleState.reset(key)
+                        result.success(null)
+                    }
                     "clear" -> {
                         NativeCollapsibleState.clear(key)
                         result.success(null)

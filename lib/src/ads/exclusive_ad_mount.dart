@@ -20,6 +20,7 @@ import '../core/config/ad_placement.dart';
 /// - Chỗ không giữ ad hiện khoảng trống đúng kích thước ad để layout không nhảy.
 /// - Đổi chỗ qua 2 frame: chỗ cũ bỏ `AdWidget` trước, frame sau chỗ mới mới gắn,
 ///   vì trong 1 frame widget mới `initState` trước khi widget cũ bị dispose.
+/// - Chỗ nhận ad phát [AdMountAcquiredNotification] lên các widget cha.
 class ExclusiveAdMount extends StatefulWidget {
   const ExclusiveAdMount({
     required this.placement,
@@ -32,8 +33,25 @@ class ExclusiveAdMount extends StatefulWidget {
   /// Widget chứa `AdWidget` của placement.
   final Widget child;
 
+  /// [mount] (lấy từ [AdMountAcquiredNotification]) còn giữ ad của [placement].
+  static bool isHolding(AdPlacement placement, Object mount) =>
+      identical(_AdMountRegistry.instance._owners[placement], mount);
+
   @override
   State<ExclusiveAdMount> createState() => _ExclusiveAdMountState();
+}
+
+/// Một [ExclusiveAdMount] vừa nhận ad của [placement]: `AdWidget` sẽ gắn ở đó.
+///
+/// Phát sau frame (ngoài lúc build), trước khi `AdWidget` của chỗ mới được
+/// gắn khi ad đổi chỗ, nên widget cha kịp đưa native view về layout của mình.
+class AdMountAcquiredNotification extends Notification {
+  const AdMountAcquiredNotification(this.placement, this.mount);
+
+  final AdPlacement placement;
+
+  /// Định danh chỗ giữ ad, dùng với [ExclusiveAdMount.isHolding].
+  final Object mount;
 }
 
 class _ExclusiveAdMountState extends State<ExclusiveAdMount> {
@@ -49,6 +67,7 @@ class _ExclusiveAdMountState extends State<ExclusiveAdMount> {
     super.initState();
     _placement = widget.placement;
     _owns = _AdMountRegistry.instance.add(this);
+    if (_owns) _notifyAcquiredAfterFrame();
   }
 
   @override
@@ -139,6 +158,7 @@ class _ExclusiveAdMountState extends State<ExclusiveAdMount> {
     _AdMountRegistry.instance.remove(this, stillMounted: _owns);
     _placement = widget.placement;
     _owns = _AdMountRegistry.instance.add(this);
+    if (_owns) _notifyAcquiredAfterFrame();
   }
 
   @override
@@ -151,9 +171,21 @@ class _ExclusiveAdMountState extends State<ExclusiveAdMount> {
     super.dispose();
   }
 
+  /// Gọi từ post-frame của registry (ngoài lúc build).
   void _setOwns(bool owns) {
     if (!mounted || _owns == owns) return;
     setState(() => _owns = owns);
+    if (owns) _notifyAcquired();
+  }
+
+  /// Nhận ad ngay lúc tạo / đổi placement (đang build): báo sau frame.
+  void _notifyAcquiredAfterFrame() {
+    SchedulerBinding.instance.addPostFrameCallback((_) => _notifyAcquired());
+  }
+
+  void _notifyAcquired() {
+    if (!mounted || !_owns) return;
+    AdMountAcquiredNotification(_placement, this).dispatch(context);
   }
 
   @override
@@ -181,6 +213,9 @@ abstract final class AdPlacementUsers {
 
   static void add(AdPlacement placement) =>
       _counts.update(placement, (count) => count + 1, ifAbsent: () => 1);
+
+  /// Số widget đang dùng [placement].
+  static int count(AdPlacement placement) => _counts[placement] ?? 0;
 
   /// Bỏ 1 widget; trả true khi không còn widget nào dùng [placement].
   static bool remove(AdPlacement placement) {
