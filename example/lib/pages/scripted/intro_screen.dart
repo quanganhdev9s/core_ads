@@ -123,13 +123,23 @@ class _IntroScreenState extends State<IntroScreen> {
               placementKey: DemoAdKeys.nativeOnboarding(page),
             ),
             const SizedBox(height: 12),
-            if (pageSettings.showDots &&
-                pageSettings.indicatorPosition == AdIndicatorPosition.above)
-              dots,
-            next,
-            if (pageSettings.showDots &&
-                pageSettings.indicatorPosition == AdIndicatorPosition.below)
-              dots,
+            ...switch (pageSettings.indicatorPosition) {
+              _ when !pageSettings.showDots => [next],
+              AdIndicatorPosition.above => [dots, next],
+              AdIndicatorPosition.below => [next, dots],
+              AdIndicatorPosition.left => [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [dots, next],
+                ),
+              ],
+              AdIndicatorPosition.right => [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [next, dots],
+                ),
+              ],
+            },
           ],
         ),
       );

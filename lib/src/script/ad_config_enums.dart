@@ -199,7 +199,13 @@ enum AdIndicatorPosition {
   above('above'),
 
   /// Nút Next ở trên, chấm ở dưới cùng.
-  below('below');
+  below('below'),
+
+  /// Cùng một hàng: chấm bên trái, nút Next bên phải.
+  left('left'),
+
+  /// Cùng một hàng: nút Next bên trái, chấm bên phải.
+  right('right');
 
   const AdIndicatorPosition(this.key);
   final String key;

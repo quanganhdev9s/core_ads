@@ -736,5 +736,27 @@ void main() {
       expect(settings.onboardingPage(3).showDots, isFalse);
       expect(settings.onboardingPage(3).nextStyle, AdNextButtonStyle.icon);
     });
+
+    test('indicator position reads left and right', () {
+      final settings = AdScript.parse(
+        adConfigJson(
+          settings: {
+            'onboarding_indicator_position': 'left',
+            'onboarding_pages': {
+              '2': {'indicator_position': 'right'},
+            },
+          },
+        ),
+      ).settings;
+      expect(settings.onboardingIndicatorPosition, AdIndicatorPosition.left);
+      expect(
+        settings.onboardingPage(1).indicatorPosition,
+        AdIndicatorPosition.left,
+      );
+      expect(
+        settings.onboardingPage(2).indicatorPosition,
+        AdIndicatorPosition.right,
+      );
+    });
   });
 }

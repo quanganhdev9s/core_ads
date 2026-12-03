@@ -140,7 +140,7 @@ gộp ghi đè `onboarding_pages`):
 | `nextStyle` | `icon`: nút icon; `text`: chữ "Next" |
 | `nextDelay` | Ẩn nút Next trong khoảng này mỗi khi vào trang |
 | `showDots` | Có hiện dãy chấm chỉ trang không |
-| `indicatorPosition` | `above`: chấm trên nút Next; `below`: chấm dưới nút Next |
+| `indicatorPosition` | `above`: chấm trên nút Next; `below`: chấm dưới nút Next; `left`: cùng hàng, chấm bên trái nút Next; `right`: cùng hàng, chấm bên phải nút Next |
 
 Và `settings.onboardingSwipe`: cho vuốt ngang chuyển trang hay chỉ bằng nút.
 
