@@ -18,6 +18,7 @@ class AdsConfig {
     this.fullscreenCooldown = const FullscreenAdCooldownConfig(),
     this.callbacks = const AdsCallbacks(),
     this.enableDebugLogs = false,
+    this.retryInitOnNetworkRestore = true,
   });
 
   /// The active environment.
@@ -44,6 +45,15 @@ class AdsConfig {
   /// Whether internal debug logging is enabled.
   final bool enableDebugLogs;
 
+  /// Khởi tạo lỗi (xin đồng ý UMP lỗi mà máy chưa từng đồng ý, hoặc SDK
+  /// không khởi tạo được) thì tự thử lại: sau 2, 4 rồi 8 giây, sau đó mỗi khi
+  /// có mạng mới. Thử lại được thì các ô quảng cáo của màn đang hiện tải luôn.
+  ///
+  /// Chỉ áp dụng khi khởi tạo qua `AdScenarioController.initialize`. User đã
+  /// trả lời form đồng ý (kể cả từ chối) thì không thử lại. `false` giữ cách
+  /// cũ: lỗi thì phiên đó không có quảng cáo.
+  final bool retryInitOnNetworkRestore;
+
   /// Whether this config is using test behavior.
   bool get isTest => environment == AdsEnvironment.test;
 
@@ -58,5 +68,6 @@ class AdsConfig {
         fullscreenCooldown: cooldown,
         callbacks: callbacks,
         enableDebugLogs: enableDebugLogs,
+        retryInitOnNetworkRestore: retryInitOnNetworkRestore,
       );
 }

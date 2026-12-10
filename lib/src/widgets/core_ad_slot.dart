@@ -62,13 +62,20 @@ class CoreAdSlot extends StatefulWidget {
   State<CoreAdSlot> createState() => _CoreAdSlotState();
 }
 
-class _CoreAdSlotState extends State<CoreAdSlot> {
+class _CoreAdSlotState extends State<CoreAdSlot> with WidgetsBindingObserver {
   final Set<String> _reportedInvalidPlans = {};
+
+  /// Ô được dựng lúc quảng cáo chưa dùng được (đang khởi tạo, hoặc khởi tạo
+  /// lỗi và đang chờ thử lại). Khi dùng được, ô chỉ tải lúc màn chứa nó đang
+  /// hiện; màn nằm dưới trong stack, tab bị ẩn, app ở nền thì chờ tới khi hiện.
+  bool _waitUntilShowing = false;
 
   @override
   void initState() {
     super.initState();
+    _waitUntilShowing = !widget.controller.isInitialized;
     widget.controller.addListener(_onScenarioChanged);
+    WidgetsBinding.instance.addObserver(this);
   }
 
   @override
@@ -77,11 +84,13 @@ class _CoreAdSlotState extends State<CoreAdSlot> {
     if (!identical(oldWidget.controller, widget.controller)) {
       oldWidget.controller.removeListener(_onScenarioChanged);
       widget.controller.addListener(_onScenarioChanged);
+      if (!widget.controller.isInitialized) _waitUntilShowing = true;
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.controller.removeListener(_onScenarioChanged);
     super.dispose();
   }
@@ -89,8 +98,19 @@ class _CoreAdSlotState extends State<CoreAdSlot> {
   void _onScenarioChanged() => setState(() {});
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_waitUntilShowing && state == AppLifecycleState.resumed) {
+      setState(() {});
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     if (!widget.controller.isInitialized) return const SizedBox.shrink();
+    if (_waitUntilShowing) {
+      if (!_isHostShowing(context)) return const SizedBox.shrink();
+      _waitUntilShowing = false;
+    }
     final plan = widget.controller.resolve(
       widget.placementKey,
       template: widget.template,
@@ -139,6 +159,32 @@ class _CoreAdSlotState extends State<CoreAdSlot> {
       null => _singleFormatAd(plan.steps.single, screenSize),
     };
     return _withSafeArea(ad);
+  }
+
+  /// Màn chứa ô đang hiện: app ở foreground, route trên cùng, không phải tab
+  /// bị ẩn (`IndexedStack`, `Visibility`), ticker bật, không nằm trong
+  /// [Offstage]. Các phép tra cứu đều chạy để ô dựng lại khi chúng đổi (pop về,
+  /// đổi tab); app quay lại foreground thì nhận qua [didChangeAppLifecycleState].
+  bool _isHostShowing(BuildContext context) {
+    final routeIsCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    final tickerEnabled = TickerMode.valuesOf(context).enabled;
+    final visible = Visibility.of(context);
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    final appResumed =
+        lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    if (!routeIsCurrent || !tickerEnabled || !visible || !appResumed) {
+      return false;
+    }
+
+    var offstage = false;
+    context.visitAncestorElements((element) {
+      if (element.widget case Offstage(offstage: true)) {
+        offstage = true;
+        return false;
+      }
+      return true;
+    });
+    return !offstage;
   }
 
   Widget _withSafeArea(Widget ad) => SafeArea(

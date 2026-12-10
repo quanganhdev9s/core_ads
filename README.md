@@ -350,7 +350,10 @@ flow is loading. It closes when the SDK reports the fullscreen ad is shown, or
 when loading fails. An already ready ad shows without it. When an ad is not
 ready the flow loads it and waits; `readyTimeout` (default `Duration.zero` = no
 limit) makes the call return early, skipping that ad, while the ad keeps
-loading for the next call. `preloadNextAd` (default true) loads the following native
+loading for the next call. It caps the total time the user looks at the
+loading screen before an ad shows: when the interstitial is missing, waiting
+for the native shares the same limit; the native after a shown interstitial
+gets a new one. `preloadNextAd` (default true) loads the following native
 while the interstitial or App Open ad is showing; `skipInterstitial` drops only
 the interstitial step.
 Call `preloadScenario(key)` to load every enabled step of a placement, or
@@ -372,6 +375,7 @@ again. Its close button follows `settings.onboarding_full_close_button`.
 ads.startResumeAds(
   navigatorKey: appNavigatorKey, // the MaterialApp's navigatorKey
   loading: const AdLoadingView(),
+  readyTimeout: const Duration(seconds: 5), // the default
   // Used only when on_resume has custom_ui: true and ad_type is not aoa.
   welcomeBack: (context, request) =>
       MyWelcomeBack(onContinue: request.onContinue),
@@ -396,6 +400,12 @@ The Welcome Back screen depends on the config:
 | `ad_type: aoa` | nothing, the App Open ad shows directly |
 | `custom_ui: true` | the app's screen from `welcomeBack`; `request.onContinue` shows the ad and closes it |
 | `custom_ui: false` | the package's default screen; not built yet, so the ad shows directly |
+
+When the ad is not loaded yet, the `loading` screen covers the app for at
+most `readyTimeout` (default 5 seconds, also after Continue on the Welcome
+Back screen). Past it the loading screen closes and the user goes on without
+an ad; the load is not cancelled, so the ad waits (it never pops up on its
+own) and the next return shows it right away.
 
 Apps with their own lifecycle handling can call `showResumeAds()` instead. The
 controller stops listening when disposed.
@@ -793,6 +803,13 @@ await CoreAds.showRewardedInterstitial(
 Fullscreen ads share a global lock, so interstitial, rewarded, rewarded
 interstitial, and app open ads cannot show on top of each other.
 
+A loaded ad that is not used in time expires: 1 hour for native,
+interstitial, rewarded and rewarded interstitial ads, 60 minutes for app open
+ads. An expired ad reads as `idle` / not showable and the next `load` releases
+it and requests a fresh one. A native ad stops expiring once a widget renders
+it, so an ad on screen is never dropped. See
+[Ads Load And Cache](ADS_LOAD_AND_CACHE.md).
+
 By default, each fullscreen placement preloads again in the background after a
 successful show. The show future returns the show result and does not wait for
 that next preload. Disable this on the placement when the app wants to decide
@@ -866,6 +883,20 @@ await CoreAds.handleAppResume(AppAdPlacements.appOpen);
 Google UMP runs during initialization when consent is enabled. Ads are requested
 only when UMP reports that ads can be requested.
 
+When the consent update fails and no earlier consent is stored (typically a
+fresh install with a flaky network), or the SDK fails to initialize,
+`AdScenarioController.initialize()` returns the failure so Splash can go on
+without ads, then retries on its own: after 2, 4 and 8 seconds, then each time
+the device gets a new network connection (via `connectivity_plus`). A retry
+that comes due while the app is in the background waits for the app to come
+back. Once a retry succeeds, `isInitialized` turns true and each `CoreAdSlot`
+that was built before that loads its ad as soon as its screen is showing:
+right away on the current screen, and on return for a route lower in the
+stack or a hidden `IndexedStack` tab. The consent form still shows when UMP
+requires it; a user who answered the form (including a refusal) is not asked
+again. Turn this off with `AdsConfig(retryInitOnNetworkRestore: false)`. Apps
+that call `CoreAds.initialize` directly handle retries themselves.
+
 For consent testing:
 
 ```dart
@@ -937,6 +968,8 @@ Every operation returns `AdResult<void>`. Important failure codes:
 - `invalid_request`: the Google SDK rejected the ad request.
 - `network_error`: network failed while loading/showing an ad.
 - `no_fill`: the ad network returned no fill.
+- `expired`: the loaded ad was kept past its expiry (app open 60 minutes;
+  interstitial, rewarded and rewarded interstitial 1 hour) and was released.
 - `unknown`: an unexpected SDK or platform error occurred.
 
 ## Clear And Dispose

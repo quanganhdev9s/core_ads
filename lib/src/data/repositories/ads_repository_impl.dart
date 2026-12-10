@@ -190,7 +190,8 @@ class AdsRepositoryImpl implements AdsRepository {
       return const SizedBox.shrink();
     }
 
-    _nativeManager(placement);
+    // Ad đã gắn vào widget thì không còn tính hạn dùng.
+    _nativeManager(placement).markRendered();
     return service.nativeAd(placement);
   }
 

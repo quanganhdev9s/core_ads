@@ -1,6 +1,7 @@
 /// Represents the current load/cache state of an ad placement.
 enum AdLoadStatus {
-  /// No load request has been started.
+  /// No load request has been started, or the loaded ad expired before it
+  /// was used.
   idle,
 
   /// An ad is currently loading.

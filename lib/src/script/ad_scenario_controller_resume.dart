@@ -32,7 +32,12 @@ extension _ResumeFlow on AdScenarioController {
     if (welcomeBack == null ||
         !plan.customUi ||
         plan.format == AdConfigFormat.aoa) {
-      return showFullscreenAds(navigator.context, key, loading: _resumeLoading);
+      return showFullscreenAds(
+        navigator.context,
+        key,
+        loading: _resumeLoading,
+        readyTimeout: _resumeReadyTimeout,
+      );
     }
 
     _welcomeBackOpen = true;
@@ -45,6 +50,7 @@ extension _ResumeFlow on AdScenarioController {
         context,
         key,
         loading: _resumeLoading,
+        readyTimeout: _resumeReadyTimeout,
       );
       result = shown;
       if (route.isActive) navigator.removeRoute(route);

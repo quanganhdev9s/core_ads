@@ -61,9 +61,11 @@ Theo ad type:
 
 - banner: luon `false`, vi banner render qua widget.
 - native: luon `false`, vi native render qua widget.
-- interstitial: `ready`, khong co fullscreen ad khac dang show, va cooldown hop le.
-- rewarded: `ready` va khong co fullscreen ad khac dang show.
-- rewarded interstitial: `ready` va khong co fullscreen ad khac dang show.
+- interstitial: `ready`, chua het han (1 gio), khong co fullscreen ad khac dang
+  show, va cooldown hop le.
+- rewarded: `ready`, chua het han (1 gio) va khong co fullscreen ad khac dang show.
+- rewarded interstitial: `ready`, chua het han (1 gio) va khong co fullscreen ad
+  khac dang show.
 - app open: `ready`, chua expired, khong dang show, khong co fullscreen ad khac
   dang show, va cooldown hop le.
 
@@ -308,7 +310,8 @@ thuc te. Khong phai moi ad/show deu bat buoc co du tat ca event.
 - `app_open_cooldown_active`: app open cooldown chua het.
 - `interstitial_app_open_cooldown_active`: cooldown cheo interstitial/app open.
 - `already_showing`: app open dang show.
-- `expired`: app open cache da het han.
+- `expired`: ad da tai qua han dung (app open 60 phut; inter, rewarded,
+  rewarded interstitial 1 gio). Ad cu da duoc giai phong; goi load de lay ad moi.
 - `unknown`: SDK throw hoac loi show khong map duoc.
 
 ## Nguyen Tac Khi Sua Show Logic

@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:connectivity_plus/connectivity_plus.dart'
+    show ConnectivityResult;
 import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart'
     show AppState, AppStateEventNotifier;
@@ -13,6 +15,7 @@ import '../core/config/ad_unit_ids.dart';
 import '../core/enums/ad_type.dart';
 import '../core/enums/ad_load_status.dart';
 import '../core/fullscreen/fullscreen_ad_cooldown_config.dart';
+import '../core/init/ads_init_retry.dart';
 import '../core/results/ad_failure.dart';
 import '../core/results/ad_result.dart';
 import 'ad_config_enums.dart';
@@ -44,6 +47,7 @@ final class AdScenarioController extends ChangeNotifier {
     String? collapsedNativeFactoryId,
     ScenarioAdsInitializer? initializeAds,
     this.useTestIds = false,
+    @visibleForTesting this._connectivityChanges,
   }) : bannerNativeFactoryId =
            bannerNativeFactoryId ??
            NativeAdFactoryDefaults.bannerNative.factoryId,
@@ -64,6 +68,11 @@ final class AdScenarioController extends ChangeNotifier {
   final String collapsedNativeFactoryId;
   final ScenarioAdsInitializer _initializeAds;
   final bool useTestIds;
+  final Stream<List<ConnectivityResult>> Function()? _connectivityChanges;
+
+  // Khởi tạo lỗi thì thử lại: xem [AdsConfig.retryInitOnNetworkRestore].
+  AdsInitRetry? _initRetry;
+  bool _disposed = false;
   final AdInterstitialCallCounter _callCounter = AdInterstitialCallCounter();
   bool _splashFallbackPending = false;
   bool _flowActive = false;
@@ -78,9 +87,13 @@ final class AdScenarioController extends ChangeNotifier {
   bool _wentToBackground = false;
   bool _skipNextResume = false;
   bool _welcomeBackOpen = false;
+  Duration _resumeReadyTimeout = defaultResumeReadyTimeout;
   GlobalKey<NavigatorState>? _resumeNavigatorKey;
   AdWelcomeBackBuilder? _welcomeBack;
   Widget? _resumeLoading;
+
+  /// Resume chờ tải ad tối đa từng này (mặc định của [startResumeAds]).
+  static const defaultResumeReadyTimeout = Duration(seconds: 5);
 
   late AdScenarioCoordinator _coordinator;
   bool _initialized = false;
@@ -156,7 +169,9 @@ final class AdScenarioController extends ChangeNotifier {
   /// [preloadNextAd] tải trước native tiếp theo khi inter/app-open bắt đầu show.
   /// [skipInterstitial] chỉ bỏ bước inter; native tiếp theo vẫn được hiển thị.
   /// [readyTimeout]: ad chưa tải sẵn thì hàm chờ tối đa từng này rồi trả về
-  /// (bỏ qua ad đó); ad vẫn tải tiếp ở nền để dùng cho lần gọi sau.
+  /// (bỏ qua ad đó); ad vẫn tải tiếp ở nền để dùng cho lần gọi sau. Các lần
+  /// chờ liên tiếp khi chưa có ad nào hiện (vd inter lỗi rồi chờ native) dùng
+  /// chung hạn này; native sau 1 inter đã hiện được chờ hạn mới.
   /// [Duration.zero] (mặc định) = chờ đến khi tải xong hoặc lỗi.
   /// [onAdReady] chạy 1 lần, ngay trước ad đầu tiên được hiện.
   Future<AdScenarioShowResult> showFullscreenAds(
@@ -287,18 +302,25 @@ final class AdScenarioController extends ChangeNotifier {
   /// - `custom_ui: false`: màn mặc định của package, hiện chưa có nên quảng
   ///   cáo hiện ngay.
   ///
+  /// [readyTimeout]: ad chưa tải sẵn thì chờ tối đa từng này (màn [loading]
+  /// hiện trong lúc chờ). Hết giờ thì đóng màn loading, user dùng app tiếp,
+  /// lượt tải đang chạy không bị huỷ nên lần quay lại sau có thể hiện ngay.
+  /// Áp cả khi bấm Continue ở màn Welcome Back.
+  ///
   /// [appStateStream] thay nguồn sự kiện nền/foreground của AdMob (dùng cho
   /// test).
   void startResumeAds({
     required GlobalKey<NavigatorState> navigatorKey,
     AdWelcomeBackBuilder? welcomeBack,
     Widget? loading,
+    Duration readyTimeout = defaultResumeReadyTimeout,
     Stream<AppState>? appStateStream,
   }) {
     stopResumeAds();
     _resumeNavigatorKey = navigatorKey;
     _welcomeBack = welcomeBack;
     _resumeLoading = loading;
+    _resumeReadyTimeout = readyTimeout;
     final Stream<AppState> events;
     if (appStateStream != null) {
       events = appStateStream;
@@ -326,9 +348,11 @@ final class AdScenarioController extends ChangeNotifier {
   void skipNextResume() => _skipNextResume = true;
 
   /// Chạy placement resume ngay: màn Welcome Back riêng của app (khi
-  /// `custom_ui: true` và `ad_type` khác `aoa`) rồi quảng cáo theo `ad_type`.
-  /// [startResumeAds] gọi hàm này khi app quay lại; app tự bắt sự kiện
-  /// lifecycle thì gọi trực tiếp. Trả null khi không có gì để hiện.
+  /// `custom_ui: true` và `ad_type` khác `aoa`) rồi quảng cáo theo `ad_type`,
+  /// chờ tải tối đa `readyTimeout` của [startResumeAds] (mặc định
+  /// [defaultResumeReadyTimeout]). [startResumeAds] gọi hàm này khi app quay
+  /// lại; app tự bắt sự kiện lifecycle thì gọi trực tiếp. Trả null khi không
+  /// có gì để hiện.
   Future<AdScenarioShowResult?> showResumeAds() => _showResumeAds();
 
   /// Hiện quảng cáo Splash của placement [key] như [showFullscreenAds]; placement
@@ -358,16 +382,56 @@ final class AdScenarioController extends ChangeNotifier {
   }
 
   /// Khởi tạo CoreAds bằng ID và cooldown lấy từ script ban đầu.
+  ///
+  /// Lỗi (UMP lỗi mà máy chưa từng đồng ý, SDK không khởi tạo được) thì kết
+  /// quả vẫn là lỗi để Splash đi tiếp không quảng cáo, nhưng nếu
+  /// [AdsConfig.retryInitOnNetworkRestore] bật, controller tự thử lại (xem
+  /// [AdsInitRetry]). Thử lại được thì [isInitialized] chuyển `true`, các
+  /// [CoreAdSlot] của màn đang hiện tải quảng cáo luôn, ô ở màn khác tải khi màn
+  /// đó hiện lại.
   Future<AdResult<void>> initialize() async {
     if (_busy) return _busyResult();
+    final config = _configForScript(_coordinator);
+    final result = await _initializeWith(config);
+    if (_initialized) {
+      _initRetry?.stop();
+    } else if (config.retryInitOnNetworkRestore && _canRetryInit(result)) {
+      (_initRetry ??= AdsInitRetry(
+        attempt: _retryInitialize,
+        connectivityChanges: _connectivityChanges,
+      )).start();
+    }
+    return result;
+  }
+
+  /// Có đang chờ thử lại khởi tạo (sau lần [initialize] lỗi) hay không.
+  bool get isRetryingInitialize => _initRetry?.isActive ?? false;
+
+  /// Lỗi cấu hình (ID test trên bản production) thì thử lại cũng vô ích.
+  bool _canRetryInit(AdResult<void> result) => switch (result) {
+    AdFailed<void>(:final failure) =>
+      failure.code != 'test_ad_unit_in_production',
+    AdSuccess<void>() => false,
+  };
+
+  /// Một lần thử lại của [AdsInitRetry]; dùng ID của script mới nhất (app có
+  /// thể đã gọi [applyRemoteJson] trong lúc chờ).
+  Future<bool> _retryInitialize() async {
+    if (_initialized) return true;
+    if (_busy) return false;
+    await _initializeWith(_configForScript(_coordinator));
+    return _initialized;
+  }
+
+  Future<AdResult<void>> _initializeWith(AdsConfig config) async {
     _busy = true;
     try {
-      final result = await _initializeAds(_configForScript(_coordinator));
+      final result = await _initializeAds(config);
       lastError = switch (result) {
         AdFailed<void>(failure: final failure) => failure,
         AdSuccess<void>() => null,
       };
-      if (result.isSuccess) {
+      if (result.isSuccess && !_disposed) {
         _initialized = true;
         _revision++;
         notifyListeners();
@@ -458,7 +522,9 @@ final class AdScenarioController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     stopResumeAds();
+    _initRetry?.stop();
     super.dispose();
   }
 

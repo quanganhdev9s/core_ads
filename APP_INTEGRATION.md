@@ -57,6 +57,16 @@ final ads = AdScenarioController(
 await ads.initialize();
 ```
 
+   `initialize()` lỗi (thường gặp: lần cài mới mà mạng chập chờn nên xin đồng ý
+   UMP không xong) thì Splash cứ đi tiếp, không có quảng cáo. Base tự thử lại
+   sau 2, 4 rồi 8 giây, sau đó mỗi khi máy có mạng mới (tắt / bật mạng, đổi
+   Wi-Fi / 4G); tới lượt mà app ở nền thì thử khi app quay lại. Thử lại được
+   thì slot của màn đang hiện tải quảng cáo luôn, slot ở màn khác (màn nằm dưới
+   trong stack, tab đang ẩn) tải khi màn đó hiện lại; không cần khởi động lại
+   app. Form đồng ý vẫn hiện nếu UMP yêu cầu (user EU). User đã trả lời form,
+   kể cả từ chối, thì không thử lại. Muốn tắt: `AdsConfig(...,
+   retryInitOnNetworkRestore: false)`.
+
 4. Khi Remote Config có bản mới: gọi `ads.applyRemoteJson(json, scenario: ...)`
    ở **thời điểm an toàn** (không có quảng cáo đang hiện, vd lúc mở app lần
    sau hoặc khi về màn Home). JSON hỏng thì base giữ bản cũ.
@@ -172,6 +182,11 @@ if (context.mounted) navigateNext();
 - Ad chưa tải sẵn thì base tải ngay và chờ (phủ `loading`). Muốn hàm trả về
   sớm thì truyền `readyTimeout` (mặc định 0 = chờ tới khi tải xong hoặc lỗi);
   hết giờ thì bỏ qua ad lần này, ad vẫn tải tiếp để dùng cho lần sau.
+  `readyTimeout` là tổng thời gian user nhìn màn loading cho tới khi có ad
+  hiện: inter không về rồi chờ native cũng chỉ trong hạn đó. Native sau 1
+  inter đã hiện được chờ hạn mới.
+- Ad tải sẵn quá 1 giờ chưa dùng (App Open: 60 phút) thì base bỏ và tải lại,
+  app không cần làm gì.
 - Luôn `await` rồi mới điều hướng; kết quả `result.adShown` cho biết user có
   thấy quảng cáo không (dùng cho analytics nếu cần).
 - Không gọi 2 luồng chồng nhau; base trả `fullscreen_flow_active` cho lần sau.
@@ -265,6 +280,8 @@ Bật 1 lần sau khi `initialize()` xong:
 ads.startResumeAds(
   navigatorKey: appNavigatorKey,
   loading: const AdLoadingView(),
+  // Mặc định 5 giây; chỉ truyền khi cần khác.
+  readyTimeout: AdScenarioController.defaultResumeReadyTimeout,
   // Chỉ dùng khi on_resume có custom_ui: true và ad_type khác aoa.
   welcomeBack: (context, request) => MyWelcomeBackScreen(
     onContinue: request.onContinue, // hiện quảng cáo rồi đóng màn
@@ -277,6 +294,12 @@ ads.startResumeAds(
 | `ad_type: aoa` | Hiện App Open ngay, không có màn Welcome Back |
 | `custom_ui: true` | Mở màn Welcome Back của app; nút Continue hiện quảng cáo |
 | `custom_ui: false` | Màn mặc định của base (chưa có) → hiện quảng cáo ngay |
+
+Ad chưa tải sẵn lúc quay lại app (hoặc lúc bấm Continue) thì base phủ màn
+`loading` và chờ tối đa `readyTimeout` (mặc định 5 giây). Hết giờ thì đóng màn
+loading, user dùng app tiếp, không có quảng cáo lần này. Lượt tải đang chạy
+không bị huỷ: tải xong thì ad nằm chờ (không tự bật lên) và lần quay lại sau
+hiện ngay.
 
 App phải:
 

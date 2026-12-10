@@ -1047,6 +1047,119 @@ void main() {
     await CoreAds.dispose();
   });
 
+  group('resume waits at most 5 s', () {
+    Future<
+      ({
+        AdScenarioController ads,
+        _SlowLoadRepository repository,
+        void Function() returnToApp,
+        Future<void> Function() dispose,
+      })
+    >
+    startResume(
+      WidgetTester tester,
+      String adType,
+      Map<AdType, Duration> loadDelays,
+    ) async {
+      final source = adConfigJson(
+        full: {
+          'on_resume': {'type': 'resume', 'ad_type': adType},
+        },
+      );
+      final repository = _SlowLoadRepository(loadDelays);
+      final ads = repositoryController(source, repository);
+      expect((await ads.initialize()).isSuccess, isTrue);
+      final navigatorKey = GlobalKey<NavigatorState>();
+      final events = StreamController<AppState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigatorKey,
+          home: const Scaffold(body: Text('Home')),
+        ),
+      );
+      ads.startResumeAds(
+        navigatorKey: navigatorKey,
+        loading: const Text('Loading'),
+        appStateStream: events.stream,
+      );
+      return (
+        ads: ads,
+        repository: repository,
+        returnToApp: () => events
+          ..add(AppState.background)
+          ..add(AppState.foreground),
+        dispose: () async {
+          ads.dispose();
+          // Subscription đã huỷ trong dispose nên không chờ done event.
+          unawaited(events.close());
+          await tester.pumpWidget(const SizedBox.shrink());
+          await CoreAds.dispose();
+        },
+      );
+    }
+
+    testWidgets('then closes the loading screen; the load keeps going', (
+      tester,
+    ) async {
+      final resume = await startResume(tester, 'aoa', {
+        AdType.appOpen: const Duration(seconds: 8),
+      });
+
+      resume.returnToApp();
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Loading'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 4900));
+      expect(find.text('Loading'), findsOneWidget);
+      expect(resume.ads.isFullscreenFlowActive, isTrue);
+
+      // Hết 5 giây: đóng màn loading, user dùng app tiếp, không có ad.
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump();
+      expect(find.text('Loading'), findsNothing);
+      expect(find.text('Home'), findsOneWidget);
+      expect(resume.repository.appOpenShows, 0);
+      expect(resume.ads.isFullscreenFlowActive, isFalse);
+
+      // Lượt tải không bị huỷ: xong ở giây thứ 8, ad không tự bật lên.
+      await tester.pump(const Duration(seconds: 3));
+      expect(resume.repository.appOpenShows, 0);
+
+      // Lần quay lại sau hiện ngay ad đã tải, không qua màn loading.
+      resume.returnToApp();
+      await tester.pump();
+      expect(find.text('Loading'), findsNothing);
+      await tester.pumpAndSettle();
+      expect(resume.repository.appOpenShows, 1);
+
+      await resume.dispose();
+    });
+
+    testWidgets('in total when the interstitial is missing', (tester) async {
+      // inter_then_native: inter chưa về sau 5 giây thì không chờ thêm native.
+      final resume = await startResume(tester, 'inter_then_native', {
+        AdType.interstitial: const Duration(seconds: 8),
+        AdType.native: const Duration(seconds: 1),
+      });
+
+      resume.returnToApp();
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Loading'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      expect(find.text('Loading'), findsNothing);
+      expect(resume.ads.isFullscreenFlowActive, isFalse);
+
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.byType(AdsFullScreenNative), findsNothing);
+      expect(resume.repository.interstitialShows, 0);
+      expect(find.text('Home'), findsOneWidget);
+
+      await resume.dispose();
+    });
+  });
+
   for (final (adType, customUi, opensScreen) in [
     ('inter', true, true),
     ('inter', false, false),

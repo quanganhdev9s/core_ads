@@ -9,6 +9,7 @@ Khi thay đổi bất kỳ logic nào liên quan đến các phần sau, phải 
 này trong cùng thay đổi:
 
 - `CoreAds.load`, `CoreAds.getStatus`
+- hạn dùng (`AdExpiry`, `AppOpenManager.expiration`)
 - `AdsRepository.load`, `AdsRepository.getStatus`
 - các manager trong `lib/src/ads/**`
 - `GoogleAdsService.load`, `_loadWaterfall`, `clear`, `clearType`
@@ -95,7 +96,14 @@ Nếu không được request ads:
 - nếu status đang `ready`, `load()` trả success ngay.
 - không gọi SDK load lại.
 
-Điều này tránh dispose/recreate `AdWidget` không cần thiết.
+Điều này tránh dispose/recreate `AdWidget` không cần thiết. Ngoại lệ: native
+quá hạn dùng (mục Hạn Dùng) được bỏ và tải lại.
+
+`CoreAdSlot` được dựng lúc `AdScenarioController` chưa khởi tạo xong (đang
+khởi tạo, hoặc khởi tạo lỗi và đang chờ thử lại theo
+`AdsConfig.retryInitOnNetworkRestore`) thì khi khởi tạo xong chỉ dựng ad (và
+tải) lúc màn chứa nó đang hiện: route trên cùng, không phải tab ẩn, ticker
+bật, app ở foreground. Slot ở màn khác tải khi màn đó hiện lại.
 
 ### Fullscreen Ads
 
@@ -114,14 +122,30 @@ Các manager fullscreen có guard:
 
 Mục tiêu là tránh nhiều load request song song và tránh mất ad cache đang ready.
 
-### App Open Expiration
+### Hạn Dùng
 
-`AppOpenManager` hiện có check hết hạn khi show hoặc khi handle app resume.
+Ad đã tải mà chưa dùng không được giữ mãi: để lâu, lúc hiện có thể không còn
+được trả tiền.
 
-- Nếu app open đã expired khi show: trả failure `expired`.
-- Nếu app resume mà app open expired: manager load lại.
+| Loại | Hạn tính từ lúc tải xong | Ở đâu |
+|---|---|---|
+| Native, interstitial, rewarded, rewarded interstitial | 1 giờ | `AdExpiry` (`lib/src/core/cache/ad_expiry.dart`) trong từng manager |
+| App open | 60 phút | `AppOpenManager.expiration` |
 
-Các fullscreen ad khác hiện chưa có TTL/expiration check.
+Khi ad quá hạn (native / inter / reward / reward inter):
+
+- `status` (và `CoreAds.getStatus`) trả `idle`, `canShow` trả `false`, nên
+  luồng hiện coi như chưa có ad và tải lại.
+- `load()` giải phóng ad cũ (`AdsService.clear`) rồi tải ad mới.
+- `show()` (fullscreen) giải phóng ad cũ và trả failure `expired`.
+
+Native chỉ tính hạn khi **chưa gắn vào widget nào**. `CoreAds.nativeAd`
+(widget dựng `AdWidget`) đánh dấu ad đã gắn (`NativeManager.markRendered`); từ
+đó ad thuộc về widget, không bị bỏ vì hạn, vì bỏ đi sẽ làm mất ad đang hiện.
+Lần tải mới (refresh, clear) tính hạn lại từ đầu.
+
+App open: hết hạn khi show thì trả failure `expired`; `handleAppResume` gặp ad
+hết hạn thì tải lại.
 
 ## Waterfall
 
@@ -277,7 +301,8 @@ ad instance không thể mount ở nhiều vị trí trong widget tree.
 ### Native
 
 - Load success cache `NativeAd` vào `_nativeAds[placement]`.
-- `NativeManager` status `ready` nghĩa là có cached native ad.
+- `NativeManager` status `ready` nghĩa là có cached native ad (còn hạn, hoặc
+  đã gắn vào widget).
 - Khi load mới thực sự chạy, service dispose cached native cũ trước.
 - `AdsNative` mặc định `clearOnDispose: true`.
 - Nếu cùng màn có nhiều native widgets, mỗi widget nên có placement riêng.
