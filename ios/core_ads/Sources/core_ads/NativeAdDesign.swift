@@ -24,6 +24,8 @@ enum NativeAdDesign {
   static let ctaFontSize: CGFloat = 14
   static let ctaLineHeight: CGFloat = 20
   static let ctaPaddingHorizontal: CGFloat = 16
+  // CTA thấp ôm theo chữ của Small5.
+  static let smallButtonHeight: CGFloat = 40
   static let mediaRadius: CGFloat = 8
 
   /// Smallest gap between an asset view and the native ad view edge: one pixel.
@@ -74,11 +76,13 @@ enum NativeAdDesign {
     }
   }()
 
+  /// [topAligned]: chữ bám mép trên khi ô cao hơn số dòng chữ (như TextView
+  /// Android); UILabel mặc định căn giữa theo chiều dọc.
   static func label(
     _ value: String?, size: CGFloat, medium: Bool, color: UIColor,
-    lines: Int = 1, lineHeight: CGFloat
+    lines: Int = 1, lineHeight: CGFloat, topAligned: Bool = false
   ) -> UILabel {
-    let label = UILabel()
+    let label = topAligned ? NativeAdTopAlignedLabel() : UILabel()
     label.font = font(size, medium: medium)
     label.textColor = color
     label.numberOfLines = lines
@@ -194,7 +198,7 @@ final class NativeAdElements {
     body = NativeAdDesign.label(
       ad.body, size: 12, medium: false,
       color: dark ? NativeAdDesign.darkBody : NativeAdDesign.body,
-      lines: 2, lineHeight: 16
+      lines: 2, lineHeight: 16, topAligned: true
     )
     body.isHidden = ad.body?.isEmpty ?? true
   }
@@ -223,8 +227,11 @@ final class NativeAdElements {
     return view
   }
 
-  func button(circle: Bool = false) -> UIButton {
-    let button = UIButton(type: .custom)
+  /// [height]: chiều cao nút (mặc định 48; Small5 dùng 40).
+  func button(
+    circle: Bool = false, height: CGFloat = NativeAdDesign.buttonHeight
+  ) -> UIButton {
+    let button = NativeAdCtaButton(type: .custom)
     if !circle {
       button.contentEdgeInsets = UIEdgeInsets(
         top: 0, left: NativeAdDesign.ctaPaddingHorizontal,
@@ -232,7 +239,8 @@ final class NativeAdElements {
       )
     }
     button.backgroundColor = NativeAdDesign.cta
-    button.layer.cornerRadius = 24
+    // Bo hai đầu; CALayer không tự kẹp bán kính về nửa chiều cao như Android.
+    button.layer.cornerRadius = min(24, height / 2)
     button.clipsToBounds = true
     button.isUserInteractionEnabled = false // Google Mobile Ads handles clicks on registered asset views.
     button.isHidden = ad.callToAction?.isEmpty ?? true
@@ -260,9 +268,9 @@ final class NativeAdElements {
       ), for: .normal)
     }
     button.translatesAutoresizingMaskIntoConstraints = false
-    let height = button.heightAnchor.constraint(equalToConstant: NativeAdDesign.buttonHeight)
-    height.isActive = true
-    callToActionHeightConstraint = height
+    let heightConstraint = button.heightAnchor.constraint(equalToConstant: height)
+    heightConstraint.isActive = true
+    callToActionHeightConstraint = heightConstraint
     callToActionView = button
     return button
   }
@@ -345,3 +353,55 @@ final class NativeAdElements {
 }
 
 enum NativeAdMeta { case none, stars, badge, badgeStarsFree }
+
+/// Nhãn vẽ chữ sát mép trên. Ô mô tả cao sẵn đủ số dòng (vd 2 dòng = 32) mà
+/// mô tả chỉ có 1 dòng thì chữ nằm trên, phần trống ở dưới, giống Android.
+final class NativeAdTopAlignedLabel: UILabel {
+  override func drawText(in rect: CGRect) {
+    let fitted = textRect(forBounds: rect, limitedToNumberOfLines: numberOfLines)
+    super.drawText(in: CGRect(
+      x: rect.minX, y: rect.minY,
+      width: rect.width, height: min(fitted.height, rect.height)
+    ))
+  }
+}
+
+/// Nút CTA; giữ lớp gradient của `cta_bg` (nếu có) vừa khít nút khi đổi cỡ.
+final class NativeAdCtaButton: UIButton {
+  private var gradientLayer: CAGradientLayer?
+  private var gradientAngle = 0
+
+  /// Nền gradient: [colors] tại [locations] (0–1), góc [angle] độ (0 = trái →
+  /// phải, 90 = dưới → lên), như base Android.
+  func setGradient(colors: [UIColor], locations: [CGFloat], angle: Int) {
+    let layer = gradientLayer ?? CAGradientLayer()
+    layer.colors = colors.map(\.cgColor)
+    layer.locations = locations.map { NSNumber(value: Double($0)) }
+    if gradientLayer == nil {
+      self.layer.insertSublayer(layer, at: 0)
+      gradientLayer = layer
+    }
+    gradientAngle = angle
+    backgroundColor = .clear
+    setNeedsLayout()
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    guard let gradientLayer else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    gradientLayer.frame = bounds
+    // Đường gradient đi qua tâm theo góc, dài vừa đủ để điểm 0% / 100% nằm
+    // đúng mép nút (giống CtaFill.line của base Android).
+    let width = max(bounds.width, 1)
+    let height = max(bounds.height, 1)
+    let radians = Double(gradientAngle) * .pi / 180
+    let dx = CGFloat(cos(radians))
+    let dy = CGFloat(-sin(radians))
+    let half = width / 2 * abs(dx) + height / 2 * abs(dy)
+    gradientLayer.startPoint = CGPoint(x: 0.5 - dx * half / width, y: 0.5 - dy * half / height)
+    gradientLayer.endPoint = CGPoint(x: 0.5 + dx * half / width, y: 0.5 + dy * half / height)
+    CATransaction.commit()
+  }
+}

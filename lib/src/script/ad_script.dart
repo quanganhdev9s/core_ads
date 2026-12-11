@@ -34,7 +34,23 @@ final class AdScript {
     required this.placements,
     required this.useTestIds,
     required this.source,
+    this.builtInStyles = const {},
   });
+
+  /// Không có cấu hình: chưa có JSON nào (app không truyền cấu hình ban đầu
+  /// và Remote Config chưa về). Không có placement nào nên không có quảng
+  /// cáo; mọi setting ở mặc định.
+  factory AdScript.empty({bool useTestIds = false}) => AdScript._(
+    configVersion: null,
+    formatVersion: adScriptFormatVersion,
+    profile: AdsProfile.fullAll,
+    scenario: AdScriptScenario.off,
+    settings: AdScriptSettings._parse(null),
+    profileSettings: AdProfileSettings._parse(null, 'profiles.off.settings'),
+    placements: const {},
+    useTestIds: useTestIds,
+    source: '',
+  );
 
   /// `config_version`: tên version cấu hình trên web, chỉ để đối chiếu.
   final String? configVersion;
@@ -60,8 +76,17 @@ final class AdScript {
   /// Bỏ qua ID trong JSON, lấy ID từ `resolveAdUnitIds` của app.
   final bool useTestIds;
 
-  /// Chuỗi JSON đã đọc, để đọc lại với bộ quảng cáo khác giữa phiên.
+  /// Chuỗi JSON đã đọc, để đọc lại với bộ quảng cáo khác giữa phiên; rỗng
+  /// khi [isEmpty].
   final String source;
+
+  /// Style đè lên template gốc (dòng `templates` ở gốc file trùng tên template
+  /// gốc, vd `"Big2": {"cta_bg": "#FF0000"}`), theo factory ID. Áp ở mọi
+  /// placement dùng template đó, kể cả khi nó là template mặc định.
+  final Map<String, NativeAdStyle> builtInStyles;
+
+  /// Chưa có cấu hình nào ([AdScript.empty]).
+  bool get isEmpty => source.isEmpty;
 
   AdScriptPlacement? operator [](String key) => placements[key];
 
@@ -179,6 +204,7 @@ final class AdScript {
       placements: Map.unmodifiable(placements),
       useTestIds: useTestIds,
       source: source,
+      builtInStyles: templates.builtInStyles,
     );
   }
 
@@ -202,8 +228,12 @@ final class AdScript {
 /// Sau khi cập nhật thành công, bên gọi cần tạo coordinator mới từ [current].
 /// Nếu danh sách ad unit ID đã đổi, app cần khởi tạo lại CoreAds tại thời điểm
 /// an toàn vì quảng cáo đang hiển thị có thể bị giải phóng.
+///
+/// [current] null = chưa có cấu hình ([AdScript.empty]); lúc đó [tryUpdate]
+/// không có bộ cũ để giữ nên bắt buộc truyền `scenario`.
 final class AdScriptStore {
-  AdScriptStore(this.current, {this.useTestIds = false});
+  AdScriptStore(AdScript? current, {this.useTestIds = false})
+    : current = current ?? AdScript.empty(useTestIds: useTestIds);
 
   AdScript current;
   final bool useTestIds;
@@ -211,6 +241,11 @@ final class AdScriptStore {
 
   bool tryUpdate(String source, {AdScriptScenario? scenario}) {
     try {
+      if (scenario == null && current.isEmpty) {
+        throw const FormatException(
+          'scenario is required for the first config',
+        );
+      }
       current = AdScript.parse(
         source,
         scenario: scenario ?? current.scenario,

@@ -11,7 +11,9 @@ enum NativeAdType {
   small2('Small2', 138, iosHeight: 146, iosPadHeight: 166),
   small3('Small3', 136, iosHeight: 146, iosPadHeight: 166),
   small4('Small4', 130, iosHeight: 130),
-  small5('Small5', 136, iosHeight: 146, iosPadHeight: 166),
+  // TODO(small5-ios): iOS đang dùng tạm layout Small5 của Android (cao 130),
+  // chưa có thiết kế iOS riêng.
+  small5('Small5', 130, iosHeight: 130),
   big1('Big1', null, screenHeightFraction: 0.36, iosScreenHeightFraction: 0.42),
   big2('Big2', null, screenHeightFraction: 0.36, iosScreenHeightFraction: 0.42),
   big3('Big3', null, screenHeightFraction: 0.36, iosScreenHeightFraction: 0.39),
@@ -100,6 +102,45 @@ enum NativeAdType {
             ? null
             : screenHeight * screenHeightFraction!);
   }
+
+  /// Media nhỏ nhất AdMob chấp nhận (logical pixel).
+  static const double minMediaHeight = 120;
+
+  /// Chiều cao nhỏ nhất của layout có media co giãn (Big, LanguageStart,
+  /// Collap mở rộng): phần cố định + [minMediaHeight]. Ô thấp hơn số này thì
+  /// media bị bóp dưới 120. Null với layout không có media co giãn.
+  double? minHeight({TargetPlatform? platform}) {
+    final fixed = (platform ?? defaultTargetPlatform) == TargetPlatform.iOS
+        ? _iosFixedHeight
+        : _androidFixedHeight;
+    return fixed == null ? null : fixed + minMediaHeight;
+  }
+
+  /// Tổng phần không co (lề thẻ 13 × 2, tiêu đề, hàng thông tin, CTA, khoảng
+  /// cách 8) quanh media co giãn, theo `NativeAdLayouts.kt`. Sửa layout native
+  /// thì sửa số này.
+  double? get _androidFixedHeight => switch (this) {
+    big1 || big2 => 144,
+    big3 => 138,
+    big4 || big5 || big6 => 146,
+    big7 || big8 => 110,
+    big9 => 82,
+    languageStart1 || languageStart2 => 146,
+    collap1Expanded => 146,
+    collap2Expanded => 182,
+    collap3Expanded => 118,
+    _ => null,
+  };
+
+  /// Như [_androidFixedHeight], theo `NativeAdLayouts.swift`.
+  double? get _iosFixedHeight => switch (this) {
+    big1 || big2 || big6 || collap1Expanded => 138,
+    big3 || big4 || big7 || big8 => 110,
+    big5 || big9 => 82,
+    languageStart1 || languageStart2 => 146,
+    collap2Expanded || collap3Expanded => 118,
+    _ => null,
+  };
 
   /// Factory nhỏ tương ứng khi native dạng Collap được thu gọn.
   NativeAdType? get collapsedType => switch (this) {

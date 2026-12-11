@@ -15,6 +15,7 @@ import 'icon_screen.dart';
 import 'intro_screen.dart';
 import 'language_screen.dart';
 import 'native_catalog_screen.dart';
+import 'native_fit_screen.dart';
 import 'native_ui_gallery_screen.dart';
 import 'result_screen.dart';
 import 'settings_screen.dart';
@@ -191,6 +192,7 @@ class OverviewScreen extends StatelessWidget {
     ('Shared placement', SharedPlacementScreen(ads: ads)),
     ('Native Catalog', NativeCatalogScreen(ads: ads)),
     ('Native UI gallery', NativeUiGalleryScreen(ads: ads)),
+    ('Native fit', NativeFitScreen(ads: ads)),
   ];
 
   Widget _screenForKey(String key) => switch (key) {

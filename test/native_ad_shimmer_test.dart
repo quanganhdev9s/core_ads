@@ -73,7 +73,7 @@ void main() {
       NativeAdType.small2: 146,
       NativeAdType.small3: 146,
       NativeAdType.small4: 130,
-      NativeAdType.small5: 146,
+      NativeAdType.small5: 130,
       NativeAdType.big1: 420,
       NativeAdType.big2: 420,
       NativeAdType.big6: 420,
@@ -115,11 +115,7 @@ void main() {
       NativeAdType.card2.resolveHeight(1000, platform: TargetPlatform.android),
       isNull,
     );
-    for (final type in [
-      NativeAdType.small2,
-      NativeAdType.small3,
-      NativeAdType.small5,
-    ]) {
+    for (final type in [NativeAdType.small2, NativeAdType.small3]) {
       expect(
         type.resolveHeight(
           1200,

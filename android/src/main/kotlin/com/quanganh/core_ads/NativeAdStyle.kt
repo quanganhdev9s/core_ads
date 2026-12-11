@@ -2,7 +2,12 @@ package com.quanganh.core_ads
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Shader
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.PaintDrawable
+import android.graphics.drawable.ShapeDrawable
 import android.util.TypedValue
 import android.view.View
 import android.widget.FrameLayout
@@ -10,7 +15,10 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.google.android.gms.ads.nativead.NativeAdView
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /** Keys shared by Remote Config style values and the Flutter native factory option. */
 internal object NativeAdStyleKeys {
@@ -37,6 +45,8 @@ internal object NativeAdStyleKeys {
 /** Applies supplied ad_templates fields while retaining the base layout's other values. */
 internal class NativeAdStyle(private val values: Map<*, *>) {
     companion object {
+        private const val ROUND = 10_000f
+
         fun fromOptions(value: Any?): NativeAdStyle? =
             (value as? Map<*, *>)?.takeIf { it.isNotEmpty() }?.let(::NativeAdStyle)
     }
@@ -46,6 +56,48 @@ internal class NativeAdStyle(private val values: Map<*, *>) {
     }
 
     private fun number(key: String): Float? = (values[key] as? Number)?.toFloat()
+
+    /** `cta_bg` dạng gradient, Dart đã chuẩn hoá: `{angle, stops: [{color, pos 0–1}]}` (2–8 điểm, đã xếp). */
+    private class CtaGradient(val colors: IntArray, val positions: FloatArray, val angle: Int) {
+        /**
+         * Đường gradient trong ô [width] × [height] như base Android: đi qua tâm theo hướng [angle]
+         * (0° = trái → phải, 90° = dưới → lên), dài vừa đủ để điểm 0% / 100% nằm đúng mép.
+         */
+        fun shader(width: Float, height: Float): Shader {
+            val rad = Math.toRadians(angle.toDouble())
+            val dx = cos(rad).toFloat()
+            val dy = -sin(rad).toFloat()
+            val half = width / 2 * abs(dx) + height / 2 * abs(dy)
+            val cx = width / 2
+            val cy = height / 2
+            return LinearGradient(
+                cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half,
+                colors, positions, Shader.TileMode.CLAMP,
+            )
+        }
+    }
+
+    private fun ctaGradient(): CtaGradient? {
+        val raw = values[NativeAdStyleKeys.ctaBackground] as? Map<*, *> ?: return null
+        val stops = (raw["stops"] as? List<*>)?.map { it as? Map<*, *> ?: return null } ?: return null
+        val colors = stops.map { stop ->
+            (stop["color"] as? String)?.let { runCatching { Color.parseColor(it) }.getOrNull() } ?: return null
+        }
+        val positions = stops.map { (it["pos"] as? Number)?.toFloat() ?: return null }
+        if (colors.size < 2) return null
+        val angle = Math.floorMod((raw["angle"] as? Number)?.toInt() ?: 0, 360)
+        return CtaGradient(colors.toIntArray(), positions.toFloatArray(), angle)
+    }
+
+    /** Nền gradient bo góc [radius]; bán kính lớn hơn nửa nút được thu lại (bo tròn 2 đầu). */
+    private fun gradientBackground(gradient: CtaGradient, radius: Float): Drawable =
+        PaintDrawable().apply {
+            setCornerRadius(radius)
+            shaderFactory = object : ShapeDrawable.ShaderFactory() {
+                override fun resize(width: Int, height: Int): Shader =
+                    gradient.shader(width.toFloat(), height.toFloat())
+            }
+        }
 
     private fun dp(context: Context, value: Float): Int =
         (value * context.resources.displayMetrics.density).roundToInt()
@@ -85,7 +137,15 @@ internal class NativeAdStyle(private val values: Map<*, *>) {
         }
 
         root.callToActionView?.let { cta ->
-            (cta.background?.mutate() as? GradientDrawable)?.let { background ->
+            val shape = cta.background?.mutate() as? GradientDrawable
+            val gradient = ctaGradient()
+            if (gradient != null) {
+                // Nút tròn (OVAL) giữ tròn: bán kính rất lớn được thu lại vừa nút.
+                val radius = number(NativeAdStyleKeys.ctaCornerDp)?.let { dp(context, it).toFloat() }
+                    ?: shape?.let { if (it.shape == GradientDrawable.OVAL) ROUND else it.cornerRadius }
+                    ?: 0f
+                cta.background = gradientBackground(gradient, radius)
+            } else shape?.let { background ->
                 color(NativeAdStyleKeys.ctaBackground)?.let(background::setColor)
                 number(NativeAdStyleKeys.ctaCornerDp)?.let {
                     background.cornerRadius = dp(context, it).toFloat()

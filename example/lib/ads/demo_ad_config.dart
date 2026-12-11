@@ -854,7 +854,13 @@ const String demoAdConfigJson = r'''
   "templates": {
     "cta_top_purple": {
       "base": "Big5",
-      "cta_bg": "#7B2FA6",
+      "cta_bg": {
+        "angle": 0,
+        "stops": [
+          {"color": "#7B2FA6", "pos": 0},
+          {"color": "#E0457B", "pos": 100}
+        ]
+      },
       "cta_corner_dp": 12,
       "card_bg": "#F6EEFB",
       "card_stroke": "#7B2FA6",

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:core_ads/core_ads.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart' show Color;
 import 'package:flutter_test/flutter_test.dart';
 
 // Config demo mà example khởi động cùng.
@@ -296,6 +297,19 @@ void main() {
       expect(store.current.configVersion, '111');
     });
 
+    test('a store without config has no ads until a JSON with a scenario', () {
+      final store = AdScriptStore(null);
+      expect(store.current.isEmpty, isTrue);
+      expect(store.current.placements, isEmpty);
+      expect(store.current.scenario, AdScriptScenario.off);
+      expect(store.tryUpdate(v111), isFalse);
+      expect(store.current.isEmpty, isTrue);
+      expect(store.tryUpdate(v111, scenario: AdScriptScenario.basic), isTrue);
+      expect(store.current.scenario, AdScriptScenario.basic);
+      expect(store.tryUpdate(v111), isTrue);
+      expect(store.current.scenario, AdScriptScenario.basic);
+    });
+
     test('scenario off resolves every placement as disabled quietly', () {
       late AdScenarioPlan plan;
       final errors = captureConfigErrors(() {
@@ -466,7 +480,8 @@ void main() {
           // v111: web đổi banner_home sang native_as_banner, còn giữ template
           // Collap của ad type cũ.
           'banner_home': native('banner', 'native_as_banner', 'collap1_custom'),
-          // Tên lạ (gõ sai) thì vẫn tắt placement.
+          // Tên lạ (gõ sai, hoặc template web mới mà bản app này chưa có)
+          // cũng về mặc định như base Android, không tắt placement.
           'banner_typo': native('banner', 'native_as_banner', 'Smal1'),
         },
         templates: {
@@ -487,7 +502,8 @@ void main() {
       expect(factory('banner_full'), 'Collap1Expanded');
       expect(factory('banner_home'), 'Small1');
       expect(ads.resolve('banner_home').isEnabled, isTrue);
-      expect(ads.resolve('banner_typo').isEnabled, isFalse);
+      expect(ads.resolve('banner_typo').isEnabled, isTrue);
+      expect(factory('banner_typo'), 'Small1');
       expect(
         ads.resolve('native_full').native!.placement.nativeFactoryId,
         'Full2',
@@ -561,9 +577,125 @@ void main() {
         NativeAdStyleKeys.ctaCornerDp: 100,
         NativeAdStyleKeys.cardStrokeDp: 10,
       });
-      // base phải là template gốc; tên lạ thì tắt placement.
-      expect(ads.resolve('native_b').isEnabled, isFalse);
-      expect(ads.resolve('native_c').isEnabled, isFalse);
+      // base phải là template gốc; base lạ hay tên lạ đều về mặc định.
+      for (final key in ['native_b', 'native_c']) {
+        final placement = ads.resolve(key).native!.placement;
+        expect(placement.nativeFactoryId, 'Big1', reason: key);
+        expect(placement.nativeStyle, isNull, reason: key);
+      }
+    });
+
+    test('built-in rows in templates only override the style, also as '
+        'the default, and names ignore case', () {
+      final source = adConfigJson(
+        full: {
+          'native_default': {'type': 'native', 'ad_type': 'native'},
+          'native_big2': {
+            'type': 'native',
+            'ad_type': 'native',
+            'template': ' big2 ',
+          },
+          'native_brand': {
+            'type': 'native',
+            'ad_type': 'native',
+            'template': 'Brand',
+          },
+          'native_unknown': {
+            'type': 'native',
+            'ad_type': 'native',
+            'template': 'Big99',
+          },
+          'banner_small5': {
+            'type': 'banner',
+            'ad_type': 'native_as_banner',
+            'template': 'SMALL5',
+          },
+        },
+        templates: {
+          'Big1': {'cta_bg': '#FF0000'},
+          // Dòng trùng template gốc: base bị bỏ qua.
+          'BIG2': {'base': 'Small1', 'cta_bg': '#00FF00'},
+          // Template riêng không thừa hưởng style đè của base.
+          'brand': {'base': 'big2', 'cta_text': '#FFFFFF'},
+        },
+      );
+      late AdScenarioCoordinator ads;
+      final errors = captureConfigErrors(() {
+        ads = coordinatorFor(AdScript.parse(source));
+      });
+      expect(errors, hasLength(1));
+      expect(errors.single, contains('Big99'));
+      AdPlacement native(String key) => ads.resolve(key).native!.placement;
+      expect(native('native_default').nativeFactoryId, 'Big1');
+      expect(native('native_default').nativeStyle!.values, {
+        NativeAdStyleKeys.ctaBackground: '#FF0000',
+      });
+      expect(native('native_big2').nativeFactoryId, 'Big2');
+      expect(native('native_big2').nativeStyle!.values, {
+        NativeAdStyleKeys.ctaBackground: '#00FF00',
+      });
+      expect(native('native_brand').nativeFactoryId, 'Big2');
+      expect(native('native_brand').nativeStyle!.values, {
+        NativeAdStyleKeys.ctaText: '#FFFFFF',
+      });
+      expect(native('native_unknown').nativeFactoryId, 'Big1');
+      expect(
+        native(
+          'native_unknown',
+        ).nativeStyle!.color(NativeAdStyleKeys.ctaBackground),
+        const Color(0xFFFF0000),
+      );
+      expect(native('banner_small5').nativeFactoryId, 'Small5');
+      expect(native('banner_small5').nativeStyle, isNull);
+    });
+
+    test('cta_bg accepts a gradient like the Android base', () {
+      final style = NativeAdStyle.fromJson({
+        NativeAdStyleKeys.ctaBackground: {
+          'angle': -90,
+          'stops': [
+            {'color': '#FF0000', 'pos': 100},
+            {'color': 'red', 'pos': 0},
+            {'color': '#800000FF', 'pos': -20},
+            {'color': '#00FF00'},
+            'bad',
+          ],
+        },
+      })!;
+      expect(style.color(NativeAdStyleKeys.ctaBackground), isNull);
+      final gradient = style.ctaGradient!;
+      expect(gradient.angle, 270);
+      expect(gradient.colors, const [Color(0x800000FF), Color(0xFFFF0000)]);
+      expect(gradient.positions, [0.0, 1.0]);
+      expect(style.values[NativeAdStyleKeys.ctaBackground], {
+        'angle': 270,
+        'stops': [
+          {'color': '#800000FF', 'pos': 0.0},
+          {'color': '#FF0000', 'pos': 1.0},
+        ],
+      });
+
+      final many = NativeAdStyle.fromJson({
+        NativeAdStyleKeys.ctaBackground: {
+          'stops': [
+            for (var i = 9; i >= 0; i--) {'color': '#000000', 'pos': i * 10},
+          ],
+        },
+      })!;
+      expect(many.ctaGradient!.angle, 0);
+      expect(many.ctaGradient!.positions, [0, .1, .2, .3, .4, .5, .6, .7]);
+
+      // Ít hơn 2 điểm hợp lệ: bỏ cta_bg, CTA giữ nền của template.
+      expect(
+        NativeAdStyle.fromJson({
+          NativeAdStyleKeys.ctaBackground: {
+            'stops': [
+              {'color': '#000000', 'pos': 0},
+            ],
+          },
+        }),
+        isNull,
+      );
     });
 
     test('templates list keeps each screen option in order', () {
@@ -590,11 +722,14 @@ void main() {
         'Big1',
         'brand_small',
         'Full1',
+        'Collap1',
       ]);
+      // Collap1 sai nhóm với ad_type native: về template mặc định (null).
       expect(options.map((option) => option.factoryId), [
         'Big1',
         'Small2',
         'Full1',
+        null,
       ]);
       expect(options[1].description, 'Màn Setting');
       expect(

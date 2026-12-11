@@ -958,6 +958,114 @@ void main() {
     expect(repository.nativeLoadCount, 2);
   });
 
+  testWidgets('slot fits native height to free space with a 120 media floor', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final repository = _FakeAdsRepository();
+    final controller = AdScenarioController(
+      initialScript: AdScript.parse(
+        adConfigJson(
+          full: {
+            'native_big': {
+              'type': 'native',
+              'ad_type': 'native',
+              'template': 'Big1',
+              'ad_ids': {
+                'native': ['big'],
+              },
+            },
+            'native_small': {
+              'type': 'native',
+              'ad_type': 'native',
+              'template': 'Small1',
+              'ad_ids': {
+                'native': ['small'],
+              },
+            },
+          },
+        ),
+      ),
+      resolveAdUnitIds: (name, type) => [name],
+      buildAdsConfig: (ids) =>
+          AdsConfig(environment: AdsEnvironment.test, adUnitIds: ids),
+      initializeAds: (config) =>
+          CoreAds.initialize(config, repository: repository),
+    );
+    addTearDown(controller.dispose);
+    await controller.initialize();
+    // Big1 trên Android: phần cố định 144 + media 120.
+    final floor = NativeAdType.big1.minHeight(
+      platform: TargetPlatform.android,
+    )!;
+    expect(floor, 264);
+    expect(NativeAdType.big1.minHeight(platform: TargetPlatform.iOS), 258);
+    expect(NativeAdType.big9.minHeight(platform: TargetPlatform.iOS), 202);
+    expect(
+      NativeAdType.collap2Expanded.minHeight(platform: TargetPlatform.android),
+      302,
+    );
+    expect(NativeAdType.small1.minHeight(), isNull);
+
+    // Ô bị giới hạn (Flexible) còn [free] chỗ trống ở chân màn.
+    Future<void> pump(String key, {double? free, double? nativeHeight}) async {
+      final slot = CoreAdSlot(
+        controller: controller,
+        placementKey: key,
+        nativeHeight: nativeHeight,
+        safeAreaBottom: false,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (free == null)
+                  slot
+                else ...[
+                  SizedBox(height: 1000 - free),
+                  Flexible(child: slot),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    double nativeHeight() =>
+        tester.widget<AdsNative>(find.byType(AdsNative)).height;
+    double slotHeight() => tester.getSize(find.byType(CoreAdSlot)).height;
+
+    // Không giới hạn: chiều cao template (36% của 1000).
+    await pump('native_big');
+    expect(nativeHeight(), 360);
+
+    // Chỗ trống 300: native thấp xuống vừa chỗ trống.
+    await pump('native_big', free: 300);
+    expect(nativeHeight(), 300);
+    expect(slotHeight(), 300);
+
+    // Chỗ trống 100: native giữ mức tối thiểu, ô chỉ cao 100 và cắt phần đáy.
+    await pump('native_big', free: 100);
+    expect(nativeHeight(), floor);
+    expect(slotHeight(), 100);
+    expect(tester.takeException(), isNull);
+
+    // App truyền chiều cao quá thấp: vẫn không dưới mức tối thiểu.
+    await pump('native_big', nativeHeight: 100);
+    expect(nativeHeight(), floor);
+
+    // Small có nội dung cố định: giữ nguyên chiều cao, không co.
+    await pump('native_small', free: 100);
+    expect(nativeHeight(), 136);
+    expect(slotHeight(), 100);
+  });
+
   testWidgets('full-screen native close and refresh timers start on display', (
     tester,
   ) async {

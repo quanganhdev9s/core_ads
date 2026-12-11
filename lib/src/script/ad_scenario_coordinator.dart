@@ -5,6 +5,7 @@ import '../core/enums/ad_type.dart';
 import '../core/results/ad_failure.dart';
 import '../core/results/ad_result.dart';
 import '../app_ads.dart';
+import '../ads/native/native_ad_style.dart';
 import '../ads/native/native_ad_type.dart';
 import 'ad_config_enums.dart';
 import 'ad_script.dart';
@@ -102,8 +103,10 @@ final class AdScenarioCoordinator {
     String? template,
   ) {
     if (template == null) return null;
+    final name = template.trim().toLowerCase();
     for (final option in source.templates) {
-      if (option.name == template || option.description == template) {
+      if (option.name.trim().toLowerCase() == name ||
+          option.description == template) {
         return identical(option, source.templates.first) ? null : option;
       }
     }
@@ -144,17 +147,14 @@ final class AdScenarioCoordinator {
     }
     final isNative = type == AdType.native;
     final variant = isNative ? option : null;
+    final native = isNative ? _nativeFor(source, variant) : null;
     return AdScenarioStep(
       branch: branch,
       placement: AdPlacement(
         key: variant == null ? '$key.$branch' : '$key.$branch@${variant.name}',
         type: type,
-        nativeFactoryId: isNative
-            ? variant?.factoryId ?? _nativeFactoryIdFor(source)
-            : null,
-        nativeStyle: isNative
-            ? (variant == null ? source.nativeStyle : variant.style)
-            : null,
+        nativeFactoryId: native?.factoryId,
+        nativeStyle: native?.style,
       ),
       ids: List.unmodifiable(usable),
       refreshRate: type == AdType.native || type == AdType.banner
@@ -171,11 +171,27 @@ final class AdScenarioCoordinator {
     );
   }
 
-  /// Template của placement, hoặc mặc định theo ad type khi JSON không có.
-  String _nativeFactoryIdFor(AdScriptPlacement source) {
-    if (source.nativeTemplate?.isNotEmpty == true) {
-      return source.nativeTemplate!;
-    }
+  /// Factory + style native của placement (hoặc phần tử [variant] trong
+  /// `templates` của nó). Không chọn được template thì mặc định theo ad type;
+  /// không có style riêng thì style đè của template gốc đó (như base Android,
+  /// vd `"Big1": {"cta_bg": …}` đổi cả native đang dùng Big1 mặc định).
+  ({String factoryId, NativeAdStyle? style}) _nativeFor(
+    AdScriptPlacement source,
+    AdScriptTemplateOption? variant,
+  ) {
+    final chosen = variant == null ? source.nativeTemplate : variant.factoryId;
+    final factoryId = chosen?.isNotEmpty == true
+        ? chosen!
+        : _defaultNativeFactoryIdFor(source);
+    final style = variant == null ? source.nativeStyle : variant.style;
+    return (
+      factoryId: factoryId,
+      style: style ?? script.builtInStyles[factoryId],
+    );
+  }
+
+  /// Template mặc định theo ad type, khi JSON không có hoặc ghi sai.
+  String _defaultNativeFactoryIdFor(AdScriptPlacement source) {
     return switch (source.configFormat) {
       AdConfigFormat.nativeAsInter || AdConfigFormat.interThenNative =>
         NativeAdFactoryDefaults.fullScreen.factoryId,

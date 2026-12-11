@@ -61,10 +61,12 @@ final class NativeAdLayouts {
       small(root, elements: elements, variant: 1)
     case .small2:
       small(root, elements: elements, variant: 2)
-    case .small3, .small5:
+    case .small3:
       small(root, elements: elements, variant: 3)
     case .small4:
       small(root, elements: elements, variant: 4)
+    case .small5:
+      small5(root, elements: elements)
     case .big1:
       big(root, elements: elements, variant: 1)
     case .collap1Expanded:
@@ -174,6 +176,30 @@ final class NativeAdLayouts {
       NativeAdDesign.height(info, 48)
       stack.addArrangedSubview(info)
     }
+  }
+
+  /// Small5: phần tử như Small3 của Android (icon 96, chữ, CTA) nhưng icon bên
+  /// phải và CTA cao 40 ôm theo chữ. Nội dung cao 13 + (54 + 8 + 40) + 13 = 128,
+  /// căn trên; ô 130 (bằng Small4) thì phần dư nằm dưới CTA.
+  ///
+  /// TODO(small5-ios): iOS chưa có thiết kế Small5 riêng. Layout này tạm chép
+  /// theo bản Android; khi có thiết kế iOS thì sửa ở đây và chiều cao iOS của
+  /// `NativeAdType.small5` bên Dart.
+  private func small5(_ root: NativeAdView, elements: NativeAdElements) {
+    let stack = column(in: root)
+    let row = NativeAdDesign.stack(.horizontal, spacing: NativeAdDesign.gap)
+    row.alignment = .top
+    let details = NativeAdDesign.stack(.vertical, spacing: NativeAdDesign.gap)
+    details.addArrangedSubview(elements.textColumn(bodyLines: 2))
+    let buttonRow = NativeAdDesign.stack(.horizontal)
+    let button = elements.button(height: NativeAdDesign.smallButtonHeight)
+    button.setContentHuggingPriority(.required, for: .horizontal)
+    buttonRow.addArrangedSubview(button)
+    buttonRow.addArrangedSubview(UIView())
+    details.addArrangedSubview(buttonRow)
+    row.addArrangedSubview(details)
+    row.addArrangedSubview(elements.icon(size: 96))
+    stack.addArrangedSubview(row)
   }
 
   private func big(_ root: NativeAdView, elements: NativeAdElements, variant: Int) {

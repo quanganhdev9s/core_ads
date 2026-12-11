@@ -40,6 +40,8 @@ internal object NativeAdDesign {
     const val iconSmall = 40
     const val iconLarge = 96
     const val buttonHeight = 48
+    // CTA thấp ôm theo chữ của Small5.
+    const val smallButtonHeight = 40
     const val tiny2Height = 74
     const val buttonRadius = 24
     const val mediaRadius = 8
@@ -167,7 +169,11 @@ internal class NativeAdElements(
     val headline = NativeAdDesign.text(
         context, NativeAdDesign.titleSize, 500,
         if (dark) NativeAdDesign.darkTitle else NativeAdDesign.title,
-    ).apply { text = ad.headline }
+    ).apply {
+        text = ad.headline
+        // Ô tiêu đề cao 20dp, chữ 14sp: căn giữa dọc cho thẳng với badge "Ad".
+        gravity = Gravity.CENTER_VERTICAL or Gravity.START
+    }
     val body = NativeAdDesign.text(
         context, NativeAdDesign.bodySize, 400,
         if (dark) NativeAdDesign.darkBody else NativeAdDesign.body,

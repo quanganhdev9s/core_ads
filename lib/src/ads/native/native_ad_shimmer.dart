@@ -106,6 +106,7 @@ class NativeAdShimmer extends StatelessWidget {
     NativeAdSkeletonKind.tinyCircle => _tiny(color, circularButton: true),
     NativeAdSkeletonKind.small => _small(color),
     NativeAdSkeletonKind.smallIcon => _smallIcon(color),
+    NativeAdSkeletonKind.smallIconEnd => _smallIconEnd(color),
     NativeAdSkeletonKind.big => _big(color),
     NativeAdSkeletonKind.bigButtonFirst => _big(color, buttonFirst: true),
     NativeAdSkeletonKind.full => _full(color),
@@ -144,6 +145,25 @@ class NativeAdShimmer extends StatelessWidget {
           ],
         ),
       ),
+    ],
+  );
+
+  /// Small5: chữ + CTA ôm chữ (cao 40) căn trái, icon 96 bên phải.
+  Widget _smallIconEnd(Color color) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(height: 54, child: _text(color)),
+            const SizedBox(height: 8),
+            _block(color, width: 88, height: 40, radius: 20),
+          ],
+        ),
+      ),
+      const SizedBox(width: 8),
+      _block(color, width: 96, height: 96, radius: 16),
     ],
   );
 

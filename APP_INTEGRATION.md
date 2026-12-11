@@ -12,7 +12,7 @@ cách… mà luôn gọi base. Placement tắt thì base tự không hiện gì.
 
 | Việc | Base (`core_ads`) | App |
 |---|---|---|
-| Lấy JSON | Parse, kiểm lỗi, mặc định, giữ bản cũ khi JSON hỏng | Fetch / activate Firebase Remote Config, có JSON dự phòng đóng gói sẵn |
+| Lấy JSON | Parse, kiểm lỗi, mặc định, giữ bản cũ khi JSON hỏng; không đóng gói cấu hình mặc định | Fetch / activate Firebase Remote Config, đưa JSON vào base |
 | Chọn bộ FULL / BASIC | Luật `ads_profile` (`AdScript.selectScenario`, `updateAudience`) | Cung cấp `isPremium`, `isMarketingUser` (Adjust), `isTestDevice` |
 | Ad unit ID, waterfall, preload, cache | Có | Chỉ gọi preload đúng lúc |
 | `step`, `inter_gap_ms`, `open_gap_ms`, `open_inter_gap_ms`, `inter_gap_ignore`, `fallback`, `wait_ms` | Có | Không |
@@ -25,8 +25,10 @@ cách… mà luôn gọi base. Placement tắt thì base tự không hiện gì.
 
 ## 1. Khởi tạo
 
-1. Fetch + activate Remote Config, lấy chuỗi JSON quảng cáo. Luôn có 1 bản JSON
-   đóng gói trong app để dùng khi chưa fetch được.
+1. Fetch + activate Remote Config, lấy chuỗi JSON quảng cáo. Base không đóng
+   gói cấu hình mặc định nào: chưa có JSON thì không có quảng cáo (cũng là
+   cách base Android làm). App muốn có cấu hình ngay lúc mở thì tự lưu bản
+   Remote Config lần trước rồi truyền qua `initialScript`.
 2. Xác định nhóm user:
    - `isPremium`: user Premium → không quảng cáo.
    - `isMarketingUser`: Adjust ghi nhận user từ chiến dịch. **Chưa có
@@ -44,7 +46,7 @@ final scenario = AdScript.selectScenario(
   isTestDevice: isTestDevice,
 );
 final ads = AdScenarioController(
-  initialScript: AdScript.parse(json, scenario: scenario),
+  // Bỏ trống initialScript = chưa có cấu hình, không quảng cáo.
   resolveAdUnitIds: (name, type) => googleTestIds[type]!, // chỉ dùng khi useTestIds
   useTestIds: kDebugMode && useGoogleTestIds,
   buildAdsConfig: (ids) => AdsConfig(
@@ -54,8 +56,14 @@ final ads = AdScenarioController(
     callbacks: AdsCallbacks(onPaid: logAdRevenue), // analytics của app
   ),
 );
+// Lần đầu phải truyền scenario, thiếu thì lỗi `scenario_required`.
+await ads.applyRemoteJson(json, scenario: scenario);
 await ads.initialize();
 ```
+
+Trước khi có JSON, `updateAudience` / `switchScenario` không làm gì (chưa có
+`ads_profile`); app chọn bộ bằng `AdScript.selectScenario` khi gọi
+`applyRemoteJson` lần đầu.
 
 4. Khai báo tên placement (key trong JSON của web) thành hằng số ở **một chỗ**
    trong app, đúng tên web xuất. Mọi lời gọi base (`CoreAdSlot`,
@@ -314,6 +322,9 @@ liệu cấu hình. Ví dụ v111:
 
 - Kích thước: slot tự lấy chiều cao theo template; chỉ truyền `nativeHeight`
   khi màn cần khác.
+- Native ở chân màn, bên trên có nút (Tiếp tục, Đóng…): bọc slot trong
+  `Flexible` để native Big / Collap co lại vừa chỗ trống, không đẩy nút ra
+  ngoài màn. Media không xuống dưới 120; chỗ trống ít hơn thì đáy ad bị cắt.
 - Placement có mảng `templates` (1 ad unit, mỗi màn 1 giao diện): truyền
   `template:` theo `desc` hoặc tên template, vd
   `CoreAdSlot(..., placementKey: AdKeys.nativeInapp, template: 'Màn Setting')`.
@@ -478,7 +489,8 @@ App phải:
 
 ## 10. Checklist trước khi release
 
-- [ ] Fetch Remote Config, có JSON dự phòng; `applyRemoteJson` ở chỗ an toàn.
+- [ ] Fetch Remote Config; `applyRemoteJson` lần đầu có `scenario`, các lần
+      sau ở chỗ an toàn. Không nhúng JSON mặc định vào app.
 - [ ] Tên placement khai báo 1 chỗ (`AdKeys`), đúng tên web xuất; không còn
       lời gọi base nào gõ chuỗi key tại chỗ.
 - [ ] `isMarketingUser` lấy từ Adjust; `updateAudience` khi attribution về.

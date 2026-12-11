@@ -51,8 +51,9 @@ internal class NativeAdLayouts(private val context: Context) {
             NativeAdTemplate.Collap3Collapsed -> collap3Collapsed(elements)
             NativeAdTemplate.Small1 -> small(elements, 1)
             NativeAdTemplate.Small2 -> small(elements, 2)
-            NativeAdTemplate.Small3, NativeAdTemplate.Small5 -> small(elements, 3)
+            NativeAdTemplate.Small3 -> small(elements, 3)
             NativeAdTemplate.Small4 -> small(elements, 4)
+            NativeAdTemplate.Small5 -> small(elements, 5)
             NativeAdTemplate.Big1 -> big(elements, 1)
             NativeAdTemplate.Big2 -> big(elements, 2)
             NativeAdTemplate.Big3 -> big(elements, 3)
@@ -205,6 +206,23 @@ internal class NativeAdLayouts(private val context: Context) {
                     addView(gap())
                     addView(elements.infoRow(), match())
                 }
+                // Small5: phần tử như Small3 nhưng icon bên phải, CTA cao 40 ôm theo chữ.
+                // Nội dung cao 13 + (54 + 8 + 40) + 13 = 128; ô Flutter 130 (bằng Small4).
+                5 -> addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    addView(LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(elements.textColumn(bodyLines = 2), match())
+                        addView(gap())
+                        addView(elements.cta(), LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            dp(NativeAdDesign.smallButtonHeight),
+                        ))
+                    }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    addView(elements.icon(NativeAdDesign.iconLarge), LinearLayout.LayoutParams(
+                        dp(NativeAdDesign.iconLarge), dp(NativeAdDesign.iconLarge),
+                    ).apply { marginStart = dp(NativeAdDesign.itemGap) })
+                }, match())
             }
         }
 

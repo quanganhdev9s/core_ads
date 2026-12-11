@@ -8,6 +8,9 @@ enum NativeAdSkeletonKind {
   tinyCircle,
   small,
   smallIcon,
+
+  /// Small5: chữ + CTA ôm chữ bên trái, icon lớn bên phải.
+  smallIconEnd,
   big,
   bigButtonFirst,
   full,
@@ -51,6 +54,11 @@ final class NativeAdTemplate {
           screenWidth: screenWidth,
         );
 
+  /// Chiều cao nhỏ nhất để media không xuống dưới 120; null nếu layout
+  /// không có media co giãn. Xem [NativeAdType.minHeight].
+  double? minHeight({TargetPlatform? platform}) =>
+      _type?.minHeight(platform: platform);
+
   final NativeAdSkeletonKind skeletonKind;
   final bool dark;
 
@@ -75,8 +83,8 @@ final class NativeAdTemplate {
       NativeAdType.small1 ||
       NativeAdType.small2 ||
       NativeAdType.small4 => NativeAdSkeletonKind.small,
-      NativeAdType.small3 ||
-      NativeAdType.small5 => NativeAdSkeletonKind.smallIcon,
+      NativeAdType.small3 => NativeAdSkeletonKind.smallIcon,
+      NativeAdType.small5 => NativeAdSkeletonKind.smallIconEnd,
       NativeAdType.big5 ||
       NativeAdType.big6 ||
       NativeAdType.languageStart2 => NativeAdSkeletonKind.bigButtonFirst,

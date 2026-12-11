@@ -42,9 +42,14 @@ typedef ScenarioAdsInitializer =
 ///
 /// App tự fetch Remote Config rồi gọi [applyRemoteJson] ở thời điểm an toàn.
 /// Khi ID thay đổi, việc khởi tạo lại CoreAds có thể giải phóng ad đang hiện.
+///
+/// Package không đóng gói cấu hình mặc định nào. [initialScript] là cấu hình
+/// app tự có sẵn (vd bản Remote Config lần trước app tự lưu); bỏ trống thì
+/// chưa có cấu hình ([AdScript.empty]): không placement nào, không quảng
+/// cáo, cho tới khi app gọi [applyRemoteJson] với JSON thật.
 final class AdScenarioController extends ChangeNotifier {
   AdScenarioController({
-    required AdScript initialScript,
+    AdScript? initialScript,
     required this.resolveAdUnitIds,
     required this.buildAdsConfig,
     String? bannerNativeFactoryId,
@@ -64,7 +69,9 @@ final class AdScenarioController extends ChangeNotifier {
            collapsedNativeFactoryId ??
            NativeAdFactoryDefaults.collapsedCollapse.factoryId,
        _initializeAds = initializeAds ?? CoreAds.initialize {
-    _coordinator = _makeCoordinator(initialScript);
+    _coordinator = _makeCoordinator(
+      initialScript ?? AdScript.empty(useTestIds: useTestIds),
+    );
   }
 
   final AdUnitIdResolver resolveAdUnitIds;
@@ -292,6 +299,10 @@ final class AdScenarioController extends ChangeNotifier {
   /// user mua / hết Premium, hoặc đổi máy test.
   ///
   /// Bộ không đổi thì không làm gì. Xem [switchScenario].
+  ///
+  /// Chưa có cấu hình ([AdScript.isEmpty]) thì không làm gì: chưa có
+  /// `ads_profile` để chọn; app truyền `scenario` khi gọi [applyRemoteJson]
+  /// lần đầu.
   Future<AdResult<void>> updateAudience({
     required bool isPremium,
     required bool isMarketingUser,
@@ -307,7 +318,10 @@ final class AdScenarioController extends ChangeNotifier {
   /// Đọc lại JSON hiện tại với bộ [scenario] và áp ngay trong phiên: ID, cooldown
   /// và mọi slot đổi theo bộ mới; bộ đếm `step` được giữ. Đang có luồng toàn
   /// màn hình hoặc màn Welcome Back thì đổi ngay sau khi chúng kết thúc.
+  ///
+  /// Chưa có cấu hình ([AdScript.isEmpty]) thì không làm gì.
   Future<AdResult<void>> switchScenario(AdScriptScenario scenario) {
+    if (script.isEmpty) return Future.value(const AdResult.success(null));
     if (scenario == script.scenario && _pendingScenario == null) {
       return Future.value(const AdResult.success(null));
     }
@@ -324,7 +338,7 @@ final class AdScenarioController extends ChangeNotifier {
     if (scenario == null || _flowActive || _welcomeBackOpen) return;
     _pendingScenario = null;
     _pendingSwitch = null;
-    final applying = scenario == script.scenario
+    final applying = scenario == script.scenario || script.isEmpty
         ? Future.value(const AdResult<void>.success(null))
         : applyRemoteJson(script.source, scenario: scenario);
     unawaited(applying.then((result) => completer?.complete(result)));
@@ -509,11 +523,23 @@ final class AdScenarioController extends ChangeNotifier {
   ///
   /// JSON sai toàn bộ hoặc khởi tạo thất bại thì giữ script và ID map cũ.
   /// Placement sai riêng lẻ được log và tắt trong script mới.
+  ///
+  /// [scenario] bỏ trống = giữ bộ đang chạy. Lần đầu khi chưa có cấu hình
+  /// ([AdScript.isEmpty]) thì bắt buộc truyền (thường là
+  /// [AdScript.selectScenario]); thiếu thì trả lỗi `scenario_required`.
   Future<AdResult<void>> applyRemoteJson(
     String source, {
     AdScriptScenario? scenario,
   }) async {
     if (_busy) return _busyResult();
+    if (scenario == null && script.isEmpty) {
+      const message =
+          'scenario is required for the first config; '
+          'pass AdScript.selectScenario(...)';
+      logAdScriptError('script', message, action: 'no config applied');
+      lastError = const AdFailure(code: 'scenario_required', message: message);
+      return AdResult.failure(lastError!);
+    }
     _busy = true;
     try {
       final nextScript = AdScript.parse(

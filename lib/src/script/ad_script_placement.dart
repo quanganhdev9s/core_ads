@@ -56,7 +56,9 @@ final class AdScriptPlacement {
   /// Factory ID của `template`; null thì coordinator chọn mặc định theo ad type.
   final String? nativeTemplate;
 
-  /// Style của template riêng trong `templates` ở gốc file.
+  /// Style của `template` (template riêng, hoặc style đè của template gốc)
+  /// trong `templates` ở gốc file. Null + template mặc định thì coordinator
+  /// lấy style đè của template mặc định.
   final NativeAdStyle? nativeStyle;
 
   /// `templates` của placement khi dùng từ 2 template; phần tử đầu là
@@ -137,16 +139,15 @@ final class AdScriptPlacement {
       if (format.usesNativeTemplate) {
         final allowed = AdTemplateGroup.allowedFor(type, format);
         if (values[AdConfigTemplateKeys.placementTemplate] case final name?) {
-          // Tên lạ thì tắt placement (lỗi bay ra ngoài). Tên đúng nhưng sai
-          // nhóm với ad_type thì dùng template mặc định của ad_type.
-          try {
-            final template = templates.resolve(name.toString(), allowed);
-            nativeTemplate = template.factoryId;
-            nativeStyle = template.style;
-          } on _TemplateGroupMismatch catch (error) {
+          // Như base Android: tên lạ, base lạ hay sai nhóm với ad_type đều
+          // dùng template mặc định của ad_type, không tắt placement.
+          final template = templates.resolve(name.toString(), allowed);
+          nativeTemplate = template.factoryId;
+          nativeStyle = template.style;
+          if (template.problem case final problem?) {
             logAdScriptError(
               '$path.${AdConfigTemplateKeys.placementTemplate}',
-              error.message,
+              problem,
               action: 'default template of ${format.key} used',
             );
           }
@@ -308,6 +309,13 @@ final class AdScriptPlacement {
           throw const FormatException('template is required');
         }
         final template = templates.resolve(name, allowed);
+        if (template.problem case final problem?) {
+          logAdScriptError(
+            itemPath,
+            problem,
+            action: 'default template of the ad type used',
+          );
+        }
         options.add(
           AdScriptTemplateOption._(
             name: name,
@@ -335,7 +343,10 @@ final class AdScriptTemplateOption {
 
   /// Tên template trong JSON (gốc hoặc riêng).
   final String name;
-  final String factoryId;
+
+  /// Factory ID; null = template mặc định của ad type (tên lạ, base lạ hoặc
+  /// sai nhóm).
+  final String? factoryId;
   final NativeAdStyle? style;
 
   /// `desc`: template này dùng ở màn nào.

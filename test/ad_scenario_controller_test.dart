@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:core_ads/core_ads.dart';
 import 'package:core_ads/src/ads/native/full_screen_native_backdrop.dart';
@@ -287,17 +288,19 @@ void main() {
   testWidgets(
     'invalid native config skips its ad and keeps navigation running',
     (tester) async {
-      String source(String template) => adConfigJson(
+      // Template lạ về mặc định; ad_ids rỗng mới làm placement sai cấu hình.
+      String source({required bool valid}) => adConfigJson(
         full: {
           'native_result': {
             'type': 'native',
             'ad_type': 'native',
-            'template': template,
+            'template': 'Big1',
+            if (!valid) 'ad_ids': {'native': <String>[]},
           },
           'banner_home': {'type': 'banner', 'ad_type': 'banner'},
         },
       );
-      final ads = controller(source('Big1'));
+      final ads = controller(source(valid: true));
       expect((await ads.initialize()).isSuccess, isTrue);
       var continued = false;
       await tester.pumpWidget(
@@ -323,7 +326,10 @@ void main() {
       );
       expect(find.byType(AdsNative), findsOneWidget);
       expect(find.byType(AdsBanner), findsOneWidget);
-      expect((await ads.applyRemoteJson(source('missing'))).isSuccess, isTrue);
+      expect(
+        (await ads.applyRemoteJson(source(valid: false))).isSuccess,
+        isTrue,
+      );
       await tester.pump();
       expect(ads.lastError, isNull);
       expect(find.byType(AdsNative), findsNothing);
@@ -335,6 +341,55 @@ void main() {
       ads.dispose();
     },
   );
+
+  testWidgets('without an initial config there are no ads until the app '
+      'applies one with a scenario', (tester) async {
+    final configs = <AdsConfig>[];
+    final ads = AdScenarioController(
+      resolveAdUnitIds: (name, type) => [name],
+      buildAdsConfig: (ids) =>
+          AdsConfig(environment: AdsEnvironment.test, adUnitIds: ids),
+      initializeAds: (config) async {
+        configs.add(config);
+        return const AdResult.success(null);
+      },
+    );
+    expect(ads.script.isEmpty, isTrue);
+    expect(ads.script.placements, isEmpty);
+    expect((await ads.initialize()).isSuccess, isTrue);
+    expect(ads.isInitialized, isTrue);
+    // Chưa có ads_profile: đổi nhóm user không làm gì.
+    expect(
+      (await ads.updateAudience(
+        isPremium: false,
+        isMarketingUser: true,
+        isTestDevice: false,
+      )).isSuccess,
+      isTrue,
+    );
+    expect(ads.script.isEmpty, isTrue);
+
+    final source = adConfigJson(
+      full: {
+        'native_result': {'type': 'native', 'ad_type': 'native'},
+      },
+    );
+    final missingScenario = await ads.applyRemoteJson(source);
+    expect(missingScenario.isSuccess, isFalse);
+    expect(ads.lastError?.code, 'scenario_required');
+    expect(ads.script.isEmpty, isTrue);
+
+    expect(
+      (await ads.applyRemoteJson(
+        source,
+        scenario: AdScriptScenario.full,
+      )).isSuccess,
+      isTrue,
+    );
+    expect(ads.resolve('native_result').isEnabled, isTrue);
+    expect(configs, hasLength(2));
+    ads.dispose();
+  });
 
   testWidgets('Collap template selects the matching slot sizes', (
     tester,
@@ -365,9 +420,14 @@ void main() {
     final screenHeight = MediaQuery.sizeOf(
       tester.element(find.byType(AdsCollapsibleNative)),
     ).height;
+    // Màn thử cao 600: 40% = 240 thấp hơn mức tối thiểu (phần cố định + media
+    // 120) nên slot nâng lên mức đó.
     expect(
       collapse.nativeHeight,
-      NativeAdType.collap2Expanded.resolveHeight(screenHeight),
+      math.max(
+        NativeAdType.collap2Expanded.resolveHeight(screenHeight)!,
+        NativeAdType.collap2Expanded.minHeight()!,
+      ),
     );
     expect(collapse.collapsedNativeHeight, isNull);
     expect(collapse.collapseClickCounts, {24, 26});

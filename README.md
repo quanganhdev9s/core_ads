@@ -172,15 +172,16 @@ final scenario = AdScript.selectScenario(
   isTestDevice: isTestAdDevice,
 );
 final ads = AdScenarioController(
-  initialScript: AdScript.parse(bundledFallbackJson, scenario: scenario),
+  // No initialScript: the package bundles no default config, so there are
+  // no ads until the first applyRemoteJson succeeds.
   resolveAdUnitIds: (name, type) => googleTestIds[type]!, // only with useTestIds
   buildAdsConfig: (ids) => AdsConfig(
     environment: AdsEnvironment.production,
     adUnitIds: ids,
   ),
 );
+// The first config needs an explicit scenario (`scenario_required` otherwise).
 await ads.applyRemoteJson(remoteConfigJson, scenario: scenario);
-// Keeps the fallback script on a file-level parse failure.
 await ads.initialize();
 
 // At a screen's inline ad location:
@@ -241,14 +242,24 @@ final result = await ads.showFullscreenAds(
   never infers behavior from a name.
 - `ad_ids` holds up to 3 IDs per unit type in priority order (waterfall).
   `inter_then_native` has both `inter` and `native`.
-- `templates` at the root holds custom templates: a built-in `base` plus style
-  overrides. Built-in templates (`Big1`…`Big9`, `Small1`…`Small4`,
-  `Tiny1`/`Tiny2`, `Collap1`…`Collap3`, `Full1`…`Full5`) are not listed there.
-  Only these names are accepted in config; other SDK factories (`Small5`,
-  `Card1`, `LanguageStart1/2`) can still be used by widgets directly. An
-  unknown template name disables the placement; a known template outside the
-  `ad_type`'s group is dropped and the `ad_type`'s default template is used.
-  Both are logged as `[CORE_ADS][REMOTE_CONFIG_ERROR]`.
+- `templates` at the root follows the Android base:
+  - a new name (for example `cta_top_purple`) is a custom template: the
+    built-in `base` layout plus its own style. It does not inherit the style
+    override of its `base`;
+  - a built-in name (for example `"Big2": {"cta_bg": "#FF0000"}`) only
+    overrides that template's style for every placement using it, including
+    placements that get it as their default. Its `base` is ignored.
+
+  Built-in templates are `Big1`…`Big9`, `Small1`…`Small5`, `Tiny1`/`Tiny2`,
+  `Collap1`…`Collap3` and `Full1`…`Full5`. Other SDK factories (`Card1`,
+  `LanguageStart1/2`) can still be used by widgets directly. Template names
+  ignore case and surrounding spaces.
+- A template never disables a placement. An unknown name (a typo, or a
+  template added on the web after this app version shipped), a custom
+  template whose `base` is unknown, and a template outside the `ad_type`'s
+  group all use the `ad_type`'s default template. A custom template keeps
+  its style in that case. Each case is logged as
+  `[CORE_ADS][REMOTE_CONFIG_ERROR]`.
 
 | `type` | Allowed `ad_type` | Keys read |
 |---|---|---|
@@ -276,7 +287,18 @@ native ad's layout is fixed when it loads.
 
 Custom template style fields override only those properties in the
 Android/iOS native view; omitted or malformed fields keep the base layout's
-values and numbers outside their range are clamped. `card_stroke_dp` alone
+values and numbers outside their range are clamped. `cta_bg` is a color
+(`#RRGGBB` / `#AARRGGBB`) or a gradient, as on the Android base:
+
+```json
+"cta_bg": {"angle": 90, "stops": [{"color": "#7B2FA6", "pos": 0}, {"color": "#E0457B", "pos": 100}]}
+```
+
+- `angle` is in degrees: 0 runs left → right and 90 runs bottom → top.
+- `pos` is 0–100.
+- Invalid stops are dropped and the rest are sorted by `pos`; at most 8 are
+  kept.
+- With fewer than 2 valid stops, the CTA keeps the template's color. `card_stroke_dp` alone
 changes an existing border; `card_stroke` adds a border with width 1 when the
 base has none. `media_height_dp` does not apply to Full layouts. A custom
 `card_bg` on a Full layout also colors the Flutter background around the
@@ -653,7 +675,26 @@ override either inset.
 
 The slot takes its default native height from the selected factory. Pass
 `nativeHeight` or `collapsedNativeHeight` only when the screen needs an
-override. Native loading uses a template-shaped shimmer: compact icon and CTA
+override.
+
+Layouts with flexible media (`Big*`, `LanguageStart*`, expanded `Collap*`)
+fit the free space, like `AdFitFrame` in the Android base:
+
+- When the slot has a bounded height, the native shrinks to fit it and only the
+  media gets smaller. For example, a native at the bottom of a screen with
+  buttons above it:
+  `Column(children: [content, buttons, Flexible(child: CoreAdSlot(...))])`.
+- The native never goes below its fixed parts plus 120 of media, the AdMob
+  minimum (`NativeAdTemplate.minHeight`), even when `nativeHeight` asks for
+  less. If the free space is smaller, the slot keeps that height and the bottom
+  of the ad is clipped.
+- In a plain `Column` or a scroll view the slot is not bounded and keeps the
+  template height. Small, Tiny and Card layouts have fixed content and always
+  keep their height.
+
+The slot uses a `LayoutBuilder`, so do not place it inside `IntrinsicHeight`.
+
+Native loading uses a template-shaped shimmer: compact icon and CTA
 for Tiny, icon and text for Small, media and CTA for Big, a full-height media
 area for Full, and separate expanded/compact shapes for Collap. A media layout
 given a short slot (a Big native in landscape) drops the media instead of
@@ -669,6 +710,15 @@ loads a new native and expands. Google
 and AdMob requires at least 30 seconds.
 
 ### Updating the script
+
+The package bundles no default config. Without `initialScript` the controller
+starts with `AdScript.empty()`: no placements, so no ads, until the app
+applies a JSON. `initialize()` still sets up consent and the SDK. The first
+`applyRemoteJson` must pass `scenario` (usually `AdScript.selectScenario`);
+without it the call fails with `scenario_required`. `updateAudience` and
+`switchScenario` do nothing before the first config. Pass `initialScript` only
+for a config the app keeps itself, for example the last Remote Config value it
+saved.
 
 `applyRemoteJson` parses a new script and, after initialization, reinitializes
 `CoreAds` with its new ID map before notifying slots. Call it at a safe point
@@ -822,7 +872,7 @@ Android factory IDs follow the [WaveZ native ad design](https://www.figma.com/de
 | Layout | Factory IDs | Flutter default height |
 | --- | --- | --- |
 | Tiny | `Tiny1`, `Tiny2` | 80dp, 74dp |
-| Small | `Small1`–`Small5` | 136dp, 138dp, 136dp, 130dp, 136dp |
+| Small | `Small1`–`Small5` | 136dp, 138dp, 136dp, 130dp, 130dp |
 | Big | `Big1`–`Big6`; `Big7`–`Big8`; `Big9` | 36%; 33%; 30% of screen height |
 | Full | `Full1`–`Full5` | Fill the host height |
 | Collapsible | `Collap1Expanded`/`Collapsed`; `Collap2Expanded`/`Collapsed`; `Collap3Expanded`/`Collapsed` | 36%/Tiny1; 40%/Tiny2; 33%/Tiny1 |
@@ -836,7 +886,7 @@ current platform automatically.
 `CoreAdSlot` uses `MediaQuery.sizeOf(context).height` for this calculation.
 Full-screen types return `null`; their host provides the available height.
 
-`Small5` remains registered as an alias of `Small3` for existing placements. For collapsible and full-screen layouts, the Flutter widget owns the close or next navigation action. The Android factory renders the ad content; apps should supply an appropriately sized host for each layout.
+`Small5` ([Figma](https://www.figma.com/design/bMsTcAN9Uk50hlbcdW3LIA/Untitled?node-id=285-1347)) uses the same elements as `Small3` with the 96dp icon on the right: title and two body lines, then the CTA 8dp below them. The CTA is 40dp high, keeps the Small3 text style and hugs its label with 16dp side padding. The Flutter slot is 130dp, the same as `Small4`; the content is 128dp and the extra space stays at the bottom. iOS has no Small5 design yet and temporarily uses the Android layout (130pt). For collapsible and full-screen layouts, the Flutter widget owns the close or next navigation action. The Android factory renders the ad content; apps should supply an appropriately sized host for each layout.
 
 3. Register the factory on iOS:
 
@@ -856,7 +906,7 @@ widths, the iPhone/iPad heights are:
 
 | Layout | Flutter height on iOS | Figma iPhone reference (390pt wide) | Figma iPad reference (834pt wide) |
 | --- | --- | --- | --- |
-| Small1–4 | Fixed height from the factory metadata | 138, 146, 146, 130pt | 138, 166, 166, 130pt |
+| Small1–5 | Fixed height from the factory metadata | 138, 146, 146, 130, 130pt | 138, 166, 166, 130, 130pt |
 | Big1–2, Collap1Expanded | 42% of screen height | 356pt | 356pt |
 | Big3–4 | 39% of screen height | 328pt | 328pt |
 | Big5 | 36% of screen height | 300pt | 300pt |
@@ -868,12 +918,11 @@ widths, the iPhone/iPad heights are:
 factory is not registered yet.
 On iOS, the legacy `Big6`–`Big9` and `Collap3Expanded` IDs inherit the height
 of the layouts they map to (`Big2`–`Big5` and `Collap2Expanded`).
-`Small5` inherits `Small3` height: 146pt on iPhone and 166pt on iPad.
 Pass `screenWidth` to `heightForScreen` when calculating an iPad height outside
 `CoreAdSlot`; the slot supplies it from `MediaQuery` automatically.
 
 The iOS registry also accepts the Android-only IDs so a shared placement can
-resolve on both platforms. `Small5` maps to `Small3`; `Big6`–`Big9` map to
+resolve on both platforms. `Big6`–`Big9` map to
 `Big2`–`Big5`; `Full4`/`Full5` map to `Full2`/`Full3`; and the third collapsible
 pair maps to the second iOS collapsible style. Flutter owns the close, collapse,
 and next navigation controls.

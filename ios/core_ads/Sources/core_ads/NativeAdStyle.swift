@@ -41,8 +41,10 @@ final class NativeAdStyle {
     return CGFloat(truncating: value)
   }
 
-  private func color(_ key: String) -> UIColor? {
-    guard let raw = values[key] as? String, raw.first == "#" else { return nil }
+  private func color(_ key: String) -> UIColor? { Self.parseColor(values[key]) }
+
+  private static func parseColor(_ value: Any?) -> UIColor? {
+    guard let raw = value as? String, raw.first == "#" else { return nil }
     let digits = String(raw.dropFirst())
     guard (digits.count == 6 || digits.count == 8),
       let hex = UInt64(digits, radix: 16) else { return nil }
@@ -53,6 +55,25 @@ final class NativeAdStyle {
       blue: CGFloat(hex & 0xFF) / 255,
       alpha: alpha
     )
+  }
+
+  /// `cta_bg` dạng gradient, Dart đã chuẩn hoá: `{angle, stops: [{color,
+  /// pos 0–1}]}` (2–8 điểm, đã xếp theo pos).
+  private func ctaGradient() -> (colors: [UIColor], locations: [CGFloat], angle: Int)? {
+    guard let raw = values[NativeAdStyleKeys.ctaBackground] as? [AnyHashable: Any],
+      let stops = raw["stops"] as? [Any] else { return nil }
+    var colors: [UIColor] = []
+    var locations: [CGFloat] = []
+    for item in stops {
+      guard let stop = item as? [AnyHashable: Any],
+        let color = Self.parseColor(stop["color"]),
+        let pos = stop["pos"] as? NSNumber else { return nil }
+      colors.append(color)
+      locations.append(CGFloat(truncating: pos))
+    }
+    guard colors.count >= 2 else { return nil }
+    let angle = (raw["angle"] as? NSNumber)?.intValue ?? 0
+    return (colors, locations, ((angle % 360) + 360) % 360)
   }
 
   func apply(to root: NativeAdView, elements: NativeAdElements,
@@ -92,7 +113,12 @@ final class NativeAdStyle {
     }
 
     if let button = root.callToActionView as? UIButton {
-      if let background = color(NativeAdStyleKeys.ctaBackground) { button.backgroundColor = background }
+      if let background = color(NativeAdStyleKeys.ctaBackground) {
+        button.backgroundColor = background
+      } else if let gradient = ctaGradient(), let button = button as? NativeAdCtaButton {
+        button.setGradient(colors: gradient.colors, locations: gradient.locations,
+                           angle: gradient.angle)
+      }
       if let corner = number(NativeAdStyleKeys.ctaCornerDp) { button.layer.cornerRadius = corner }
       if let height = number(NativeAdStyleKeys.ctaHeightDp) {
         let previousHeight = elements.callToActionHeightConstraint?.constant
@@ -130,9 +156,13 @@ final class NativeAdStyle {
         button.setAttributedTitle(updated, for: .normal)
       }
       if let textSize = number(NativeAdStyleKeys.ctaTextSp),
-        let title = button.attributedTitle(for: .normal) {
+        let title = button.attributedTitle(for: .normal), title.length > 0 {
         let updated = NSMutableAttributedString(attributedString: title)
-        updated.addAttribute(.font, value: NativeAdDesign.font(textSize, medium: true),
+        // Giữ font của mẫu, chỉ đổi cỡ.
+        let current = title.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
+        updated.addAttribute(.font,
+                             value: current?.withSize(textSize)
+                               ?? NativeAdDesign.font(textSize, medium: true),
                              range: NSRange(location: 0, length: updated.length))
         button.setAttributedTitle(updated, for: .normal)
       }

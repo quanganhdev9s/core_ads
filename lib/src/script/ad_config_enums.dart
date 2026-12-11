@@ -237,8 +237,8 @@ abstract final class AdConfigTemplateKeys {
 }
 
 /// Template gốc config được dùng: đúng danh sách trong tài liệu cấu hình.
-/// SDK còn template khác (Small5, Card1, LanguageStart1/2…) cho widget dùng
-/// trực tiếp, nhưng config không nhận.
+/// SDK còn template khác (Card1, LanguageStart1/2…) cho widget dùng trực
+/// tiếp, nhưng config không nhận. Tên đọc không phân biệt hoa thường.
 enum AdConfigTemplate {
   big1('Big1'),
   big2('Big2'),
@@ -253,6 +253,7 @@ enum AdConfigTemplate {
   small2('Small2'),
   small3('Small3'),
   small4('Small4'),
+  small5('Small5'),
   tiny1('Tiny1'),
   tiny2('Tiny2'),
   collap1('Collap1'),
@@ -274,9 +275,14 @@ enum AdConfigTemplate {
     _ => key,
   };
 
+  /// Template có tên [value] (vd `big1`, `Collap1Expanded`); null nếu không
+  /// phải template gốc.
   static AdConfigTemplate? fromKey(String value) {
+    final name = value.trim().toLowerCase();
+    if (name.isEmpty) return null;
     for (final template in values) {
-      if (template.key == value || template.factoryId == value) {
+      if (template.key.toLowerCase() == name ||
+          template.factoryId.toLowerCase() == name) {
         return template;
       }
     }
@@ -297,7 +303,9 @@ enum AdTemplateGroup {
   static AdTemplateGroup? ofFactory(String factoryId) =>
       switch (NativeAdTemplate.forFactory(factoryId).skeletonKind) {
         NativeAdSkeletonKind.tiny || NativeAdSkeletonKind.tinyCircle => tiny,
-        NativeAdSkeletonKind.small || NativeAdSkeletonKind.smallIcon => small,
+        NativeAdSkeletonKind.small ||
+        NativeAdSkeletonKind.smallIcon ||
+        NativeAdSkeletonKind.smallIconEnd => small,
         NativeAdSkeletonKind.big || NativeAdSkeletonKind.bigButtonFirst => big,
         NativeAdSkeletonKind.full => full,
         NativeAdSkeletonKind.collapsible => collapsible,
