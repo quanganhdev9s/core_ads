@@ -31,6 +31,8 @@ class _IntroScreenState extends State<IntroScreen> {
   @override
   void initState() {
     super.initState();
+    // Lần đầu app tải sẵn native toàn màn, các trang sau package tự lo.
+    widget.ads.preloadOnboardingAds();
     _scheduleNext();
   }
 
