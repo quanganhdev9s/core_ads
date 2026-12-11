@@ -1358,10 +1358,10 @@ void main() {
       tester.widget<AdsNative>(native).placement.key,
       'native_welcome_back.native',
     );
-    // Template gốc trên màn tối: thẻ đen, nút xanh đậm như thiết kế.
-    final darkStyle = tester.widget<AdsNative>(native).placement.nativeStyle!;
-    expect(darkStyle.values[NativeAdStyleKeys.cardBackground], '#000000');
-    expect(darkStyle.values[NativeAdStyleKeys.ctaBackground], '#225AE3');
+    // Đúng template trong JSON, màn tối cũng không tô lại màu.
+    final placement = tester.widget<AdsNative>(native).placement;
+    expect(placement.nativeFactoryId, NativeAdType.full1.factoryId);
+    expect(placement.nativeStyle, isNull);
     expect(tester.getSize(native).height, 300);
     // Màn mở không hiệu ứng: native chân màn hiện ngay nên không còn nút
     // quay vòng, đếm ngược 3 giây tính từ lúc mở màn.
@@ -1494,160 +1494,14 @@ void main() {
     });
   }
 
-  for (final (template, reloads) in [('Big1', true), ('wb_custom', false)]) {
-    testWidgets(
-      'default Welcome Back with $template: the app turning dark '
-      'while it is open ${reloads ? 'reloads the native in dark colors' : 'keeps the native'}',
-      (tester) async {
-        tester.view
-          ..physicalSize = const Size(400, 900)
-          ..devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-        final source = adConfigJson(
-          full: {
-            'on_resume': {'type': 'resume', 'ad_type': 'inter'},
-            'native_welcome_back': {
-              'type': 'native',
-              'ad_type': 'native',
-              'template': template,
-            },
-          },
-          templates: {
-            'wb_custom': {'base': 'Big1', 'cta_bg': '#FF0000'},
-          },
-        );
-        final repository = _ScenarioRepository();
-        final ads = repositoryController(source, repository);
-        expect((await ads.initialize()).isSuccess, isTrue);
-        final navigatorKey = GlobalKey<NavigatorState>();
-        final events = StreamController<AppState>();
-        Widget app(ThemeMode mode) => MaterialApp(
-          navigatorKey: navigatorKey,
-          theme: ThemeData(),
-          darkTheme: ThemeData(brightness: Brightness.dark),
-          themeMode: mode,
-          home: const Scaffold(body: Text('Home')),
-        );
-        List<Object?> nativeLoads() => [
-          for (final placement in repository.loadedPlacements)
-            if (placement.key == 'native_welcome_back.native')
-              placement.nativeStyle?.values[NativeAdStyleKeys.ctaBackground],
-        ];
-        await tester.pumpWidget(app(ThemeMode.light));
-        ads.startResumeAds(
-          navigatorKey: navigatorKey,
-          appStateStream: events.stream,
-        );
-        events
-          ..add(AppState.background)
-          ..add(AppState.foreground);
-        await tester.pump();
-        await tester.pump();
-        await tester.pump(const Duration(seconds: 1));
-        final light = reloads ? '#3375FA' : '#FF0000';
-        expect(nativeLoads(), [light]);
-
-        // App đổi sang tối khi màn đang mở; theme chuyển có hiệu ứng.
-        await tester.pumpWidget(app(ThemeMode.dark));
-        for (var i = 0; i < 5; i++) {
-          await tester.pump(const Duration(milliseconds: 100));
-        }
-        expect(tester.takeException(), isNull);
-        final native = tester.widget<AdsNative>(find.byType(AdsNative));
-        if (reloads) {
-          expect(repository.clearedKeys, ['native_welcome_back.native']);
-          expect(nativeLoads(), [light, '#225AE3']);
-          expect(
-            native.placement.nativeStyle!.values[NativeAdStyleKeys
-                .ctaBackground],
-            '#225AE3',
-          );
-        } else {
-          expect(repository.clearedKeys, isEmpty);
-          expect(nativeLoads(), [light]);
-        }
-
-        ads.dispose();
-        unawaited(events.close());
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pump(const Duration(seconds: 5));
-        await CoreAds.dispose();
-      },
-    );
-  }
-
-  testWidgets('default Welcome Back opened while the theme is still turning '
-      'dark ends with a dark native', (tester) async {
-    tester.view
-      ..physicalSize = const Size(400, 900)
-      ..devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final source = adConfigJson(
-      full: {
-        'on_resume': {'type': 'resume', 'ad_type': 'inter'},
-        'native_welcome_back': {
-          'type': 'native',
-          'ad_type': 'native',
-          'template': 'Big1',
-        },
-      },
-    );
-    final repository = _ScenarioRepository();
-    final ads = repositoryController(source, repository);
-    expect((await ads.initialize()).isSuccess, isTrue);
-    final navigatorKey = GlobalKey<NavigatorState>();
-    final events = StreamController<AppState>();
-    Widget app(ThemeMode mode) => MaterialApp(
-      navigatorKey: navigatorKey,
-      theme: ThemeData(),
-      darkTheme: ThemeData(brightness: Brightness.dark),
-      themeMode: mode,
-      home: const Scaffold(body: Text('Home')),
-    );
-    await tester.pumpWidget(app(ThemeMode.light));
-    ads.startResumeAds(
-      navigatorKey: navigatorKey,
-      appStateStream: events.stream,
-    );
-    // Vừa đổi chế độ tối của máy rồi quay lại app: theme đang chuyển thì màn
-    // mở (nửa đầu hiệu ứng vẫn là theme sáng).
-    await tester.pumpWidget(app(ThemeMode.dark));
-    events
-      ..add(AppState.background)
-      ..add(AppState.foreground);
-    await tester.pump();
-    await tester.pump();
-    for (var i = 0; i < 5; i++) {
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-    expect(tester.takeException(), isNull);
-    final native = tester.widget<AdsNative>(find.byType(AdsNative));
-    expect(
-      native.placement.nativeStyle!.values[NativeAdStyleKeys.ctaBackground],
-      '#225AE3',
-    );
-    expect(
-      repository.loadedPlacements
-          .where((p) => p.key == 'native_welcome_back.native')
-          .last
-          .nativeStyle!
-          .values[NativeAdStyleKeys.ctaBackground],
-      '#225AE3',
-    );
-
-    ads.dispose();
-    unawaited(events.close());
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(seconds: 5));
-    await CoreAds.dispose();
-  });
-
-  for (final (template, cardBackground, ctaBackground) in [
-    ('Big1', '#FFFFFF', '#3375FA'),
-    ('wb_custom', null, '#FF0000'),
-  ]) {
-    testWidgets('default Welcome Back colors a $template bottom native for '
-        'the light screen', (tester) async {
+  for (final template in ['Big1', 'wb_custom']) {
+    testWidgets('default Welcome Back shows a $template native_welcome_back '
+        'exactly as configured, light or dark, without reloading on a theme '
+        'change', (tester) async {
+      tester.view
+        ..physicalSize = const Size(400, 900)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       final source = adConfigJson(
         full: {
           'on_resume': {'type': 'resume', 'ad_type': 'inter'},
@@ -1657,21 +1511,34 @@ void main() {
             'template': template,
           },
         },
-        // Template riêng trong `templates`: giữ nguyên màu của nó.
         templates: {
           'wb_custom': {'base': 'Big1', 'cta_bg': '#FF0000'},
         },
       );
-      final ads = repositoryController(source, _ScenarioRepository());
+      final repository = _ScenarioRepository();
+      final ads = repositoryController(source, repository);
       expect((await ads.initialize()).isSuccess, isTrue);
+      final configured = ads.resolve('native_welcome_back').native!.placement;
       final navigatorKey = GlobalKey<NavigatorState>();
       final events = StreamController<AppState>();
-      await tester.pumpWidget(
-        MaterialApp(
-          navigatorKey: navigatorKey,
-          home: const Scaffold(body: Text('Home')),
-        ),
+      Widget app(ThemeMode mode) => MaterialApp(
+        navigatorKey: navigatorKey,
+        theme: ThemeData(),
+        darkTheme: ThemeData(brightness: Brightness.dark),
+        themeMode: mode,
+        home: const Scaffold(body: Text('Home')),
       );
+      void expectConfigured(AdPlacement placement) {
+        expect(placement.key, configured.key);
+        expect(placement.nativeFactoryId, configured.nativeFactoryId);
+        expect(placement.nativeStyle?.values, configured.nativeStyle?.values);
+      }
+
+      Iterable<AdPlacement> nativeLoads() => repository.loadedPlacements.where(
+        (placement) => placement.key == configured.key,
+      );
+
+      await tester.pumpWidget(app(ThemeMode.light));
       ads.startResumeAds(
         navigatorKey: navigatorKey,
         appStateStream: events.stream,
@@ -1681,14 +1548,32 @@ void main() {
         ..add(AppState.foreground);
       await tester.pump();
       await tester.pump();
-      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      if (template == 'Big1') {
+        expect(configured.nativeStyle, isNull);
+      } else {
+        expect(
+          configured.nativeStyle!.values[NativeAdStyleKeys.ctaBackground],
+          '#FF0000',
+        );
+      }
+      expectConfigured(
+        tester.widget<AdsNative>(find.byType(AdsNative)).placement,
+      );
+      expect(nativeLoads(), hasLength(1));
+      expectConfigured(nativeLoads().single);
 
-      final style = tester
-          .widget<AdsNative>(find.byType(AdsNative))
-          .placement
-          .nativeStyle!;
-      expect(style.values[NativeAdStyleKeys.cardBackground], cardBackground);
-      expect(style.values[NativeAdStyleKeys.ctaBackground], ctaBackground);
+      // App đổi sang tối khi màn đang mở: native giữ nguyên, không tải lại.
+      await tester.pumpWidget(app(ThemeMode.dark));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(tester.takeException(), isNull);
+      expect(repository.clearedKeys, isEmpty);
+      expect(nativeLoads(), hasLength(1));
+      expectConfigured(
+        tester.widget<AdsNative>(find.byType(AdsNative)).placement,
+      );
 
       ads.dispose();
       unawaited(events.close());

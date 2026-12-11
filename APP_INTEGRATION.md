@@ -437,16 +437,12 @@ Màn Welcome Back mặc định (thiết kế WaveZ, sáng / tối theo
   số giây). Hàm chạy mỗi lần vẽ nên app đổi ngôn ngữ thì chữ đổi theo, dù
   `startResumeAds` chỉ gọi 1 lần. Tiêu đề luôn một dòng như thiết kế, chữ dài
   tự thu nhỏ cho vừa bề ngang.
-- Native chân màn theo `template` của `native_welcome_back`. Thiết kế WaveZ
-  và base Android dùng `Big1` (media trên, icon + tiêu đề + sao + mô tả, nút
-  cài đặt rộng hết ở dưới). Template gốc (không có style riêng) được package
-  tô theo sáng / tối của màn như thiết kế: sáng thì thẻ trắng viền xám nhạt,
-  nút `#3375FA`; tối thì thẻ đen viền `#374151`, chữ sáng, nút `#225AE3`.
-  Template riêng trong `templates` giữ nguyên màu của nó. Native vẽ màu lúc
-  tải nên app đổi sáng / tối trong lúc màn đang mở thì package bỏ ad đang có
-  và tải lại theo màu mới (thêm 1 lần gọi quảng cáo). Gồm cả khi màn mở đúng
-  lúc theme đang chuyển, vd người dùng vừa đổi chế độ tối của máy rồi quay lại
-  app (MaterialApp đổi theme có hiệu ứng, nửa đầu vẫn là chế độ cũ).
+- Native chân màn dùng đúng `template` (cả style trong `templates`) của
+  `native_welcome_back` trong JSON: màn không đổi layout hay màu, kể cả khi
+  app ở chế độ tối, và không tải lại ad khi app đổi sáng / tối lúc màn đang
+  mở. Thiết kế WaveZ và base Android dùng `Big1` (media trên, icon + tiêu đề +
+  sao + mô tả, nút cài đặt rộng hết ở dưới). Muốn native hợp nền tối thì khai
+  template riêng có màu tối trong `templates` cho `native_welcome_back`.
 - Chiều cao ô native lấy theo template gốc (`Big1`: 36% màn Android, 42% iOS,
   tối đa 60%): style trong `templates` đặt cứng `media_height_dp` /
   `cta_height_dp` có thể vượt chiều cao đó và bị cắt mất phần dưới.

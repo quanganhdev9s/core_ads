@@ -542,18 +542,14 @@ and the native backdrop, so two screens never overlap half transparent.
   time, so the texts follow a language change although `startResumeAds` is
   called once. The title stays on one line as designed; a long one shrinks to
   fit the width;
-- the bottom native uses the `template` of `native_welcome_back`; the WaveZ
+- the bottom native uses the `template` of `native_welcome_back` exactly as
+  the JSON sets it (with its style from `templates`): the screen changes
+  neither its layout nor its colours, in dark mode too, and does not reload
+  the ad when the app switches light / dark while it is open. The WaveZ
   design and the Android base use `Big1` (media on top, icon, title, stars and
-  body, a full-width install button below). A base template (no style of its
-  own) is coloured for the screen's light / dark mode as in the design: a white
-  card with a light grey border and a `#3375FA` button, or a black card with a
-  `#374151` border, light text and a `#225AE3` button. A template from
-  `templates` keeps its own colours. A native is drawn when it loads, so when
-  the app switches light / dark while the screen is open the package drops the
-  ad and loads a new one in the new colours (one more ad request). That also
-  covers a screen opened while the theme is still changing, e.g. right after
-  the user switches the phone's dark mode and returns to the app (MaterialApp
-  animates the theme, and its first half is still the old mode);
+  body, a full-width install button below). For a native that suits a dark
+  background, give `native_welcome_back` a dark custom template in
+  `templates`;
 - the slot height comes from the base template (`Big1`: 36% of the screen on
   Android, 42% on iOS, at most 60%), so a style in `templates` with a fixed
   `media_height_dp` / `cta_height_dp` can outgrow it and lose its bottom part.

@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../ads/native/ads_native.dart';
-import '../ads/native/native_ad_style.dart';
 import '../ads/native/native_ad_template.dart';
 import '../app_ads.dart';
 import '../core/config/ad_placement.dart';
@@ -72,7 +71,8 @@ class AdWelcomeBackStyle {
 /// Màn Welcome Back mặc định khi user quay lại app (placement `type: resume`
 /// có `ad_type` khác `aoa`), làm theo base Android:
 /// - Chân màn: native `native_welcome_back` (tắt / không có ad thì không có
-///   native, màn vẫn hiện), cao tối đa 60% màn để không đẩy Continue ra ngoài.
+///   native, màn vẫn hiện), đúng `template` và style trong JSON (màn không đổi
+///   layout hay màu), cao tối đa 60% màn để không đẩy Continue ra ngoài.
 /// - Mở màn mới tải native chân màn và quảng cáo của nút Continue. Nút quay
 ///   vòng trong lúc chờ (tối đa [adWait]), có native thì đếm ngược
 ///   [continueWait] (tính từ lúc mở màn) mới bấm được.
@@ -122,8 +122,6 @@ class _AdWelcomeBackScreenState extends State<AdWelcomeBackScreen> {
   /// Native chân màn; null khi tắt hoặc tải lỗi.
   AdScenarioStep? _native;
 
-  /// Sáng / tối mà native chân màn đang tải theo.
-  bool? _nativeDark;
   bool _nativeSettled = false;
   bool _continueAdSettled = false;
 
@@ -153,35 +151,6 @@ class _AdWelcomeBackScreenState extends State<AdWelcomeBackScreen> {
       _native == null ? Duration.zero : AdWelcomeBackScreen.continueWait,
       initial: true,
     );
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _followBrightness(Theme.of(context).brightness == Brightness.dark);
-  }
-
-  /// Native vẽ màu lúc tải: đổi sáng / tối khi màn đang mở thì bỏ ad đang có
-  /// để tải lại theo màu mới. Gặp cả khi màn mở đúng lúc theme đang chuyển
-  /// (vd vừa đổi chế độ tối của máy rồi quay lại app: MaterialApp đổi theme có
-  /// hiệu ứng, nửa đầu vẫn là chế độ cũ). Template riêng có màu cố định, không
-  /// tải lại.
-  void _followBrightness(bool dark) {
-    final previous = _nativeDark;
-    _nativeDark = dark;
-    final native = _native;
-    if (previous == null ||
-        previous == dark ||
-        native == null ||
-        native.placement.nativeStyle != null) {
-      return;
-    }
-    // Sau khung hình này AdsNative đã nhận placement màu mới; CoreAds.clear
-    // xoá ad cũ (huỷ lượt tải dở) và báo AdsNative tải lại.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _native == null || _nativeDark != dark) return;
-      unawaited(CoreAds.clear(native.placement));
-    });
   }
 
   @override
@@ -303,7 +272,6 @@ class _AdWelcomeBackScreenState extends State<AdWelcomeBackScreen> {
                   if (_native case final native?)
                     _bottomNative(
                       native,
-                      dark: dark,
                       maxHeight:
                           constraints.maxHeight *
                           AdWelcomeBackScreen.nativeMaxShare,
@@ -453,11 +421,7 @@ class _AdWelcomeBackScreenState extends State<AdWelcomeBackScreen> {
     );
   }
 
-  Widget _bottomNative(
-    AdScenarioStep native, {
-    required bool dark,
-    required double maxHeight,
-  }) {
+  Widget _bottomNative(AdScenarioStep native, {required double maxHeight}) {
     final screen = MediaQuery.sizeOf(context);
     final height =
         NativeAdTemplate.forFactory(
@@ -468,7 +432,7 @@ class _AdWelcomeBackScreenState extends State<AdWelcomeBackScreen> {
       width: double.infinity,
       height: height.clamp(0, maxHeight).toDouble(),
       child: AdsNative(
-        placement: _themedNative(native.placement, dark: dark),
+        placement: native.placement,
         height: height.clamp(0, maxHeight).toDouble(),
         refreshRate: native.refreshRate,
         clearOnDispose: true,
@@ -477,41 +441,6 @@ class _AdWelcomeBackScreenState extends State<AdWelcomeBackScreen> {
       ),
     );
   }
-
-  /// [placement] tô theo sáng / tối của màn như thiết kế (thẻ trắng / đen,
-  /// nút xanh) khi template là template gốc. Template riêng trong `templates`
-  /// (có style) giữ nguyên màu của nó. Native vẽ màu lúc tải: màn đóng thì xoá
-  /// ad (`clearOnDispose`), lần mở sau tải lại theo chế độ lúc đó; đổi chế độ
-  /// trong lúc màn đang mở thì tải lại ad theo màu mới ([_followBrightness]).
-  static AdPlacement _themedNative(
-    AdPlacement placement, {
-    required bool dark,
-  }) {
-    if (placement.nativeStyle != null) return placement;
-    return AdPlacement(
-      key: placement.key,
-      type: placement.type,
-      preloadAfterShow: placement.preloadAfterShow,
-      nativeFactoryId: placement.nativeFactoryId,
-      nativeStyle: dark ? _darkNativeStyle : _lightNativeStyle,
-    );
-  }
-
-  static final _lightNativeStyle = NativeAdStyle.fromJson(const {
-    NativeAdStyleKeys.cardBackground: '#FFFFFF',
-    NativeAdStyleKeys.cardStroke: '#E5E7EB',
-    NativeAdStyleKeys.titleColor: '#1D1F26',
-    NativeAdStyleKeys.bodyColor: '#6B7280',
-    NativeAdStyleKeys.ctaBackground: '#3375FA',
-  })!;
-
-  static final _darkNativeStyle = NativeAdStyle.fromJson(const {
-    NativeAdStyleKeys.cardBackground: '#000000',
-    NativeAdStyleKeys.cardStroke: '#374151',
-    NativeAdStyleKeys.titleColor: '#FFFFFF',
-    NativeAdStyleKeys.bodyColor: '#D1D5DB',
-    NativeAdStyleKeys.ctaBackground: '#225AE3',
-  })!;
 
   static const _lightGradient = LinearGradient(
     begin: Alignment.topCenter,
