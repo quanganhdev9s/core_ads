@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'core_ads'
-  s.version          = '0.0.1'
+  s.version          = '1.0.0'
   s.summary          = 'Reusable Flutter ads package with native templates.'
   s.description      = 'Reusable Flutter ads package with native templates.'
   s.homepage         = 'https://github.com/quanganhdev9s/core_ads'

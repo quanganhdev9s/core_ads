@@ -1,4 +1,4 @@
-## 0.0.1
+## 1.0.0
 
 * Initial release with placement-based ads APIs.
 * Added Google Mobile Ads support for banner, native, interstitial, rewarded,
