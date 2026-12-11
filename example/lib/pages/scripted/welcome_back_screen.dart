@@ -5,9 +5,10 @@ import '../../ads/demo_ads_controller.dart';
 
 /// Màn Welcome Back riêng của app, dùng khi `on_resume` có `custom_ui: true`
 /// (và `ad_type` khác `aoa`). Nút Continue hiện quảng cáo resume.
+/// `custom_ui: false` thì package dùng màn mặc định `AdWelcomeBackScreen`.
 ///
-/// Màn này không đặt native: `native_welcome_back` là native hiện sau inter
-/// của luồng resume (`inter_then_native`), base tự hiện từ config `on_resume`.
+/// Màn này không đặt native chân màn; muốn có thì đặt
+/// `CoreAdSlot(DemoAdKeys.nativeWelcomeBack)`.
 class DemoWelcomeBackScreen extends StatelessWidget {
   const DemoWelcomeBackScreen({
     required this.ads,

@@ -150,6 +150,20 @@ is a real example. What the host app must build around the package (screens,
 call sites, user flags, resume) is listed in
 [APP_INTEGRATION.md](APP_INTEGRATION.md).
 
+Declare the placement names (the keys of the web JSON) once in the app and pass
+those constants to every call; never type a key string at the call site. A
+mistyped key is treated as a missing placement and silently shows nothing.
+
+```dart
+/// Placement names from the web JSON, exactly as the web tool exports them.
+abstract final class AdKeys {
+  static const adsSplash = 'ads_splash';
+  static const nativeLanguage = 'native_language';
+  static const interMain = 'inter_main';
+  static const bannerHome = 'banner_home';
+}
+```
+
 ```dart
 final scenario = AdScript.selectScenario(
   remoteConfigJson,
@@ -170,16 +184,16 @@ await ads.applyRemoteJson(remoteConfigJson, scenario: scenario);
 await ads.initialize();
 
 // At a screen's inline ad location:
-CoreAdSlot(controller: ads, placementKey: 'banner_home');
+CoreAdSlot(controller: ads, placementKey: AdKeys.bannerHome);
 
 // Optional preload; disabled placements return an empty result map.
-await ads.preloadNative('native_language');
-await ads.preloadScenario('inter_main');
+await ads.preloadNative(AdKeys.nativeLanguage);
+await ads.preloadScenario(AdKeys.interMain);
 
 // At the app-defined moment for a full-screen placement:
 final result = await ads.showFullscreenAds(
   context,
-  'inter_main',
+  AdKeys.interMain,
   loading: const Center(child: CircularProgressIndicator()),
   preloadNextAd: true, // Default: load the following native while inter shows.
 );
@@ -297,21 +311,30 @@ directions) and `inter_gap_ignore`. All times are in milliseconds.
 
 ### Splash
 
-Call `showSplashAds(context, 'ads_splash', loading: ..., readyTimeout: ...)`
+Call `showSplashAds(context, AdKeys.adsSplash, loading: ..., readyTimeout: ...)`
 from the Splash screen. It runs the flow like `showFullscreenAds`.
 `splash_timeout_ms` belongs to the app's Splash screen, so the package does not
 apply it: the app reads `script.settings.splashTimeout` and passes it (or the
 time left on Splash) as `readyTimeout`; past it the call returns without an
 ad. When the placement is enabled but no ad was shown it calls
-`markSplashAdMissed()`. The first time the app then
-calls `showFullscreenAds` with a placement listed in `settings.splash_fallback`,
-the package shows one interstitial from that placement's `ad_ids.inter`
-instead of its normal flow, even if the placement has `enable: false`. The
-`step` counter is not used for this show, and it happens at most once per
-`markSplashAdMissed`. Gaps still apply. A placement whose `ad_type` has
-no interstitial (for example `native_as_inter`) cannot compensate: the
-fallback is dropped with a `[CORE_ADS][REMOTE_CONFIG_ERROR]` log and the
-placement runs its normal flow.
+`markSplashAdMissed()`. The first time the app then calls `showFullscreenAds`
+with a placement listed in `settings.splash_fallback`, the package shows one
+make-up flow there instead of the normal one, like the Android base:
+
+- an enabled placement runs its own `ad_type` (inter, inter then native, or
+  full-screen native) with its `fallback` and `template`;
+- a disabled placement (or one whose `ad_type` has neither an interstitial nor
+  a native) shows one plain interstitial from its `ad_ids.inter`; without
+  those IDs the make-up is dropped with a `[CORE_ADS][REMOTE_CONFIG_ERROR]`
+  log and the placement runs its normal flow;
+- `step` and every fullscreen gap are skipped for this show (it still starts
+  a new gap); it happens at most once per `markSplashAdMissed`.
+
+Pass `preloadSplashFallback: !setupCompleted` to `showSplashAds` (or
+`markSplashAdMissed(preload: true)`) when the user goes on to the first-run
+Language / Onboarding flow: the make-up ads of the first listed placement
+start loading right away. Returning users go straight to Home, where it is
+unclear which placement comes first, so nothing is preloaded for them.
 
 ### Showing ads
 
@@ -337,17 +360,75 @@ below skips **the whole flow** (no interstitial and no native), and
    flow when either is missing → `fallback_skipped`. With `show_available`
    (default) it shows whichever loaded.
 
-All gaps run from the moment the ad is closed. The full-screen native route
-opens only after its native ad has loaded, so a missing native never shows an
-empty page (`result.nativeLoadFailure`). When it closes it is recorded like
-an interstitial (`CoreAds.markFullscreenShown`). Gaps also survive
+All gaps run from the moment the ad is closed. The full-screen native lives on
+its own backdrop route, like the Android base's `NativeBreakActivity`. The
+backdrop opens with no transition as soon as the interstitial or App Open ad
+reports being shown, so it lies under the ad in the native's background
+colour: when the ad closes the user sees that background, not the previous
+screen, and the native is attached right away. The native is not rendered
+under the ad (a covered ad must not count an impression). If the native is
+still loading (after the ad, or for a native without interstitial such as
+Onboarding), the flow waits on the backdrop with the app's `loading` widget,
+and the native then replaces the loading on that same route: the previous
+screen never shows in between, whatever `onAdReady` does. Without a `loading`
+widget it waits on the previous screen (removing a backdrop already open), as
+the wait may have no limit. A native that never loads leaves no empty page: the
+backdrop is removed (`result.nativeLoadFailure`). Closing the native removes
+the backdrop with no transition (the default Welcome Back is removed in the
+same frame). The flow returns one frame later, once the native widget is gone
+and has cleared the placement's cache, so a `preloadScenario` or
+`preloadNative` called right after the call returns loads a fresh ad for the
+next time (`showOnboardingAds` does this itself for the next page, see below). When it closes
+it is recorded like an interstitial (`CoreAds.markFullscreenShown`). Gaps also survive
 `CoreAds.initialize` being called again in the same session (new remote
 config, audience switch). `result.adShown` tells whether the user saw any ad. Only one flow
 runs at a time (`fullscreen_flow_active`).
 
-The app-provided `loading` widget fills a temporary route while an ad of the
-flow is loading. It closes when the SDK reports the fullscreen ad is shown, or
-when loading fails. An already ready ad shows without it. When an ad is not
+The `loading` widget fills a temporary route while the
+interstitial or App Open ad of the flow is loading. `AdLoadingView` is the
+package's own: a spinner with "Loading ad" below it, on the theme background.
+Its text, like the package's "Welcome Back", "Continue" and "Next", follows the
+app's language (`MaterialApp.locale` /
+`supportedLocales`, not the device). The package reads it at build time; the
+app passes nothing. An app that declares no `supportedLocales` is English-only
+to Flutter, so the texts stay English. 67 languages are built in, covering the
+usual Android `values-*` folders: af, am, ar, az, be, bn, ca, ceb, cs, da, de,
+el, en (default), es, et, fa, fi, fil / tl, fr, ga, gl, gu, ha, hi, hr, hu,
+id / in, ig, it, ja, jv, kk, km, kn, ko, ml, mr, ms, my, ne, nl, no, pa, pl, ps,
+pt, ro, ru, sd, si, sk, sl, sr (Cyrillic), su, sv, ta, te, tg, th, tr, uk, ur,
+uz, vi, yo, Simplified zh and Traditional zh (`zh-Hant`, `zh-TW`, `zh-HK`). A
+regional locale (`es-US`, `fr-CA`, `pt-BR`, `bn-BD`, `zh-CN`) uses its
+language's text; any other language gets English. The texts live in
+`lib/src/core/l10n/ad_strings.dart`.
+
+For the app to open in the device's language (see the example's
+`example/lib/app/example_locales.dart`):
+- list it in `supportedLocales`, with `en` first (a language outside the list
+  falls back to English). Flutter 3.47 has no Material / Cupertino texts for
+  ceb, ha, ig, jv, sd, su, tg and yo (Cupertino also lacks ps): add English
+  fallback delegates, or the app fails with `No MaterialLocalizations found`
+  on such a device;
+- Android: the APK needs a `values-xx` resource for it (such as `app_name`).
+  Without one Android moves English to the front of the locale list it gives
+  Flutter, and the app shows English. AndroidX covers most languages; of the
+  list above it lacks ceb, ga, ha, ig, jv, ps, sd, su, tg and yo;
+- iOS: list it in `CFBundleLocalizations` in `Info.plist`, so it shows in the
+  app's own language setting in iOS Settings. An app with its own localization passes its text through `message`,
+which runs at build time, so the text follows a language change, even for the
+`loading` given once to `startResumeAds`:
+
+```dart
+// A top-level or static function keeps the widget const.
+String loadingAdText(BuildContext context) => S.of(context).loadingAd;
+
+loading: const AdLoadingView(message: loadingAdText),
+```
+
+Any other widget works too. Without a `loading` the flow waits on the current
+screen. It closes when the SDK
+reports the ad is shown, or when loading fails. While a full-screen native is
+loading the widget fills the native's backdrop instead (see above). An already
+ready ad shows without it. When an ad is not
 ready the flow loads it and waits; `readyTimeout` (default `Duration.zero` = no
 limit) makes the call return early, skipping that ad, while the ad keeps
 loading for the next call. It caps the total time the user looks at the
@@ -367,22 +448,44 @@ instead (`showFullscreenAds` throws for it): call it after leaving each
 Onboarding page except the last, with the page just finished (from 1). The
 package does not count pages itself: the native page appears whenever `page` is
 listed in `pages`, including when the user swipes back and passes that page
-again. Its close button follows `settings.onboarding_full_close_button`.
+again. Preloading: the app calls `preloadNative(key)` once when Onboarding
+opens, for the first page in `pages`. After that the package takes over: once a
+call for a page in `pages` returns (the native shown and gone, or not shown),
+it preloads the native for the next page in `pages`, if there is one and the
+placement is on. An extra `preloadScenario` / `preloadNative` from the app
+right after the call joins that same load. Its close button follows
+`settings.onboarding_full_close_button`. The text button reads "Next" in the
+app's language (see `AdLoadingView` below); an
+app with its own localization passes `nextLabel: (context) =>
+S.of(context).next`. A long word shrinks to fit the button.
 
 ### Resume
 
 ```dart
-ads.startResumeAds(
-  navigatorKey: appNavigatorKey, // the MaterialApp's navigatorKey
-  loading: const AdLoadingView(),
-  readyTimeout: const Duration(seconds: 5), // the default
-  // Used only when on_resume has custom_ui: true and ad_type is not aoa.
-  welcomeBack: (context, request) =>
-      MyWelcomeBack(onContinue: request.onContinue),
-);
+// Only once the first-run flow (Language / Onboarding) is done.
+if (setupCompleted) {
+  ads.startResumeAds(
+    navigatorKey: appNavigatorKey, // the MaterialApp's navigatorKey
+    loading: const AdLoadingView(),
+    readyTimeout: const Duration(seconds: 5), // the default
+    // Texts, images and text styles of the default Welcome Back screen;
+    // without texts it uses the package's own, in the app's language.
+    welcomeBackStyle: AdWelcomeBackStyle(
+      title: (context) => S.of(context).welcomeBack,
+      continueLabel: (context) => S.of(context).continueLabel,
+    ),
+    // Used only when on_resume has custom_ui: true and ad_type is not aoa.
+    welcomeBack: (context, request) =>
+        MyWelcomeBack(onContinue: request.onContinue),
+  );
+}
 // Before opening share, an image picker, IAP or a system permission dialog:
 ads.skipNextResume();
 ```
+
+The package does not know the app's first-run flow, so the app calls
+`startResumeAds` only after it (`setupCompleted`), like the Android base;
+otherwise returning to the app in the middle of Onboarding shows a resume ad.
 
 `startResumeAds` listens to AdMob's foreground/background events and runs the
 `type: resume` placement (`script.resumeKey`) each time the app returns from
@@ -398,14 +501,72 @@ The Welcome Back screen depends on the config:
 | `on_resume` | Before the ad |
 |---|---|
 | `ad_type: aoa` | nothing, the App Open ad shows directly |
-| `custom_ui: true` | the app's screen from `welcomeBack`; `request.onContinue` shows the ad and closes it |
-| `custom_ui: false` | the package's default screen; not built yet, so the ad shows directly |
+| `custom_ui: true` and `welcomeBack` given | the app's screen from `welcomeBack`; `request.onContinue` shows the ad and closes it |
+| `custom_ui: false` (or no `welcomeBack`) | the package's `AdWelcomeBackScreen` (below) |
 
-When the ad is not loaded yet, the `loading` screen covers the app for at
-most `readyTimeout` (default 5 seconds, also after Continue on the Welcome
-Back screen). Past it the loading screen closes and the user goes on without
-an ad; the load is not cancelled, so the ad waits (it never pops up on its
-own) and the next return shows it right away.
+Either screen opens and closes with no page transition, like the loading screen
+and the native backdrop, so two screens never overlap half transparent.
+
+`AdWelcomeBackScreen` follows the WaveZ design in light and dark
+(`Theme.of(context).brightness`) and the Android base:
+
+- a fixed 531 dp header (`AdWelcomeBackScreen.headerHeight`, from the
+  412 × 531 design): a picture under the status bar with the "Welcome Back"
+  title and the Continue button over its bottom, on a gradient. The
+  `native_welcome_back` native sits at the bottom of the screen (none when it
+  is off or fails), at most 60% of the screen height; spare room stays empty
+  between the header and the native;
+- when the space above the native is under 531 dp (small phone, landscape)
+  the header scrolls while the native stays at the bottom. It opens scrolled
+  to its end, so the title and Continue show at once and the top of the
+  picture is hidden until the user drags down. Continue is 48 tall and grows
+  with large text. The
+  example's debug build has device_preview chips on the overview: "Welcome
+  Back · sáng" / "Welcome Back · tối" (switch the simulated light / dark mode
+  and open the screen at once, while the theme is still changing; they turn
+  on Marketing user) and screen sizes (SE, SE landscape, 320×480, 200% text,
+  real device). Like a real resume, nothing opens until the gap since the
+  last ad (`*_gap_ms`) is over;
+- opening it loads that native and the ads behind Continue; the button spins
+  while they load (at most 3 seconds), then, when there is a native, counts
+  down 3 seconds from the opening ("Continue (3)") before it can be pressed;
+- Continue (or Back) shows the `on_resume` ads by `ad_type` if they are loaded,
+  without waiting more or a loading screen, then closes the screen;
+- the title uses Fredoka 700 and the button Nunito 700. Both fonts ship with
+  the package (SIL OFL 1.1, `assets/fonts/`); the app declares nothing.
+  `AdWelcomeBackStyle` changes the texts, the pictures and the text styles;
+- "Welcome Back", "Continue" and "Continue (3)" come in the app's language
+  (like `AdLoadingView`). An app with its own localization passes functions
+  that read the text from the context: `title`, `continueLabel` and
+  `continueCountdownLabel` (which also gets the seconds). They run at build
+  time, so the texts follow a language change although `startResumeAds` is
+  called once. The title stays on one line as designed; a long one shrinks to
+  fit the width;
+- the bottom native uses the `template` of `native_welcome_back`; the WaveZ
+  design and the Android base use `Big1` (media on top, icon, title, stars and
+  body, a full-width install button below). A base template (no style of its
+  own) is coloured for the screen's light / dark mode as in the design: a white
+  card with a light grey border and a `#3375FA` button, or a black card with a
+  `#374151` border, light text and a `#225AE3` button. A template from
+  `templates` keeps its own colours. A native is drawn when it loads, so when
+  the app switches light / dark while the screen is open the package drops the
+  ad and loads a new one in the new colours (one more ad request). That also
+  covers a screen opened while the theme is still changing, e.g. right after
+  the user switches the phone's dark mode and returns to the app (MaterialApp
+  animates the theme, and its first half is still the old mode);
+- the slot height comes from the base template (`Big1`: 36% of the screen on
+  Android, 42% on iOS, at most 60%), so a style in `templates` with a fixed
+  `media_height_dp` / `cta_height_dp` can outgrow it and lose its bottom part.
+
+`native_welcome_back` is only the bottom native of that screen. The native
+shown after the interstitial of an `inter_then_native` `on_resume` uses
+`on_resume`'s own `ad_ids.native` and `template`.
+
+When an `aoa` ad (or the ad behind Continue on the app's own screen) is not
+loaded yet, the `loading` screen covers the app for at most `readyTimeout`
+(default 5 seconds). Past it the loading screen closes and the user goes on
+without an ad; the load is not cancelled, so the ad waits (it never pops up on
+its own) and the next return shows it right away.
 
 Apps with their own lifecycle handling can call `showResumeAds()` instead. The
 controller stops listening when disposed.
@@ -430,8 +591,24 @@ fullscreen flow or the Welcome Back screen is open, the switch happens right
 after it closes. `switchScenario(scenario)` does the same for an explicit
 scenario.
 
-The close button appears `wait_ms` milliseconds after the first native ad is
-rendered. A failed first load shows the close button immediately.
+A full-screen native counts `wait_ms` down in the top-right corner from the
+moment its first ad is rendered (2500 ms shows 3 for half a second, then 2 and
+1): the number sits in the middle and a progress ring around it fills smoothly
+over the whole wait. When the ring is full the close button appears in the same
+spot; `wait_ms: 0` shows the button
+right away, and a failed first load shows it immediately. From the moment the
+backdrop opens until the native closes the screen is locked to the ad's
+orientation: the orientation the
+interstitial before it was loaded in (the SDK shows interstitials that way), or
+the current one for a native without interstitial. On close the controller's
+`appOrientations` (default `[DeviceOrientation.portraitUp]`) are restored; pass
+the app's own list if it rotates, or `null` to leave orientation alone.
+
+An interstitial or App Open ad that reports being shown but does not cover the
+app within 5 seconds (a broken mediation adapter: the app stays resumed and no
+impression arrives) is given up with `fullscreen_not_covered`, so the flow and
+the fullscreen lock are released; the native that would follow it is
+skipped and its backdrop removed.
 
 ### Inline ads
 
@@ -459,11 +636,11 @@ ListenableBuilder(
   listenable: ads,
   builder: (context, _) {
     final top =
-        ads.resolve('banner_home').collapsiblePosition ==
+        ads.resolve(AdKeys.bannerHome).collapsiblePosition ==
         AdCollapsiblePosition.top;
     final slot = CoreAdSlot(
       controller: ads,
-      placementKey: 'banner_home',
+      placementKey: AdKeys.bannerHome,
       safeAreaTop: top,
       safeAreaBottom: !top,
     );
@@ -482,7 +659,9 @@ The slot takes its default native height from the selected factory. Pass
 `nativeHeight` or `collapsedNativeHeight` only when the screen needs an
 override. Native loading uses a template-shaped shimmer: compact icon and CTA
 for Tiny, icon and text for Small, media and CTA for Big, a full-height media
-area for Full, and separate expanded/compact shapes for Collap.
+area for Full, and separate expanded/compact shapes for Collap. A media layout
+given a short slot (a Big native in landscape) drops the media instead of
+overflowing: below 160 it uses the Small shape, below 120 the Tiny one.
 
 `refresh_ms` (banner placements) reloads the ad that many milliseconds after
 each render while its route is current and the app is resumed. A refreshed
@@ -517,6 +696,8 @@ CoreAds.updateFullscreenCooldown(cooldown);
 CoreAds.banner(placement);
 CoreAds.nativeAd(placement);
 CoreAds.showInterstitial(placement);
+CoreAds.showInterstitial(placement, ignoreCooldown: true);
+CoreAds.interstitialLoadedInLandscape(placement);
 CoreAds.showRewarded(placement: placement, onRewardEarned: () {});
 CoreAds.showRewardedInterstitial(placement: placement, onRewardEarned: () {});
 CoreAds.showAppOpen(placement);
@@ -745,7 +926,7 @@ that placement's ad instead.
 ```dart
 CoreAdSlot(
   controller: ads,
-  placementKey: 'banner_home',
+  placementKey: AdKeys.bannerHome,
   expanded: isNativeExpanded,
   onCollapsed: () {
     setState(() {
@@ -970,6 +1151,8 @@ Every operation returns `AdResult<void>`. Important failure codes:
 - `no_fill`: the ad network returned no fill.
 - `expired`: the loaded ad was kept past its expiry (app open 60 minutes;
   interstitial, rewarded and rewarded interstitial 1 hour) and was released.
+- `fullscreen_not_covered`: an interstitial or App Open ad was shown but did
+  not cover the app within 5 seconds (broken adapter); the ad was released.
 - `unknown`: an unexpected SDK or platform error occurred.
 
 ## Clear And Dispose

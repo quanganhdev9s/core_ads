@@ -147,6 +147,29 @@ Lần tải mới (refresh, clear) tính hạn lại từ đầu.
 App open: hết hạn khi show thì trả failure `expired`; `handleAppResume` gặp ad
 hết hạn thì tải lại.
 
+### Tải Sẵn Theo Luồng Của `AdScenarioController`
+
+- Bù Splash (`splash_fallback`): `markSplashAdMissed(preload: true)` (hoặc
+  `showSplashAds(..., preloadSplashFallback: true)`) tải ngay mọi bước của plan
+  bù ở placement đầu danh sách (inter và / hoặc native theo `ad_type`, hoặc 1
+  inter thường khi placement tắt). App truyền `true` khi user đi luồng lần đầu
+  (chưa `setupCompleted`).
+- Màn Welcome Back mặc định: mở màn mới tải native chân màn
+  (`native_welcome_back.native`) và mọi bước của `on_resume`; không tải lúc app
+  xuống nền. Native sau inter của `on_resume` (`<resume>.native_inter`) là
+  placement riêng, dùng `ad_ids.native` của chính `on_resume`, nên không tranh
+  ad với native chân màn. Native chân màn `clearOnDispose: true`: đóng màn thì bỏ
+  ad, lần sau tải mới.
+- Nút Continue của màn mặc định chỉ dùng ad đã tải xong (không chờ thêm); lượt
+  tải chưa xong vẫn chạy tiếp cho lần sau.
+- Native full Onboarding (`type: onboarding`): lần đầu app gọi
+  `preloadNative(key)` lúc vào Onboarding. Sau đó `showOnboardingAds` ở 1 trang
+  trong `pages` trả kết quả thì package tự tải sẵn cho trang sau trong `pages`
+  (nếu còn trang sau và placement bật). Luồng chỉ trả kết quả khi native cũ đã
+  gỡ hẳn: native dọn cache của placement lúc bị huỷ (`clearOnDispose`), tải
+  sớm hơn thì `NativeManager` thấy ad cũ còn `ready` nên bỏ qua lệnh tải, rồi
+  ad cũ bị dọn. Lệnh tải trùng trong lúc đang tải dùng chung lượt tải.
+
 ## Waterfall
 
 Một placement có thể dùng single ad unit id:
@@ -310,7 +333,13 @@ ad instance không thể mount ở nhiều vị trí trong widget tree.
 ### Interstitial
 
 - Load success cache `InterstitialAd` vào `_interstitialAds[placement]`.
+- Load success ghi lại màn hình đang ngang hay dọc
+  (`InterstitialManager.loadedInLandscape`, `CoreAds.interstitialLoadedInLandscape`):
+  SDK hiện inter theo chiều lúc tải, native toàn màn sau inter khoá theo chiều
+  này.
 - Show success dispose/remove ad trong service callback.
+- Gọi show mà 5 giây không phủ màn (`fullscreen_not_covered`, cả App Open):
+  service dispose/remove ad, lần sau tải mới.
 - Sau show, manager status về `idle`.
 - Nếu `preloadAfterShow` true, manager load lại để tạo cache mới.
 

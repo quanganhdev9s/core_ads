@@ -181,6 +181,73 @@ void main() {
     }
   });
 
+  testWidgets('media layouts in a short slot (landscape) drop the media '
+      'instead of overflowing', (tester) async {
+    for (final factoryId in [
+      'Big1',
+      'Big4',
+      'Full1',
+      'Collap1Expanded',
+      'Card1',
+    ]) {
+      for (final height in [100.0, 120.0, 135.0, 159.0, 160.0, 200.0]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Align(
+                alignment: Alignment.topCenter,
+                child: NativeAdShimmer(
+                  factoryId: factoryId,
+                  width: 667,
+                  height: height,
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(tester.takeException(), isNull, reason: '$factoryId $height');
+      }
+    }
+  });
+
+  testWidgets('shimmer takes the card colors of the native style', (
+    tester,
+  ) async {
+    BoxDecoration decoration() =>
+        tester
+                .widget<DecoratedBox>(
+                  find
+                      .descendant(
+                        of: find.byType(NativeAdShimmer),
+                        matching: find.byType(DecoratedBox),
+                      )
+                      .first,
+                )
+                .decoration
+            as BoxDecoration;
+
+    Future<void> pump(NativeAdStyle? style) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: NativeAdShimmer(factoryId: 'Big1', height: 300, style: style),
+        ),
+      ),
+    );
+
+    await pump(null);
+    expect(decoration().color, Colors.white);
+    expect((decoration().border! as Border).top.color, const Color(0xFFEBEBEB));
+
+    await pump(
+      NativeAdStyle.fromJson(const {
+        NativeAdStyleKeys.cardBackground: '#000000',
+        NativeAdStyleKeys.cardStroke: '#374151',
+      }),
+    );
+    expect(decoration().color, const Color(0xFF000000));
+    expect((decoration().border! as Border).top.color, const Color(0xFF374151));
+  });
+
   test('collapse factories resolve to their matching compact layouts', () {
     expect(
       NativeAdTemplate.forFactory('Collap1Expanded').collapsedFactoryId,

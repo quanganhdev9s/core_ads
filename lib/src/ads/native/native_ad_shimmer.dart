@@ -1,36 +1,52 @@
 import 'package:flutter/material.dart';
 import 'package:shimmer/shimmer.dart';
 
+import 'native_ad_style.dart';
 import 'native_ad_template.dart';
 
 /// A loading layout shaped like the selected native factory.
+///
+/// [style]: màu nền và viền thẻ (`card_bg`, `card_stroke`) của style native,
+/// để khung chờ cùng màu với thẻ sẽ hiện; nền tối thì khối chờ cũng tối.
 class NativeAdShimmer extends StatelessWidget {
   const NativeAdShimmer({
     required this.factoryId,
     required this.height,
     super.key,
     this.width = double.infinity,
+    this.style,
   });
 
   final String? factoryId;
   final double width;
   final double height;
+  final NativeAdStyle? style;
 
   @override
   Widget build(BuildContext context) {
     final template = NativeAdTemplate.forFactory(factoryId);
-    final dark = template.dark;
+    final card = style?.color(NativeAdStyleKeys.cardBackground);
+    final dark = card == null
+        ? template.dark
+        : ThemeData.estimateBrightnessForColor(card) == Brightness.dark;
     final fullScreen = template.skeletonKind == NativeAdSkeletonKind.full;
     final base = dark ? const Color(0xFF343434) : const Color(0xFFE7E9EC);
     final highlight = dark ? const Color(0xFF505050) : const Color(0xFFF8F9FA);
-    final background = dark ? const Color(0xFF1B1B1B) : Colors.white;
-    final outline = dark ? Colors.transparent : const Color(0xFFEBEBEB);
+    final background = card ?? (dark ? const Color(0xFF1B1B1B) : Colors.white);
+    final outline =
+        style?.color(NativeAdStyleKeys.cardStroke) ??
+        (dark ? Colors.transparent : const Color(0xFFEBEBEB));
     final compactHeight = height < 100;
+    final kind = template.skeletonKind;
     final layout = height < 56
         ? null
         : compactHeight
         ? NativeAdSkeletonKind.tiny
-        : template.skeletonKind;
+        : height < _mediaMinHeight && _withMedia.contains(kind)
+        ? (height < _smallMinHeight
+              ? NativeAdSkeletonKind.tiny
+              : NativeAdSkeletonKind.small)
+        : kind;
 
     return Semantics(
       label: 'Loading native ad',
@@ -70,6 +86,20 @@ class NativeAdShimmer extends StatelessWidget {
       ),
     );
   }
+
+  /// Bố cục có ô media (thêm hàng thông tin, nút, lề) cần chừng này; ô thấp
+  /// hơn (vd native Big khi xoay ngang) bỏ media để không tràn: dùng bố cục
+  /// small (hàng thông tin + nút, cần [_smallMinHeight]), thấp nữa thì tiny.
+  static const _mediaMinHeight = 160.0;
+  static const _smallMinHeight = 120.0;
+
+  static const _withMedia = {
+    NativeAdSkeletonKind.big,
+    NativeAdSkeletonKind.bigButtonFirst,
+    NativeAdSkeletonKind.full,
+    NativeAdSkeletonKind.collapsible,
+    NativeAdSkeletonKind.card,
+  };
 
   Widget _layout(NativeAdSkeletonKind kind, Color color) => switch (kind) {
     NativeAdSkeletonKind.tiny => _tiny(color, circularButton: false),

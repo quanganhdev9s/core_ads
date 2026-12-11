@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tên app. Bản sao trong values-xx (cùng chữ) để APK có tài nguyên cho các
+         ngôn ngữ AndroidX chưa dịch: thiếu thì Android đưa tiếng Anh lên đầu danh
+         sách ngôn ngữ gửi cho Flutter, app không vào được ngôn ngữ đó. -->
+    <string name="app_name">core_ads_example</string>
+</resources>

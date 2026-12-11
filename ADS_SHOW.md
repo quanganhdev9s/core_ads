@@ -103,6 +103,8 @@ Ung dung goi:
 
 ```dart
 await CoreAds.showInterstitial(placement);
+// Lan bu Splash: bo qua cooldown cho rieng lan nay.
+await CoreAds.showInterstitial(placement, ignoreCooldown: true);
 ```
 
 Luong hien tai:
@@ -110,15 +112,36 @@ Luong hien tai:
 1. `CoreAds` kiem tra repository da initialize chua.
 2. Repository kiem tra `placement.type == AdType.interstitial`.
 3. `InterstitialManager` kiem tra status `ready`.
-4. Manager kiem tra fullscreen cooldown.
+4. Manager kiem tra fullscreen cooldown (bo qua khi `ignoreCooldown`).
 5. Manager acquire fullscreen lock.
-6. Service show ad da cache.
+6. Service show ad da cache, bat `FullscreenCoverWatch` (5 giay).
 7. Service emit callbacks theo SDK lifecycle.
 8. Manager release fullscreen lock.
-9. Neu show success, manager mark shown va consume cache.
+9. Neu show success, manager mark shown va consume cache (ke ca lan
+   `ignoreCooldown`: lan do van lam moc cooldown cho lan sau).
 10. Neu `preloadAfterShow == true`, manager load lai trong background.
 
 Sau show success, ad interstitial cu khong con reusable.
+
+### Quang cao bao hien ma khong phu man (5 giay)
+
+Adapter mediation loi co the nhan lenh show (thuong con bao
+`onAdShowedFullScreenContent`) ma khong co gi phu len app, va khong bao gio bao
+dong. Khong xu ly thi luong toan man (`_flowActive`) va fullscreen lock bi giu
+mai. Interstitial va App Open dung `FullscreenCoverWatch` (nhu
+`SHOW_TIMEOUT_MS` cua base Android):
+
+- coi la da phu khi app roi `resumed` (man quang cao che man Flutter lam app
+  sang inactive / paused) hoac SDK bao impression;
+- sau 5 giay chua phu: dispose ad, xoa khoi cache, emit failed va tra
+  `fullscreen_not_covered`; callback den muon cua ad do bi bo qua;
+- luong cua `AdScenarioController` bo luon native theo sau;
+- luc goi show ma app khong o `resumed` (dang o nen) thi khong can thiep.
+
+Rewarded / rewarded interstitial khong dung co che nay de khong lam mat thuong.
+Chua kiem tren may iOS that viec lifecycle doi khi inter phu man (Android da
+dung qua onPause cua Activity; iOS dua vao FlutterViewController bi che);
+impression la duong du phong.
 
 ## Show Rewarded
 
@@ -178,6 +201,7 @@ await CoreAds.showAppOpen(placement);
 - neu cached app open da het han: set status `failed` va tra failure `expired`.
 - neu cooldown chua het: tra cooldown failure tu `FullscreenAdController`.
 - neu fullscreen ad khac dang show: tra failure `fullscreen_ad_showing`.
+- bao hien ma 5 giay khong phu man: `fullscreen_not_covered` (nhu interstitial).
 
 Mac dinh app open cache het han sau 60 phut.
 
@@ -260,6 +284,10 @@ CoreAds.updateFullscreenCooldown(
 
 Cooldown chi duoc mark sau show success.
 
+`ignoreCooldown: true` (chi interstitial) bo qua check cooldown cho 1 lan show;
+lan show van duoc mark. `AdScenarioController` dung no cho lan bu Splash
+(`splash_fallback`), cung luc bo qua gap gate cua luong.
+
 ## Status Sau Khi Show
 
 Sau show success:
@@ -312,6 +340,8 @@ thuc te. Khong phai moi ad/show deu bat buoc co du tat ca event.
 - `already_showing`: app open dang show.
 - `expired`: ad da tai qua han dung (app open 60 phut; inter, rewarded,
   rewarded interstitial 1 gio). Ad cu da duoc giai phong; goi load de lay ad moi.
+- `fullscreen_not_covered`: interstitial / App Open goi show xong 5 giay ma
+  khong phu man (adapter loi). Ad da duoc giai phong.
 - `unknown`: SDK throw hoac loi show khong map duoc.
 
 ## Nguyen Tac Khi Sua Show Logic

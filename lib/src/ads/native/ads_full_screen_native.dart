@@ -2,22 +2,23 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../app_ads.dart';
 import '../../core/enums/ad_type.dart';
+import '../../core/l10n/ad_strings.dart';
 import '../../core/results/ad_failure.dart';
 import '../../script/ad_scenario_coordinator.dart';
 import 'ads_native.dart';
-import 'native_ad_template.dart';
+import 'full_screen_native_backdrop.dart';
 import 'native_ad_type.dart';
 import 'native_ad_close_button.dart';
-import 'native_ad_style.dart';
 
 /// Hiển thị native ad toàn màn hình của một bước trong kịch bản ads.
 ///
-/// [AdsNative] tải ad; khi ad thật sự xuất hiện, `waitTime` bắt đầu đếm để
-/// hiện nút đóng. Mỗi lần ad mới xuất hiện, `refreshRate` bắt đầu đếm để tải
+/// [AdsNative] tải ad; khi ad thật sự xuất hiện, `waitTime` (`wait_ms`) bắt
+/// đầu đếm ngược ở góc trên phải (5000 → 5, 4, 3, 2, 1, như base Android; số
+/// ở giữa, viền là vòng tiến trình chạy theo thời gian chờ), hết giờ mới hiện
+/// nút đóng; `waitTime` bằng 0 thì hiện nút ngay. Mỗi lần ad mới xuất hiện, `refreshRate` bắt đầu đếm để tải
 /// lại trong lúc màn hình còn mở. Native phủ vùng Safe Area, nút đóng nằm đè
 /// lên ad và nền màn hình cùng màu với template Full đang dùng. App quyết định
 /// điều hướng qua [onClose].
@@ -30,6 +31,7 @@ class AdsFullScreenNative extends StatefulWidget {
     this.error,
     this.closeButton,
     this.textCloseButton,
+    this.nextLabel,
     this.onVisible,
     this.onFailed,
   });
@@ -40,6 +42,10 @@ class AdsFullScreenNative extends StatefulWidget {
   final Widget? error;
   final Widget? closeButton;
   final bool? textCloseButton;
+
+  /// Chữ của nút đóng dạng chữ ([textCloseButton]); null = "Next" có sẵn của
+  /// package theo ngôn ngữ app.
+  final AdTextBuilder? nextLabel;
   final VoidCallback? onVisible;
   final void Function(AdFailure failure)? onFailed;
 
@@ -53,6 +59,9 @@ class _AdsFullScreenNativeState extends State<AdsFullScreenNative>
   Timer? _refreshTimer;
   bool _firstAdAppeared = false;
   bool _showClose = false;
+
+  /// Số giây đếm ngược đang hiện trước khi có nút đóng; null = không đếm.
+  int? _secondsLeft;
   bool _appResumed = true;
   DateTime? _firstVisibleAt;
   DateTime? _lastVisibleAt;
@@ -75,6 +84,7 @@ class _AdsFullScreenNativeState extends State<AdsFullScreenNative>
       _refreshTimer?.cancel();
       _firstAdAppeared = false;
       _showClose = false;
+      _secondsLeft = null;
       _firstVisibleAt = null;
       _lastVisibleAt = null;
     } else if (oldWidget.step.waitTime != widget.step.waitTime ||
@@ -107,7 +117,6 @@ class _AdsFullScreenNativeState extends State<AdsFullScreenNative>
   @override
   Widget build(BuildContext context) {
     final factoryId = widget.step.placement.nativeFactoryId;
-    final dark = NativeAdTemplate.forFactory(factoryId).dark;
     final textClose =
         widget.textCloseButton ??
         switch (defaultTargetPlatform) {
@@ -115,70 +124,50 @@ class _AdsFullScreenNativeState extends State<AdsFullScreenNative>
           TargetPlatform.iOS => factoryId == NativeAdType.full3.factoryId,
           _ => false,
         };
-    final backgroundColor =
-        _cardBackgroundColor() ??
-        (dark ? const Color(0xFF1B1B1B) : const Color(0xFFFFFFFF));
-    final darkBackground =
-        ThemeData.estimateBrightnessForColor(backgroundColor) ==
-        Brightness.dark;
-    final overlayStyle =
-        (darkBackground
-                ? SystemUiOverlayStyle.light
-                : SystemUiOverlayStyle.dark)
-            .copyWith(
-              statusBarColor: backgroundColor,
-              systemNavigationBarColor: backgroundColor,
-              systemNavigationBarIconBrightness: darkBackground
-                  ? Brightness.light
-                  : Brightness.dark,
-            );
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: overlayStyle,
-      child: ColoredBox(
-        color: backgroundColor,
-        child: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, constraints) => Stack(
-              fit: StackFit.expand,
-              children: [
-                AdsNative(
-                  placement: widget.step.placement,
-                  width: constraints.maxWidth,
-                  height: constraints.maxHeight,
-                  loading: widget.loading,
-                  error: widget.error,
-                  clearOnDispose: true,
-                  onVisible: _onNativeVisible,
-                  onFailed: _onNativeFailed,
-                ),
-                if (_showClose)
-                  Positioned(
-                    top: 0,
-                    right: textClose ? 12 : 0,
-                    child: NativeAdCloseButton(
-                      onPressed: widget.onClose,
-                      textButton: textClose,
-                      child: widget.closeButton,
-                    ),
+    return FullScreenNativeBackdrop(
+      placement: widget.step.placement,
+      child: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) => Stack(
+            fit: StackFit.expand,
+            children: [
+              AdsNative(
+                placement: widget.step.placement,
+                width: constraints.maxWidth,
+                height: constraints.maxHeight,
+                loading: widget.loading,
+                error: widget.error,
+                clearOnDispose: true,
+                onVisible: _onNativeVisible,
+                onFailed: _onNativeFailed,
+              ),
+              if (_showClose)
+                Positioned(
+                  top: 0,
+                  right: textClose ? 12 : 0,
+                  child: NativeAdCloseButton(
+                    onPressed: widget.onClose,
+                    textButton: textClose,
+                    label: widget.nextLabel,
+                    child: widget.closeButton,
                   ),
-              ],
-            ),
+                )
+              else if (_secondsLeft case final seconds?)
+                Positioned(
+                  top: 0,
+                  right: textClose ? 12 : 0,
+                  child: NativeAdCountdown(
+                    seconds: seconds,
+                    total: widget.step.waitTime,
+                    startedAt: _firstVisibleAt,
+                    textButton: textClose,
+                  ),
+                ),
+            ],
           ),
         ),
       ),
     );
-  }
-
-  Color? _cardBackgroundColor() {
-    final value = widget
-        .step
-        .placement
-        .nativeStyle
-        ?.values[NativeAdStyleKeys.cardBackground];
-    if (value is! String) return null;
-    final hex = value.substring(1);
-    final color = int.parse(hex, radix: 16);
-    return Color(hex.length == 6 ? 0xFF000000 | color : color);
   }
 
   void _onNativeVisible() {
@@ -197,22 +186,40 @@ class _AdsFullScreenNativeState extends State<AdsFullScreenNative>
   void _onNativeFailed(AdFailure failure) {
     _refreshTimer?.cancel();
     if (!_firstAdAppeared && !_showClose) {
-      setState(() => _showClose = true);
+      _closeTimer?.cancel();
+      setState(() {
+        _secondsLeft = null;
+        _showClose = true;
+      });
     }
     widget.onFailed?.call(failure);
   }
 
+  /// Đếm ngược `waitTime` tính từ lúc ad hiện lần đầu: hiện số giây còn lại
+  /// (làm tròn lên), đổi số mỗi khi qua một mốc giây, hết giờ thì hiện nút
+  /// đóng. 2500 ms → 3 (0,5 s), 2, 1. Lịch tính một lần lúc bắt đầu; các nhịp
+  /// sau chỉ dựa vào hẹn giờ.
   void _startCloseTimer() {
+    _closeTimer?.cancel();
     final delay = widget.step.waitTime;
     final elapsed = DateTime.now().difference(_firstVisibleAt!);
     final remaining = delay == null ? Duration.zero : delay - elapsed;
+    _countdown(remaining);
+  }
+
+  void _countdown(Duration remaining) {
+    if (!mounted) return;
     if (remaining <= Duration.zero) {
-      setState(() => _showClose = true);
+      setState(() {
+        _secondsLeft = null;
+        _showClose = true;
+      });
       return;
     }
-    _closeTimer = Timer(remaining, () {
-      if (mounted) setState(() => _showClose = true);
-    });
+    final seconds = (remaining.inMilliseconds + 999) ~/ 1000;
+    setState(() => _secondsLeft = seconds);
+    final hold = remaining - Duration(seconds: seconds - 1);
+    _closeTimer = Timer(hold, () => _countdown(remaining - hold));
   }
 
   void _startRefreshTimer() {

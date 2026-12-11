@@ -103,16 +103,23 @@ class CoreAds {
 
   /// Shows an interstitial ad for [placement] if one is ready.
   /// [onShown] runs for this show when the SDK confirms the ad is visible.
+  /// [ignoreCooldown] skips the fullscreen gaps for this show only (the
+  /// splash fallback does); the show still counts toward later gaps.
   static Future<AdResult<void>> showInterstitial(
     AdPlacement placement, {
     void Function()? onShown,
+    bool ignoreCooldown = false,
   }) {
     final repository = _repository;
     if (repository == null) {
       return Future.value(const AdResult.failure(AdFailure.notReady()));
     }
 
-    return repository.showInterstitial(placement, onShown: onShown);
+    return repository.showInterstitial(
+      placement,
+      onShown: onShown,
+      ignoreCooldown: ignoreCooldown,
+    );
   }
 
   /// Shows a rewarded ad for [placement] if one is ready.
@@ -211,6 +218,16 @@ class CoreAds {
   static bool canShow(AdPlacement placement) {
     return _repository?.canShow(placement) ?? false;
   }
+
+  /// Inter đang chờ của [placement] được tải lúc màn hình nằm ngang hay không;
+  /// null khi chưa có inter hoặc không biết. SDK hiện inter theo chiều lúc
+  /// tải, nên native toàn màn sau inter khoá theo chiều này.
+  static bool? interstitialLoadedInLandscape(AdPlacement placement) =>
+      switch (_repository) {
+        AdsRepositoryImpl(:final interstitialLoadedInLandscape) =>
+          interstitialLoadedInLandscape(placement),
+        _ => null,
+      };
 
   /// Updates fullscreen ad cooldown rules after initialization.
   static void updateFullscreenCooldown(FullscreenAdCooldownConfig cooldown) {

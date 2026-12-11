@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show PlatformDispatcher;
 
 import '../../core/cache/ad_expiry.dart';
 import '../../core/config/ad_placement.dart';
@@ -21,7 +22,9 @@ class InterstitialManager implements AdManager {
     required this.preloadAfterShow,
     Duration expiration = AdExpiry.defaultTtl,
     DateTime Function()? now,
-  }) : _expiry = AdExpiry(ttl: expiration, now: now);
+    bool? Function()? screenIsLandscape,
+  }) : _expiry = AdExpiry(ttl: expiration, now: now),
+       _screenIsLandscape = screenIsLandscape ?? _implicitViewIsLandscape;
 
   final AdsService service;
   final ConsentManager consentManager;
@@ -30,6 +33,20 @@ class InterstitialManager implements AdManager {
   final bool preloadAfterShow;
 
   final AdExpiry _expiry;
+  final bool? Function() _screenIsLandscape;
+  bool? _loadedInLandscape;
+
+  /// Màn hình nằm ngang lúc ad đang chờ được tải xong; null khi chưa có ad
+  /// hoặc không biết. SDK hiện inter theo chiều lúc tải, bất kể màn bên dưới,
+  /// nên native toàn màn sau inter khoá theo chiều này.
+  bool? get loadedInLandscape =>
+      _status == AdLoadStatus.ready ? _loadedInLandscape : null;
+
+  static bool? _implicitViewIsLandscape() {
+    final size = PlatformDispatcher.instance.implicitView?.physicalSize;
+    if (size == null || size.isEmpty) return null;
+    return size.width > size.height;
+  }
 
   AdLoadStatus _status = AdLoadStatus.idle;
   Future<AdResult<void>>? _loadFuture;
@@ -87,6 +104,7 @@ class InterstitialManager implements AdManager {
     _status = result.isSuccess ? AdLoadStatus.ready : AdLoadStatus.failed;
     if (result.isSuccess) {
       _expiry.markLoaded();
+      _loadedInLandscape = _screenIsLandscape();
     } else {
       _expiry.reset();
     }
@@ -102,7 +120,10 @@ class InterstitialManager implements AdManager {
   }
 
   /// Shows the preloaded interstitial ad.
-  Future<AdResult<void>> show({void Function()? onShown}) async {
+  Future<AdResult<void>> show({
+    void Function()? onShown,
+    bool ignoreCooldown = false,
+  }) async {
     if (_status != AdLoadStatus.ready) {
       return const AdResult.failure(AdFailure.notReady());
     }
@@ -114,9 +135,11 @@ class InterstitialManager implements AdManager {
       );
     }
 
-    final cooldownResult = fullscreenAdController.canShow(placement);
-    if (cooldownResult.isFailure) {
-      return cooldownResult;
+    if (!ignoreCooldown) {
+      final cooldownResult = fullscreenAdController.canShow(placement);
+      if (cooldownResult.isFailure) {
+        return cooldownResult;
+      }
     }
 
     final lockResult = fullscreenAdController.tryAcquire(placement);

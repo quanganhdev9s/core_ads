@@ -14,13 +14,19 @@ abstract final class DemoAdKeys {
 
   // Intro.
   /// Native ở cuối trang Onboarding [page] (đếm từ 1), mỗi trang 1 placement.
-  static String nativeOnboarding(int page) => 'native_onboarding_$page';
+  static String nativeOnboarding(int page) => '$_nativeOnboardingPrefix$page';
+
+  /// [key] là native cuối một trang Onboarding ([nativeOnboarding]).
+  static bool isNativeOnboarding(String key) =>
+      key.startsWith(_nativeOnboardingPrefix);
+  static const _nativeOnboardingPrefix = 'native_onboarding_';
   static const nativeFullOnboarding = 'native_full_onboarding';
   static const interOnboarding = 'inter_onboarding';
   static const nativeHomeFeed = 'native_home_feed';
 
   // Home và Get Start.
   static const nativeWelcomeBack = 'native_welcome_back';
+  static const interTestOrientation = 'inter_test_orientation';
   static const nativeGetStart = 'native_get_start';
   static const nativeGetStart2 = 'native_get_start_2';
   static const interStart = 'inter_start';

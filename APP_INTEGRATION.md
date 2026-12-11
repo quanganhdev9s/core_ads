@@ -19,7 +19,7 @@ cách… mà luôn gọi base. Placement tắt thì base tự không hiện gì.
 | Luồng toàn màn hình theo `ad_type` | `showFullscreenAds`, `showSplashAds` | Gọi ở đâu / khi nào, điều hướng sau khi xong |
 | Ad trong màn hình | `CoreAdSlot` tự chọn banner / native / collapsible, ẩn khi tắt | Đặt slot ở đâu, kích thước, chọn template theo màn |
 | Template + style | Native factory Android / iOS | Không |
-| Resume | Bắt quay lại app, bỏ lần mở đầu, chạy quảng cáo | Màn Welcome Back riêng (`custom_ui: true`), báo các lần rời app có chủ đích |
+| Resume | Bắt quay lại app, bỏ lần mở đầu, màn Welcome Back mặc định, chạy quảng cáo | Chỉ bật sau `setupCompleted`; màn Welcome Back riêng nếu `custom_ui: true`; báo các lần rời app có chủ đích |
 | UI Splash / Language / Onboarding | Chỉ parse setting | Dựng UI theo setting |
 | `collapsible_position` | Gửi hướng neo cho AdMob (`banner_collapsible`); căn native thu gọn về mép trên / dưới (`native_as_banner_collap`) | Kiểm config để đặt slot ở đầu / chân màn hình |
 
@@ -57,6 +57,37 @@ final ads = AdScenarioController(
 await ads.initialize();
 ```
 
+4. Khai báo tên placement (key trong JSON của web) thành hằng số ở **một chỗ**
+   trong app, đúng tên web xuất. Mọi lời gọi base (`CoreAdSlot`,
+   `showFullscreenAds`, `showOnboardingAds`, `preloadNative`, `resolve`…)
+   dùng hằng số này, không gõ chuỗi tại chỗ gọi: gõ sai tên thì base coi như
+   placement không có và không hiện gì, rất khó thấy.
+
+```dart
+/// Tên placement trong JSON quảng cáo của web; giữ đúng tên web xuất.
+abstract final class AdKeys {
+  static const nativeSplash = 'native_splash';
+  static const adsSplash = 'ads_splash';
+  static const nativeLanguage = 'native_language';
+  static const nativeLanguage2 = 'native_language_2';
+  static const nativeLanguageSmall = 'native_language_small';
+  static const interLanguage = 'inter_language';
+
+  /// Native cuối trang Onboarding [page] (đếm từ 1), mỗi trang 1 placement.
+  static String nativeOnboarding(int page) => 'native_onboarding_$page';
+  static const nativeFullOnboarding = 'native_full_onboarding';
+  static const interAfterOnboarding = 'inter_after_onboarding';
+
+  static const interMain = 'inter_main';
+  static const bannerHome = 'banner_home';
+  static const nativeInapp = 'native_inapp';
+  static const rewardUnlock = 'reward_unlock';
+  static const nativeWelcomeBack = 'native_welcome_back';
+}
+```
+
+   Các mục dưới dùng `AdKeys` này.
+
    `initialize()` lỗi (thường gặp: lần cài mới mà mạng chập chờn nên xin đồng ý
    UMP không xong) thì Splash cứ đi tiếp, không có quảng cáo. Base tự thử lại
    sau 2, 4 rồi 8 giây, sau đó mỗi khi máy có mạng mới (tắt / bật mạng, đổi
@@ -67,10 +98,10 @@ await ads.initialize();
    kể cả từ chối, thì không thử lại. Muốn tắt: `AdsConfig(...,
    retryInitOnNetworkRestore: false)`.
 
-4. Khi Remote Config có bản mới: gọi `ads.applyRemoteJson(json, scenario: ...)`
+5. Khi Remote Config có bản mới: gọi `ads.applyRemoteJson(json, scenario: ...)`
    ở **thời điểm an toàn** (không có quảng cáo đang hiện, vd lúc mở app lần
    sau hoặc khi về màn Home). JSON hỏng thì base giữ bản cũ.
-5. Đọc log `[CORE_ADS][REMOTE_CONFIG_ERROR]` trong debug console khi test
+6. Đọc log `[CORE_ADS][REMOTE_CONFIG_ERROR]` trong debug console khi test
    cấu hình: placement sai bị tắt riêng, setting sai về mặc định.
 
 ## 2. Đổi nhóm user giữa phiên
@@ -93,18 +124,21 @@ gian của các ad toàn màn hình trước đó, nên khoảng cách vẫn tí
 
 ## 3. Màn Splash
 
-- Đặt `CoreAdSlot(controller: ads, placementKey: 'native_splash')` ở chân màn.
+- Đặt `CoreAdSlot(controller: ads, placementKey: AdKeys.nativeSplash)` ở chân
+  màn.
 - Tải sẵn native cho màn sau (spec: native onboarding "tải sẵn từ Splash hoặc
-  Language"): `ads.preloadNative('native_language')`,
-  `ads.preloadNative('native_onboarding_2')`…
+  Language"): `ads.preloadNative(AdKeys.nativeLanguage)`,
+  `ads.preloadNative(AdKeys.nativeOnboarding(2))`…
 - Hiện quảng cáo Splash rồi mới điều hướng:
 
 ```dart
 await ads.showSplashAds(
   context,
-  'ads_splash',
+  AdKeys.adsSplash,
   loading: const AdLoadingView(),
   readyTimeout: ads.script.settings.splashTimeout, // splash_timeout_ms
+  // User sắp đi Language / Onboarding lần đầu: tải sẵn quảng cáo bù.
+  preloadSplashFallback: !setupCompleted,
 );
 if (context.mounted) goToLanguage();
 ```
@@ -114,9 +148,19 @@ if (context.mounted) goToLanguage();
 thời gian còn lại của màn Splash). Hết giờ thì hàm trả về, không hiện quảng cáo
 Splash, app vào màn tiếp theo; ad vẫn tải tiếp ở nền. Không truyền thì hàm chờ
 tới khi tải xong hoặc lỗi. Không hiện được quảng cáo thì base tự ghi
-nhớ để **hiện bù 1 Interstitial** ở placement đầu tiên trong `splash_fallback`
-mà user đi qua. App không cần làm gì thêm, chỉ cần các placement đó vẫn được
-gọi bằng `showFullscreenAds` như bình thường.
+nhớ để **hiện bù 1 lượt** ở placement đầu tiên trong `splash_fallback` mà user
+đi qua (như base Android):
+
+- placement đang bật: theo `ad_type` của nó (inter / inter rồi native / native
+  toàn màn); đang tắt: 1 Interstitial thường bằng `ad_ids.inter` của nó;
+- bỏ qua `step` và khoảng cách giữa các quảng cáo toàn màn (lần bù vẫn làm
+  mốc cho lần sau); bù tối đa 1 lần.
+
+App chỉ cần các placement đó vẫn được gọi bằng `showFullscreenAds` như bình
+thường, và truyền `preloadSplashFallback: !setupCompleted`: user mới (đi
+Language / Onboarding) thì base tải sẵn quảng cáo bù của placement đầu danh
+sách; user cũ vào thẳng Home thì không tải (không chắc họ đi qua placement
+nào).
 
 ## 4. Màn Language
 
@@ -130,14 +174,14 @@ UI theo `ads.script.settings`:
 
 Quảng cáo:
 
-- Lần đầu cài app: `AdsLanguageStartNative(placementKey: 'native_language',
-  selectedPlacementKey: 'native_language_2', hasSelectedLanguage: ...)`. Chưa
+- Lần đầu cài app: `AdsLanguageStartNative(placementKey: AdKeys.nativeLanguage,
+  selectedPlacementKey: AdKeys.nativeLanguage2, hasSelectedLanguage: ...)`. Chưa
   chọn thì hiện `native_language`, chọn 1 ngôn ngữ bất kỳ thì đổi sang
   `native_language_2`.
-- Mở từ Cài đặt: `CoreAdSlot('native_language_2')`, chọn lại ngôn ngữ không đổi
-  quảng cáo; thêm `CoreAdSlot('native_language_small')` ngay dưới topbar.
+- Mở từ Cài đặt: `CoreAdSlot(AdKeys.nativeLanguage2)`, chọn lại ngôn ngữ không đổi
+  quảng cáo; thêm `CoreAdSlot(AdKeys.nativeLanguageSmall)` ngay dưới topbar.
   Slot tự ẩn khi tắt / Premium / không tải được, danh sách ngôn ngữ đẩy lên.
-- Bấm xác nhận: `await ads.showFullscreenAds(context, 'inter_language')` rồi
+- Bấm xác nhận: `await ads.showFullscreenAds(context, AdKeys.interLanguage)` rồi
   sang Onboarding.
 
 ## 5. Onboarding
@@ -156,29 +200,85 @@ Và `settings.onboardingSwipe`: cho vuốt ngang chuyển trang hay chỉ bằng
 
 Quảng cáo:
 
-- Cuối trang N: `CoreAdSlot('native_onboarding_N')` (mỗi trang 1 placement
+- Cuối trang N: `CoreAdSlot(AdKeys.nativeOnboarding(N))` (mỗi trang 1 placement
   riêng; tắt thì không hiện gì).
 - **Sau mỗi trang trừ trang cuối** (bấm Next hoặc vuốt):
-  `await ads.showOnboardingAds(context, 'native_full_onboarding', page: page)`
+  `await ads.showOnboardingAds(context, AdKeys.nativeFullOnboarding, page: page)`
   với `page` là số trang vừa xong (đếm từ 1), rồi mới sang trang kế. Base so
   `page` với `pages` để quyết chèn native full, không tự đếm; user vuốt lùi rồi
   đi qua trang đó lần nữa thì chèn lại. Placement onboarding không gọi bằng
-  `showFullscreenAds` (báo lỗi `ArgumentError`). Nút rời trang native
-  (`Next` / `X`) theo `onboarding_full_close_button`.
+  `showFullscreenAds` (báo lỗi `ArgumentError`).
+- Tải sẵn native full: app chỉ gọi 1 lần lúc vào Onboarding,
+  `ads.preloadNative(AdKeys.nativeFullOnboarding)` (cho trang đầu trong
+  `pages`). Từ đó base tự lo: mỗi lần `showOnboardingAds` ở 1 trang trong
+  `pages` xong (native đã hiện và gỡ hẳn, hoặc không hiện được) mà `pages` còn
+  trang sau thì base tải sẵn native cho trang đó, nếu placement đang bật. App
+  không cần gọi tải sẵn sau mỗi trang; lỡ gọi thì dùng chung lượt tải, không
+  tải đôi. Nút rời trang native
+  (`Next` / `X`) theo `onboarding_full_close_button`. Nút chữ dùng chữ "Next"
+  có sẵn của package theo ngôn ngữ app (xem `AdLoadingView` ở mục 6); app dùng
+  localization riêng thì truyền `nextLabel: (context) => S.of(context).next`.
+  Chữ dài tự thu nhỏ cho vừa nút.
 - Kết thúc Onboarding: `await ads.showFullscreenAds(context,
-  'inter_after_onboarding')` rồi vào Home.
+  AdKeys.interAfterOnboarding)` rồi vào Home.
 
 ## 6. Quảng cáo toàn màn hình khi chuyển màn
 
 Ở mỗi chỗ spec ghi (vd `inter_main`, `inter_inapp`, `inter_back`):
 
 ```dart
-await ads.showFullscreenAds(context, 'inter_main', loading: const AdLoadingView());
+await ads.showFullscreenAds(
+  context,
+  AdKeys.interMain,
+  loading: const AdLoadingView(),
+);
 if (context.mounted) navigateNext();
 ```
 
 - **Luôn gọi**, kể cả khi nghĩ placement đang tắt: base tự bỏ qua theo
   `enable`, `step`, khoảng cách, `fallback`. Đừng tự đếm hay tự chặn.
+- `AdLoadingView` là màn chờ có sẵn của package: vòng xoay và chữ "Loading
+  ad" ở giữa, nền theo theme. Chữ có sẵn của package ("Loading ad", và
+  "Welcome Back", "Continue", "Next" ở mục 5, 8) đổi theo ngôn ngữ của app
+  (`MaterialApp.locale` / `supportedLocales`, không theo máy). Package tự đọc
+  ngôn ngữ đó lúc vẽ, app không cần truyền gì; app chưa khai báo
+  `supportedLocales` thì Flutter coi app chỉ có tiếng Anh nên chữ luôn là
+  tiếng Anh. Có sẵn 67 ngôn ngữ, đủ các thư mục `values-*` thường dùng ở app
+  Android: af, am, ar, az, be, bn, ca, ceb, cs, da, de, el, en (mặc định), es,
+  et, fa, fi, fil / tl, fr, ga, gl, gu, ha, hi, hr, hu, id / in, ig, it, ja,
+  jv, kk, km, kn, ko, ml, mr, ms, my, ne, nl, no, pa, pl, ps, pt, ro, ru, sd,
+  si, sk, sl, sr (chữ Kirin), su, sv, ta, te, tg, th, tr, uk, ur, uz, vi, yo,
+  zh (giản thể), zh phồn thể (`zh-Hant`, `zh-TW`, `zh-HK`). Ngôn ngữ có vùng
+  (`es-US`, `fr-CA`, `pt-BR`, `bn-BD`, `zh-CN`) dùng bản chung của ngôn ngữ
+  đó; ngôn ngữ khác dùng tiếng Anh. Bản dịch ở
+  `lib/src/core/l10n/ad_strings.dart`.
+
+  Để máy đặt ngôn ngữ nào thì app vào đúng ngôn ngữ đó (app mẫu:
+  `example/lib/app/example_locales.dart`):
+  - `supportedLocales` có ngôn ngữ đó, `en` đứng đầu (máy đặt ngôn ngữ ngoài
+    danh sách thì dùng tiếng Anh). Flutter 3.47 chưa có chữ Material /
+    Cupertino cho ceb, ha, ig, jv, sd, su, tg, yo (Cupertino thiếu cả ps):
+    thêm delegate dự phòng tiếng Anh, không thì app lỗi `No
+    MaterialLocalizations found` khi máy đặt các ngôn ngữ này.
+  - Android: APK phải có tài nguyên `values-xx` cho ngôn ngữ đó (vd
+    `app_name`). Thiếu thì Android đưa tiếng Anh lên đầu danh sách ngôn ngữ
+    gửi cho Flutter và app hiện tiếng Anh. AndroidX đã có sẵn phần lớn ngôn
+    ngữ; trong danh sách trên còn thiếu ceb, ga, ha, ig, jv, ps, sd, su, tg,
+    yo.
+  - iOS: khai báo `CFBundleLocalizations` trong `Info.plist`, để ngôn ngữ đó
+    hiện trong mục chọn ngôn ngữ riêng của app ở Cài đặt iOS. App dùng localization riêng thì truyền chữ của app qua
+  `message`. Hàm này chạy lúc vẽ, nên app đổi ngôn ngữ thì chữ đổi theo, kể cả
+  `loading` của `startResumeAds` (chỉ gọi 1 lần):
+
+  ```dart
+  // Hàm top-level / static thì widget vẫn `const` được.
+  String loadingAdText(BuildContext context) => S.of(context).loadingAd;
+
+  loading: const AdLoadingView(message: loadingAdText),
+  ```
+
+  App muốn giao diện khác thì truyền widget riêng vào `loading`. Không truyền
+  `loading` thì không có màn chờ: base chờ ngay trên màn hiện tại.
 - Ad chưa tải sẵn thì base tải ngay và chờ (phủ `loading`). Muốn hàm trả về
   sớm thì truyền `readyTimeout` (mặc định 0 = chờ tới khi tải xong hoặc lỗi);
   hết giờ thì bỏ qua ad lần này, ad vẫn tải tiếp để dùng cho lần sau.
@@ -191,7 +291,7 @@ if (context.mounted) navigateNext();
   thấy quảng cáo không (dùng cho analytics nếu cần).
 - Không gọi 2 luồng chồng nhau; base trả `fullscreen_flow_active` cho lần sau.
 - Reward: tự gọi `CoreAds.showRewarded` với bước `reward` của
-  `ads.resolve('reward_unlock')` khi user bấm mở khoá, trao thưởng trong
+  `ads.resolve(AdKeys.rewardUnlock)` khi user bấm mở khoá, trao thưởng trong
   `onRewardEarned`. Có cần xem reward để mở khoá hay không (user Premium, tắt
   quảng cáo, placement tắt, không tải được) do app quyết; base chỉ tải và hiện
   reward ad.
@@ -209,14 +309,14 @@ liệu cấu hình. Ví dụ v111:
 | `native_inapp` | Màn Preview (trên nút Unlock), Setting keyboard, chân My theme, Key effect |
 | `native_custom_inapp` | Màn Applied successfully, chân dialog xin quyền, Test keyboard |
 | `native_dialog` | Trên dialog |
-| `native_welcome_back` | Không đặt slot: đây là native hiện sau inter của luồng resume (`on_resume` dạng `inter_then_native`), base tự hiện bằng `ad_ids.native` + `template` của `on_resume` |
+| `native_welcome_back` | Không đặt slot: base tự dùng (mục 8). Chỉ là native chân màn Welcome Back mặc định; native sau inter của `on_resume` dạng `inter_then_native` dùng `ad_ids.native` của chính `on_resume` |
 | `native_check` | App tự quyết vị trí (spec không mô tả) |
 
 - Kích thước: slot tự lấy chiều cao theo template; chỉ truyền `nativeHeight`
   khi màn cần khác.
 - Placement có mảng `templates` (1 ad unit, mỗi màn 1 giao diện): truyền
   `template:` theo `desc` hoặc tên template, vd
-  `CoreAdSlot(..., placementKey: 'native_inapp', template: 'Màn Setting')`.
+  `CoreAdSlot(..., placementKey: AdKeys.nativeInapp, template: 'Màn Setting')`.
 - **Thu gọn:**
   - `banner_collapsible`: collapsible banner của AdMob (chỉ `ad_ids.banner`,
     không template); base gửi `collapsible_position` cho AdMob làm hướng neo,
@@ -241,11 +341,11 @@ ListenableBuilder(
   listenable: ads,
   builder: (context, _) {
     final top =
-        ads.resolve('banner_home').collapsiblePosition ==
+        ads.resolve(AdKeys.bannerHome).collapsiblePosition ==
         AdCollapsiblePosition.top;
     final slot = CoreAdSlot(
       controller: ads,
-      placementKey: 'banner_home',
+      placementKey: AdKeys.bannerHome,
       safeAreaTop: top,
       safeAreaBottom: !top,
     );
@@ -274,37 +374,95 @@ ListenableBuilder(
 
 ## 8. Resume (quay lại app)
 
-Bật 1 lần sau khi `initialize()` xong:
+**Chỉ bật khi user đã xong luồng lần đầu** (Language / Onboarding, cờ
+`setupCompleted` của app), như base Android: base không biết luồng đó, bật sớm
+thì user xuống nền giữa Onboarding rồi quay lại cũng bị quảng cáo resume. User
+mới: gọi ở lúc vào Home lần đầu; user cũ: sau khi `initialize()` xong.
 
 ```dart
-ads.startResumeAds(
-  navigatorKey: appNavigatorKey,
-  loading: const AdLoadingView(),
-  // Mặc định 5 giây; chỉ truyền khi cần khác.
-  readyTimeout: AdScenarioController.defaultResumeReadyTimeout,
-  // Chỉ dùng khi on_resume có custom_ui: true và ad_type khác aoa.
-  welcomeBack: (context, request) => MyWelcomeBackScreen(
-    onContinue: request.onContinue, // hiện quảng cáo rồi đóng màn
-  ),
-);
+if (setupCompleted) {
+  ads.startResumeAds(
+    navigatorKey: appNavigatorKey,
+    loading: const AdLoadingView(),
+    // Mặc định 5 giây; chỉ truyền khi cần khác.
+    readyTimeout: AdScenarioController.defaultResumeReadyTimeout,
+    // Chữ / ảnh / kiểu chữ của màn Welcome Back mặc định (tuỳ chọn). Không
+    // truyền chữ thì dùng chữ có sẵn theo ngôn ngữ app.
+    welcomeBackStyle: AdWelcomeBackStyle(
+      title: (context) => S.of(context).welcomeBack,
+      continueLabel: (context) => S.of(context).continueLabel,
+    ),
+    // Chỉ dùng khi on_resume có custom_ui: true và ad_type khác aoa.
+    welcomeBack: (context, request) => MyWelcomeBackScreen(
+      onContinue: request.onContinue, // hiện quảng cáo rồi đóng màn
+    ),
+  );
+}
 ```
 
 | `on_resume` | Base làm |
 |---|---|
 | `ad_type: aoa` | Hiện App Open ngay, không có màn Welcome Back |
-| `custom_ui: true` | Mở màn Welcome Back của app; nút Continue hiện quảng cáo |
-| `custom_ui: false` | Màn mặc định của base (chưa có) → hiện quảng cáo ngay |
+| `custom_ui: true` + app truyền `welcomeBack` | Mở màn Welcome Back của app; nút Continue hiện quảng cáo |
+| `custom_ui: false` (hoặc app không truyền `welcomeBack`) | Màn Welcome Back mặc định của base (`AdWelcomeBackScreen`, dưới) |
 
-Ad chưa tải sẵn lúc quay lại app (hoặc lúc bấm Continue) thì base phủ màn
-`loading` và chờ tối đa `readyTimeout` (mặc định 5 giây). Hết giờ thì đóng màn
-loading, user dùng app tiếp, không có quảng cáo lần này. Lượt tải đang chạy
-không bị huỷ: tải xong thì ad nằm chờ (không tự bật lên) và lần quay lại sau
-hiện ngay.
+Màn Welcome Back mặc định (thiết kế WaveZ, sáng / tối theo
+`Theme.of(context).brightness` của app):
+
+- Phần đầu màn cao cố định 531 dp (`AdWelcomeBackScreen.headerHeight`, thiết
+  kế 412 × 531): ảnh tràn lên dưới thanh trạng thái, tiêu đề "Welcome Back" và
+  nút Continue đè lên đáy ảnh, trên dải chuyển màu. Chân màn là native
+  `native_welcome_back` (tắt / không có ad thì không có native), cao tối đa 60%
+  màn. Thừa chỗ thì để trống giữa phần đầu và native.
+- Phần trên native thấp hơn 531 dp (máy nhỏ, xoay ngang): phần đầu cuộn được,
+  native đứng yên ở chân màn. Mở ra ở cuối phần đầu: thấy ngay tiêu đề và nút
+  Continue, phần trên ảnh bị che, kéo xuống để xem. Nút Continue cao 48,
+  chữ phóng to thì nút cao theo chữ. Thử nhanh trong example: bản debug có chip
+  device_preview ở trang tổng quan: "Welcome Back · sáng" / "Welcome Back ·
+  tối" (đổi giao diện giả lập rồi mở ngay, lúc theme còn đang chuyển; tự bật
+  Marketing user) và cỡ màn (SE, SE ngang, 320×480, chữ 200%, Máy thật). Nút
+  không mở được khi chưa hết khoảng cách giữa 2 lần quảng cáo (`*_gap_ms`),
+  như resume thật.
+- Mở màn mới tải native chân màn và quảng cáo của Continue. Nút quay vòng
+  trong lúc chờ (tối đa 3 giây); có native thì đếm ngược 3 giây (từ lúc mở
+  màn, chữ "Continue (3)") mới bấm được.
+- Continue (hoặc Back): hiện quảng cáo theo `ad_type` của `on_resume` nếu đã
+  tải xong (không chờ thêm, không có màn loading), xong thì đóng màn.
+- Tiêu đề dùng font **Fredoka** 700, nút **Nunito** 700. Hai font đi kèm
+  package (SIL OFL 1.1, `assets/fonts/`), app không cần khai báo. Đổi chữ, ảnh,
+  kiểu chữ qua `AdWelcomeBackStyle`.
+- Chữ "Welcome Back", "Continue", "Continue (3)" có sẵn theo ngôn ngữ app (như
+  `AdLoadingView`, mục 6). App dùng localization riêng thì truyền hàm lấy chữ
+  theo context: `title`, `continueLabel`, `continueCountdownLabel` (nhận thêm
+  số giây). Hàm chạy mỗi lần vẽ nên app đổi ngôn ngữ thì chữ đổi theo, dù
+  `startResumeAds` chỉ gọi 1 lần. Tiêu đề luôn một dòng như thiết kế, chữ dài
+  tự thu nhỏ cho vừa bề ngang.
+- Native chân màn theo `template` của `native_welcome_back`. Thiết kế WaveZ
+  và base Android dùng `Big1` (media trên, icon + tiêu đề + sao + mô tả, nút
+  cài đặt rộng hết ở dưới). Template gốc (không có style riêng) được package
+  tô theo sáng / tối của màn như thiết kế: sáng thì thẻ trắng viền xám nhạt,
+  nút `#3375FA`; tối thì thẻ đen viền `#374151`, chữ sáng, nút `#225AE3`.
+  Template riêng trong `templates` giữ nguyên màu của nó. Native vẽ màu lúc
+  tải nên app đổi sáng / tối trong lúc màn đang mở thì package bỏ ad đang có
+  và tải lại theo màu mới (thêm 1 lần gọi quảng cáo). Gồm cả khi màn mở đúng
+  lúc theme đang chuyển, vd người dùng vừa đổi chế độ tối của máy rồi quay lại
+  app (MaterialApp đổi theme có hiệu ứng, nửa đầu vẫn là chế độ cũ).
+- Chiều cao ô native lấy theo template gốc (`Big1`: 36% màn Android, 42% iOS,
+  tối đa 60%): style trong `templates` đặt cứng `media_height_dp` /
+  `cta_height_dp` có thể vượt chiều cao đó và bị cắt mất phần dưới.
+
+Ad chưa tải sẵn lúc quay lại app với `aoa` (hoặc lúc bấm Continue ở màn của
+app) thì base phủ màn `loading` và chờ tối đa `readyTimeout` (mặc định 5 giây).
+Hết giờ thì đóng màn loading, user dùng app tiếp, không có quảng cáo lần này.
+Lượt tải đang chạy không bị huỷ: tải xong thì ad nằm chờ (không tự bật lên) và
+lần quay lại sau hiện ngay.
 
 App phải:
 
-- Dựng màn Welcome Back riêng với nút Continue gắn `request.onContinue`.
-  Không đặt `native_welcome_back` lên màn này: native sau inter do base hiện.
+- Gọi `startResumeAds` chỉ sau `setupCompleted` (trên).
+- Nếu dùng màn Welcome Back riêng (`custom_ui: true`): gắn
+  `request.onContinue` vào nút Continue; muốn có native chân màn thì tự đặt
+  `CoreAdSlot(AdKeys.nativeWelcomeBack)`.
 - Gọi `ads.skipNextResume()` **trước** mỗi lần chủ động rời app: share, chọn
   ảnh / file, mua hàng trong app, hộp thoại xin quyền, mở Settings hệ thống,
   bật bàn phím trong Settings… để quay lại không bị quảng cáo.
@@ -325,16 +483,23 @@ App phải:
 ## 10. Checklist trước khi release
 
 - [ ] Fetch Remote Config, có JSON dự phòng; `applyRemoteJson` ở chỗ an toàn.
+- [ ] Tên placement khai báo 1 chỗ (`AdKeys`), đúng tên web xuất; không còn
+      lời gọi base nào gõ chuỗi key tại chỗ.
 - [ ] `isMarketingUser` lấy từ Adjust; `updateAudience` khi attribution về.
-- [ ] Splash dùng `showSplashAds` với `readyTimeout` = `splash_timeout_ms`;
-      preload native cho Language / Onboarding.
+- [ ] Splash dùng `showSplashAds` với `readyTimeout` = `splash_timeout_ms` và
+      `preloadSplashFallback: !setupCompleted`; preload native cho Language /
+      Onboarding.
 - [ ] Language, Onboarding dựng UI theo setting; gọi đủ các placement;
-      `native_full_onboarding` gọi `showOnboardingAds` với `page`.
+      `AdKeys.nativeFullOnboarding` gọi `showOnboardingAds` với `page`; tải
+      sẵn native full 1 lần lúc vào Onboarding.
 - [ ] Mọi chỗ chuyển màn có quảng cáo đều `await showFullscreenAds` rồi điều hướng.
 - [ ] Đặt đủ slot theo bảng vị trí; không còn cảnh báo `is shown in … places at once`.
 - [ ] Slot native thu gọn / collapsible banner đặt đúng đầu / chân theo
       `plan.collapsiblePosition`.
-- [ ] `startResumeAds` + màn Welcome Back riêng; `skipNextResume` trước share / IAP / xin quyền.
+- [ ] `startResumeAds` chỉ sau `setupCompleted`; màn Welcome Back mặc định
+      (chữ đa ngôn ngữ qua `AdWelcomeBackStyle`, native chân màn `Big1`) hoặc
+      màn riêng khi `custom_ui: true`; `skipNextResume` trước share / IAP / xin
+      quyền.
 - [ ] Không còn log `REMOTE_CONFIG_ERROR` với JSON của bản phát hành.
 - [ ] Bản release không bật `useTestIds`.
 - [ ] Android build bằng AGP 9 (R8): nếu bản release crash lúc mở app với lỗi

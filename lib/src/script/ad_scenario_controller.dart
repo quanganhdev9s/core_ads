@@ -2,12 +2,16 @@ import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart'
     show ConnectivityResult;
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart'
     show AppState, AppStateEventNotifier;
 
 import '../ads/native/ads_full_screen_native.dart';
+import '../ads/native/full_screen_native_backdrop.dart';
 import '../ads/native/native_ad_type.dart';
+import '../widgets/ad_welcome_back_screen.dart';
 import '../app_ads.dart';
 import '../core/config/ad_placement.dart';
 import '../core/config/ads_config.dart';
@@ -16,6 +20,7 @@ import '../core/enums/ad_type.dart';
 import '../core/enums/ad_load_status.dart';
 import '../core/fullscreen/fullscreen_ad_cooldown_config.dart';
 import '../core/init/ads_init_retry.dart';
+import '../core/l10n/ad_strings.dart';
 import '../core/results/ad_failure.dart';
 import '../core/results/ad_result.dart';
 import 'ad_config_enums.dart';
@@ -47,6 +52,7 @@ final class AdScenarioController extends ChangeNotifier {
     String? collapsedNativeFactoryId,
     ScenarioAdsInitializer? initializeAds,
     this.useTestIds = false,
+    this.appOrientations = const [DeviceOrientation.portraitUp],
     @visibleForTesting this._connectivityChanges,
   }) : bannerNativeFactoryId =
            bannerNativeFactoryId ??
@@ -68,6 +74,14 @@ final class AdScenarioController extends ChangeNotifier {
   final String collapsedNativeFactoryId;
   final ScenarioAdsInitializer _initializeAds;
   final bool useTestIds;
+
+  /// Các chiều màn hình app cho phép (giá trị app truyền cho
+  /// `SystemChrome.setPreferredOrientations`). Native toàn màn khoá theo chiều
+  /// của quảng cáo (chiều lúc inter được tải; chỉ có native thì chiều đang
+  /// mở) rồi trả lại giá trị này khi đóng. Mặc định chỉ dọc, như mọi màn của
+  /// base Android. App xoay được thì truyền đúng danh sách của app; `null` =
+  /// package không đụng tới chiều màn hình.
+  final List<DeviceOrientation>? appOrientations;
   final Stream<List<ConnectivityResult>> Function()? _connectivityChanges;
 
   // Khởi tạo lỗi thì thử lại: xem [AdsConfig.retryInitOnNetworkRestore].
@@ -90,6 +104,7 @@ final class AdScenarioController extends ChangeNotifier {
   Duration _resumeReadyTimeout = defaultResumeReadyTimeout;
   GlobalKey<NavigatorState>? _resumeNavigatorKey;
   AdWelcomeBackBuilder? _welcomeBack;
+  AdWelcomeBackStyle _welcomeBackStyle = const AdWelcomeBackStyle();
   Widget? _resumeLoading;
 
   /// Resume chờ tải ad tối đa từng này (mặc định của [startResumeAds]).
@@ -133,11 +148,24 @@ final class AdScenarioController extends ChangeNotifier {
 
   /// Gọi khi màn Splash không hiện được quảng cáo (hết `splash_timeout_ms`
   /// hoặc không tải được). Lần đầu app gọi [showFullscreenAds] với 1
-  /// placement trong `settings.splash_fallback`, package hiện bù 1
-  /// Interstitial thay cho luồng thường của placement đó, kể cả khi nó đang
-  /// tắt. Bù tối đa 1 lần.
-  void markSplashAdMissed() {
-    _splashFallbackPending = script.settings.splashFallback.isNotEmpty;
+  /// placement trong `settings.splash_fallback` (placement đầu tiên user đi
+  /// qua), package hiện bù 1 lượt thay cho luồng thường của placement đó, như
+  /// base Android:
+  /// - theo `ad_type` của placement (inter / inter rồi native / native toàn
+  ///   màn); placement đang tắt thì 1 Interstitial thường;
+  /// - bỏ qua `step` và khoảng nghỉ giữa các quảng cáo toàn màn (lần bù vẫn
+  ///   được ghi mốc cho các lần sau).
+  ///
+  /// Bù tối đa 1 lần. [preload]: user sắp đi luồng Language / Onboarding lần
+  /// đầu, tải sẵn quảng cáo bù của placement đầu danh sách. User cũ vào thẳng
+  /// màn chính thì để false: không chắc họ đi qua placement nào.
+  void markSplashAdMissed({bool preload = false}) {
+    final keys = script.settings.splashFallback;
+    _splashFallbackPending = keys.isNotEmpty;
+    if (!preload || keys.isEmpty) return;
+    for (final step in _coordinator.resolveSplashFallback(keys.first).steps) {
+      unawaited(_startLoad(step.placement));
+    }
   }
 
   /// Còn chờ hiện bù cho Splash hay không.
@@ -210,13 +238,21 @@ final class AdScenarioController extends ChangeNotifier {
   /// Gọi sau mỗi trang Onboarding trừ trang cuối, với [page] là số trang vừa
   /// xong (đếm từ 1). Base không tự đếm trang: native mở khi [page] nằm trong
   /// `pages`, kể cả khi user vuốt lùi rồi đi qua trang đó lần nữa. Nút rời
-  /// trang theo `settings.onboarding_full_close_button`. [loading],
-  /// [readyTimeout], [onAdReady] như [showFullscreenAds].
+  /// trang theo `settings.onboarding_full_close_button`; nút dạng chữ thì chữ
+  /// là [nextLabel] (null = "Next" có sẵn của package theo ngôn ngữ app).
+  /// [loading], [readyTimeout], [onAdReady] như [showFullscreenAds].
+  ///
+  /// Tải sẵn: native của trang đầu trong `pages` do app gọi
+  /// ([preloadNative] lúc vào Onboarding). Từ đó package tự lo: gọi xong ở
+  /// một trang trong `pages` (native đã hiện và gỡ hẳn, hoặc không hiện được)
+  /// mà `pages` còn trang sau thì tải sẵn native cho trang đó, nếu placement
+  /// đang bật.
   Future<AdScenarioShowResult> showOnboardingAds(
     BuildContext context,
     String key, {
     required int page,
     Widget? loading,
+    AdTextBuilder? nextLabel,
     Future<void> Function()? onAdReady,
     Duration readyTimeout = Duration.zero,
   }) {
@@ -233,12 +269,22 @@ final class AdScenarioController extends ChangeNotifier {
       key,
       onboardingPage: page,
       loading: loading,
+      nextLabel: nextLabel,
       preloadNextAd: true,
       skipInterstitial: false,
       onBeforeInterstitialShow: null,
       onAdReady: onAdReady,
       loadTimeout: readyTimeout,
-    );
+    ).then((result) {
+      // Luồng chỉ trả kết quả khi native cũ đã gỡ hẳn và dọn cache, nên lệnh
+      // tải này tải ad mới chứ không bị bỏ qua vì ad cũ còn `ready`. Tắt
+      // placement / bộ quảng cáo thì preloadNative không làm gì.
+      final pages = script[key]?.pages ?? const <int>{};
+      if (pages.contains(page) && pages.any((next) => next > page)) {
+        unawaited(preloadNative(key));
+      }
+      return result;
+    });
   }
 
   /// Đổi bộ quảng cáo cho nhóm user mới, theo `ads_profile` của script đang
@@ -294,24 +340,31 @@ final class AdScenarioController extends ChangeNotifier {
   /// như 1 lần Inter, theo `inter_gap_ms` và `open_inter_gap_ms`. Có tên trong
   /// `inter_gap_ignore` thì đứng ngoài mọi khoảng cách.
   ///
+  /// **App chỉ gọi hàm này khi user đã xong luồng lần đầu** (Language /
+  /// Onboarding, cờ `setupCompleted` của app), như base Android: base không
+  /// biết luồng đó, gọi sớm thì quay lại app giữa Onboarding cũng hiện
+  /// quảng cáo resume.
+  ///
   /// Màn Welcome Back:
   /// - `ad_type: aoa`: không có, App Open hiện ngay.
-  /// - `custom_ui: true`: màn riêng của app do [welcomeBack] dựng; gắn
-  ///   `request.onContinue` vào nút Continue. App không truyền [welcomeBack]
-  ///   thì quảng cáo hiện ngay.
-  /// - `custom_ui: false`: màn mặc định của package, hiện chưa có nên quảng
-  ///   cáo hiện ngay.
+  /// - `custom_ui: true` và app truyền [welcomeBack]: màn riêng của app; gắn
+  ///   `request.onContinue` vào nút Continue.
+  /// - còn lại (`custom_ui: false`, hoặc app không truyền [welcomeBack]): màn
+  ///   mặc định [AdWelcomeBackScreen] của package, chữ / ảnh / kiểu chữ theo
+  ///   [welcomeBackStyle]. Native chân màn là `native_welcome_back`.
   ///
   /// [readyTimeout]: ad chưa tải sẵn thì chờ tối đa từng này (màn [loading]
   /// hiện trong lúc chờ). Hết giờ thì đóng màn loading, user dùng app tiếp,
   /// lượt tải đang chạy không bị huỷ nên lần quay lại sau có thể hiện ngay.
-  /// Áp cả khi bấm Continue ở màn Welcome Back.
+  /// Áp cả khi bấm Continue ở màn riêng của app; màn mặc định tự chờ tối đa
+  /// [AdWelcomeBackScreen.adWait] lúc mở nên Continue không chờ thêm.
   ///
   /// [appStateStream] thay nguồn sự kiện nền/foreground của AdMob (dùng cho
   /// test).
   void startResumeAds({
     required GlobalKey<NavigatorState> navigatorKey,
     AdWelcomeBackBuilder? welcomeBack,
+    AdWelcomeBackStyle welcomeBackStyle = const AdWelcomeBackStyle(),
     Widget? loading,
     Duration readyTimeout = defaultResumeReadyTimeout,
     Stream<AppState>? appStateStream,
@@ -319,6 +372,7 @@ final class AdScenarioController extends ChangeNotifier {
     stopResumeAds();
     _resumeNavigatorKey = navigatorKey;
     _welcomeBack = welcomeBack;
+    _welcomeBackStyle = welcomeBackStyle;
     _resumeLoading = loading;
     _resumeReadyTimeout = readyTimeout;
     final Stream<AppState> events;
@@ -347,17 +401,20 @@ final class AdScenarioController extends ChangeNotifier {
   /// mua hàng trong app hoặc hộp thoại xin quyền của hệ thống.
   void skipNextResume() => _skipNextResume = true;
 
-  /// Chạy placement resume ngay: màn Welcome Back riêng của app (khi
-  /// `custom_ui: true` và `ad_type` khác `aoa`) rồi quảng cáo theo `ad_type`,
-  /// chờ tải tối đa `readyTimeout` của [startResumeAds] (mặc định
-  /// [defaultResumeReadyTimeout]). [startResumeAds] gọi hàm này khi app quay
-  /// lại; app tự bắt sự kiện lifecycle thì gọi trực tiếp. Trả null khi không
-  /// có gì để hiện.
+  /// Chạy placement resume ngay: `ad_type` khác `aoa` thì mở màn Welcome Back
+  /// (của app hoặc mặc định, xem [startResumeAds]) rồi quảng cáo theo
+  /// `ad_type` khi bấm Continue; `aoa` thì App Open hiện ngay. [startResumeAds]
+  /// gọi hàm này khi app quay lại; app tự bắt sự kiện lifecycle thì gọi trực
+  /// tiếp. Trả null khi không có gì để hiện.
   Future<AdScenarioShowResult?> showResumeAds() => _showResumeAds();
 
   /// Hiện quảng cáo Splash của placement [key] như [showFullscreenAds]; placement
   /// đang bật mà không hiện được ad thì gọi [markSplashAdMissed] để bù ở
   /// `settings.splash_fallback`.
+  ///
+  /// [preloadSplashFallback]: truyền `true` khi sau Splash user đi luồng lần
+  /// đầu (Language / Onboarding, tức chưa `setupCompleted`) để tải sẵn quảng
+  /// cáo bù (xem [markSplashAdMissed]).
   ///
   /// `splash_timeout_ms` do app xử lý: base không tự áp. App đọc
   /// `script.settings.splashTimeout` rồi truyền vào [readyTimeout] (hoặc phần
@@ -369,6 +426,7 @@ final class AdScenarioController extends ChangeNotifier {
     Widget? loading,
     Duration readyTimeout = Duration.zero,
     Future<void> Function()? onAdReady,
+    bool preloadSplashFallback = false,
   }) async {
     final result = await showFullscreenAds(
       context,
@@ -377,7 +435,9 @@ final class AdScenarioController extends ChangeNotifier {
       onAdReady: onAdReady,
       readyTimeout: readyTimeout,
     );
-    if (result.plan.isEnabled && !result.adShown) markSplashAdMissed();
+    if (result.plan.isEnabled && !result.adShown) {
+      markSplashAdMissed(preload: preloadSplashFallback);
+    }
     return result;
   }
 

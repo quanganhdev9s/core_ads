@@ -151,6 +151,11 @@ class AdsRepositoryImpl implements AdsRepository {
         fullscreenAdController.canShow(placement).isSuccess;
   }
 
+  /// Inter của [placement] được tải lúc màn hình nằm ngang hay không (xem
+  /// [InterstitialManager.loadedInLandscape]).
+  bool? interstitialLoadedInLandscape(AdPlacement placement) =>
+      _interstitialManagers[placement]?.loadedInLandscape;
+
   @override
   bool canShow(AdPlacement placement) {
     return switch (placement.type) {
@@ -199,12 +204,15 @@ class AdsRepositoryImpl implements AdsRepository {
   Future<AdResult<void>> showInterstitial(
     AdPlacement placement, {
     void Function()? onShown,
+    bool ignoreCooldown = false,
   }) {
     if (placement.type != AdType.interstitial) {
       return Future.value(_invalidPlacement(placement, AdType.interstitial));
     }
 
-    return _interstitialManager(placement).show(onShown: onShown);
+    return _interstitialManager(
+      placement,
+    ).show(onShown: onShown, ignoreCooldown: ignoreCooldown);
   }
 
   @override

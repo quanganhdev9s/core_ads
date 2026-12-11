@@ -1,4 +1,5 @@
 import '../core/config/ad_placement.dart';
+import '../core/enums/ad_load_status.dart';
 import '../core/config/ad_unit_ids.dart';
 import '../core/enums/ad_type.dart';
 import '../core/results/ad_failure.dart';
@@ -186,12 +187,15 @@ final class AdScenarioCoordinator {
     };
   }
 
-  /// Plan 1 Interstitial hiện bù ở placement [key] khi Splash không hiện được
-  /// quảng cáo (`settings.splash_fallback`).
+  /// Plan hiện bù ở placement [key] khi Splash không hiện được quảng cáo
+  /// (`settings.splash_fallback`), như base Android:
+  /// - placement đang bật: hiện theo `ad_type` của nó (inter / inter rồi
+  ///   native / native toàn màn), cùng `fallback`, `template` như lần thường;
+  /// - placement đang tắt (hoặc `ad_type` không có inter lẫn native): 1
+  ///   Interstitial thường bằng `ad_ids.inter` của placement.
   ///
-  /// Dùng `ad_ids.inter` của placement kể cả khi placement đang tắt. Plan rỗng
-  /// (và log lỗi) nếu [key] không nằm trong `splash_fallback`, hoặc `ad_type`
-  /// của placement không có Interstitial (vd `native_as_inter`), hoặc thiếu ID.
+  /// Plan rỗng (và log lỗi) nếu [key] không nằm trong `splash_fallback`,
+  /// placement không phải `type: inter`, hoặc cần inter thường mà thiếu ID.
   AdScenarioPlan resolveSplashFallback(String key) {
     final source = script[key];
     if (script.scenario == AdScriptScenario.off ||
@@ -208,12 +212,12 @@ final class AdScenarioCoordinator {
           'got ${source.configType?.key}',
         );
       }
-      final format = source.configFormat;
-      if (format == null || !format.unitKinds.contains(AdUnitKind.inter)) {
-        throw FormatException(
-          'splash_fallback needs an ad_type with an interstitial, '
-          'got ${format?.key}',
-        );
+      if (source.enable) {
+        final plan = _resolve(key);
+        if (plan.isEnabled &&
+            (plan.interstitial != null || plan.native != null)) {
+          return plan;
+        }
       }
       final ids = source.adIds[AdUnitKind.inter] ?? const <String>[];
       if (ids.isEmpty && !script.useTestIds) {
@@ -380,13 +384,22 @@ final class AdScenarioCoordinator {
     void Function()? onShown,
     void Function(AdPlacement placement)? onShowStarted,
     Future<void> Function(AdPlacement placement)? onBeforeShow,
+    bool ignoreCooldown = false,
   }) async {
-    if (loadIfNeeded && !CoreAds.canShow(step.placement)) {
+    // Bỏ qua khoảng nghỉ thì chỉ cần ad đã tải (canShow còn tính khoảng nghỉ).
+    final ready = ignoreCooldown
+        ? CoreAds.getStatus(step.placement) == AdLoadStatus.ready
+        : CoreAds.canShow(step.placement);
+    if (loadIfNeeded && !ready) {
       final loadResult = await (loadAd ?? CoreAds.load)(step.placement);
       if (loadResult.isFailure) return loadResult;
     }
     if (onBeforeShow != null) await onBeforeShow(step.placement);
-    final showing = CoreAds.showInterstitial(step.placement, onShown: onShown);
+    final showing = CoreAds.showInterstitial(
+      step.placement,
+      onShown: onShown,
+      ignoreCooldown: ignoreCooldown,
+    );
     onShowStarted?.call(step.placement);
     return showing;
   }

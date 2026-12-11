@@ -39,6 +39,9 @@ export 'src/script/ad_config_enums.dart';
 export 'src/script/ad_scenario_coordinator.dart';
 export 'src/script/ad_scenario_controller.dart';
 export 'src/widgets/core_ad_slot.dart';
+export 'src/core/l10n/ad_strings.dart' show AdTextBuilder;
+export 'src/widgets/ad_loading_view.dart';
+export 'src/widgets/ad_welcome_back_screen.dart';
 export 'src/widgets/ads_loading_widget.dart';
 
 // AdMob's own foreground/background signal, for callers driving App Open ads.

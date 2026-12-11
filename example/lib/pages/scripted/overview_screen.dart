@@ -8,6 +8,7 @@ import 'collapsible_cases_screen.dart';
 import 'collection_screen.dart';
 import 'config_cases_screen.dart';
 import 'demo_screen_widgets.dart';
+import 'device_preview_chips.dart';
 import 'get_start_screen.dart';
 import 'home_screen.dart';
 import 'icon_screen.dart';
@@ -88,6 +89,39 @@ class OverviewScreen extends StatelessWidget {
             child: const Text('Apply config live (keep inter counts)'),
           ),
           const SizedBox(height: 12),
+          // Bộ FULL (bật Marketing user): on_resume inter_then_native,
+          // custom_ui: false → màn Welcome Back mặc định của package.
+          Text('Device tests', style: Theme.of(context).textTheme.titleLarge),
+          Wrap(
+            spacing: 8,
+            children: [
+              ActionChip(
+                label: const Text('Welcome Back now'),
+                onPressed: ads.showResumeNow,
+              ),
+              ActionChip(
+                label: const Text('Inter → native (orientation)'),
+                onPressed: ads.isBusy
+                    ? null
+                    : () => ads.showFullscreenAds(
+                        context,
+                        DemoAdKeys.interTestOrientation,
+                      ),
+              ),
+              ActionChip(
+                label: const Text('Native full only'),
+                onPressed: ads.isBusy
+                    ? null
+                    : () => ads.showFullscreenAds(
+                        context,
+                        DemoAdKeys.interTestNativeFull,
+                      ),
+              ),
+            ],
+          ),
+          // Máy giả lập (chỉ bản debug): Welcome Back sáng / tối, màn ngắn.
+          DevicePreviewChips(onWelcomeBack: ads.showWelcomeBackNow),
+          const SizedBox(height: 12),
           Text('Screens', style: Theme.of(context).textTheme.titleLarge),
           Wrap(
             spacing: 8,
@@ -167,7 +201,7 @@ class OverviewScreen extends StatelessWidget {
     DemoAdKeys.interLanguage => LanguageScreen(ads: ads),
     DemoAdKeys.nativeFullOnboarding ||
     DemoAdKeys.interOnboarding => IntroScreen(ads: ads),
-    _ when key.startsWith('native_onboarding_') => IntroScreen(ads: ads),
+    _ when DemoAdKeys.isNativeOnboarding(key) => IntroScreen(ads: ads),
     DemoAdKeys.nativeGetStart ||
     DemoAdKeys.nativeGetStart2 ||
     DemoAdKeys.interStart => GetStartScreen(ads: ads),

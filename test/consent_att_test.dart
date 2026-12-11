@@ -43,8 +43,7 @@ void main() {
 
     final result = await manager.requestIfNeeded(
       config: const AdsConsentConfig(
-        trackingAuthorizationMode:
-            AdsTrackingAuthorizationMode.umpWithFallback,
+        trackingAuthorizationMode: AdsTrackingAuthorizationMode.umpWithFallback,
       ),
       logger: logger,
     );

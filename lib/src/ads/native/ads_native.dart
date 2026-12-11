@@ -210,6 +210,7 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
                 factoryId: widget.placement.nativeFactoryId,
                 width: widget.width,
                 height: widget.height,
+                style: widget.placement.nativeStyle,
               );
         }
 

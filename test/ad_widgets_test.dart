@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:core_ads/core_ads.dart';
 import 'package:flutter/foundation.dart';
@@ -1007,6 +1008,66 @@ void main() {
     expect(repository.clearedPlacements.length, cleared);
   });
 
+  testWidgets(
+    'full-screen native counts wait_ms down before the close button',
+    (tester) async {
+      final repository = _FakeAdsRepository();
+      await CoreAds.initialize(_config(), repository: repository);
+      const step = AdScenarioStep(
+        branch: 'native_inter',
+        placement: _nativeA,
+        ids: ['native-a'],
+        waitTime: Duration(milliseconds: 2500),
+        collapseClickCounts: {},
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AdsFullScreenNative(step: step, onClose: () {}),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      // Góc cung tiến trình quanh số đếm (0 khi chưa vẽ cung).
+      double ringSweep() {
+        var sweep = 0.0;
+        expect(
+          find.descendant(
+            of: find.byType(NativeAdCountdown),
+            matching: find.byType(CustomPaint),
+          ),
+          paints..everything((method, arguments) {
+            if (method == #drawArc) sweep = arguments[2] as double;
+            return true;
+          }),
+        );
+        return sweep;
+      }
+
+      // 2500 ms: số đầu giữ phần lẻ (0,5 s), các số sau mỗi số 1 giây.
+      expect(find.text('3'), findsOneWidget);
+      expect(find.byIcon(Icons.close), findsNothing);
+      expect(ringSweep(), lessThan(0.1));
+      await tester.pump(const Duration(milliseconds: 499));
+      expect(find.text('3'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(find.text('2'), findsOneWidget);
+      // Vòng chạy đều, không nhảy theo số: 1250 / 2500 ms là nửa vòng.
+      await tester.pump(const Duration(milliseconds: 750));
+      expect(ringSweep(), closeTo(math.pi, 0.1));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('1'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('1'), findsNothing);
+      expect(find.byIcon(Icons.close), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('full-screen native refresh pauses while the app is inactive', (
     tester,
   ) async {
@@ -1285,6 +1346,7 @@ class _FakeAdsRepository implements AdsRepository {
   Future<AdResult<void>> showInterstitial(
     AdPlacement placement, {
     void Function()? onShown,
+    bool ignoreCooldown = false,
   }) async {
     return const AdResult.failure(AdFailure.notReady());
   }

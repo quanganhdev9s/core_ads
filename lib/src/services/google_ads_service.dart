@@ -12,6 +12,7 @@ import '../core/events/ads_event.dart';
 import '../core/events/ads_failure_event.dart';
 import '../core/events/ads_paid_event.dart';
 import '../core/events/ads_reward_event.dart';
+import '../core/fullscreen/fullscreen_cover_watch.dart';
 import '../core/logging/ads_logger.dart';
 import '../core/results/ad_failure.dart';
 import '../core/results/ad_result.dart';
@@ -726,33 +727,42 @@ class GoogleAdsService implements AdsService {
     }
 
     final completer = Completer<AdResult<void>>();
+    final watch = FullscreenCoverWatch(
+      onNotCovered: () =>
+          _giveUpShow(placement, ad, _interstitialAds, completer),
+    );
     ad.fullScreenContentCallback = FullScreenContentCallback<InterstitialAd>(
       onAdDismissedFullScreenContent: (ad) {
+        watch.stop();
+        if (completer.isCompleted) return;
         ad.dispose();
         _interstitialAds.remove(placement);
         _emitDismissed(placement);
-        if (!completer.isCompleted) {
-          completer.complete(const AdResult.success(null));
-        }
+        completer.complete(const AdResult.success(null));
       },
       onAdFailedToShowFullScreenContent: (ad, error) {
+        watch.stop();
+        if (completer.isCompleted) return;
         ad.dispose();
         _interstitialAds.remove(placement);
         _emitFailed(placement, _mapAdError(error));
-        if (!completer.isCompleted) {
-          completer.complete(AdResult.failure(_mapAdError(error)));
-        }
+        completer.complete(AdResult.failure(_mapAdError(error)));
       },
       onAdShowedFullScreenContent: (_) {
+        if (completer.isCompleted) return;
         onShown?.call();
         _emitShown(placement);
       },
-      onAdImpression: (_) => _emitImpression(placement),
+      onAdImpression: (_) {
+        watch.markCovered();
+        _emitImpression(placement);
+      },
       onAdClicked: (_) => _emitClicked(placement),
     );
 
     try {
       ad.show();
+      watch.start();
     } catch (error) {
       ad.dispose();
       _interstitialAds.remove(placement);
@@ -778,33 +788,41 @@ class GoogleAdsService implements AdsService {
     }
 
     final completer = Completer<AdResult<void>>();
+    final watch = FullscreenCoverWatch(
+      onNotCovered: () => _giveUpShow(placement, ad, _appOpenAds, completer),
+    );
     ad.fullScreenContentCallback = FullScreenContentCallback<AppOpenAd>(
       onAdDismissedFullScreenContent: (ad) {
+        watch.stop();
+        if (completer.isCompleted) return;
         ad.dispose();
         _appOpenAds.remove(placement);
         _emitDismissed(placement);
-        if (!completer.isCompleted) {
-          completer.complete(const AdResult.success(null));
-        }
+        completer.complete(const AdResult.success(null));
       },
       onAdFailedToShowFullScreenContent: (ad, error) {
+        watch.stop();
+        if (completer.isCompleted) return;
         ad.dispose();
         _appOpenAds.remove(placement);
         _emitFailed(placement, _mapAdError(error));
-        if (!completer.isCompleted) {
-          completer.complete(AdResult.failure(_mapAdError(error)));
-        }
+        completer.complete(AdResult.failure(_mapAdError(error)));
       },
       onAdShowedFullScreenContent: (_) {
+        if (completer.isCompleted) return;
         onShown?.call();
         _emitShown(placement);
       },
-      onAdImpression: (_) => _emitImpression(placement),
+      onAdImpression: (_) {
+        watch.markCovered();
+        _emitImpression(placement);
+      },
       onAdClicked: (_) => _emitClicked(placement),
     );
 
     try {
       ad.show();
+      watch.start();
     } catch (error) {
       ad.dispose();
       _appOpenAds.remove(placement);
@@ -815,6 +833,24 @@ class GoogleAdsService implements AdsService {
       }
     }
     return completer.future;
+  }
+
+  /// [FullscreenCoverWatch] hết giờ mà quảng cáo chưa phủ màn: bỏ ad, trả lỗi
+  /// `fullscreen_not_covered` để luồng đi tiếp. Callback đến muộn của ad này
+  /// bị bỏ qua (completer đã xong); ad mới tải cho placement không bị đụng tới.
+  void _giveUpShow<T extends Ad>(
+    AdPlacement placement,
+    T ad,
+    Map<AdPlacement, T> ads,
+    Completer<AdResult<void>> completer,
+  ) {
+    if (completer.isCompleted) return;
+    if (identical(ads[placement], ad)) ads.remove(placement);
+    ad.dispose();
+    const failure = AdFailure.notCovered();
+    _logger.log('${placement.key}: ${failure.message}');
+    _emitFailed(placement, failure);
+    completer.complete(const AdResult.failure(failure));
   }
 
   AdResult<void> _missingAdUnitId(AdPlacement placement) {

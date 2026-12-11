@@ -27,11 +27,8 @@ extension _ResumeFlow on AdScenarioController {
     }
     final navigator = _resumeNavigatorKey?.currentState;
     if (navigator == null || !navigator.mounted) return null;
-    final welcomeBack = _welcomeBack;
-    // Màn mặc định cho `custom_ui: false` chưa có: hiện quảng cáo ngay.
-    if (welcomeBack == null ||
-        !plan.customUi ||
-        plan.format == AdConfigFormat.aoa) {
+    // `aoa`: không có màn Welcome Back, App Open hiện ngay.
+    if (plan.format == AdConfigFormat.aoa) {
       return showFullscreenAds(
         navigator.context,
         key,
@@ -39,6 +36,16 @@ extension _ResumeFlow on AdScenarioController {
         readyTimeout: _resumeReadyTimeout,
       );
     }
+    // `custom_ui: true` + app có màn riêng: màn của app; còn lại màn mặc định.
+    final appScreen = plan.customUi ? _welcomeBack : null;
+    final style = _welcomeBackStyle;
+    final AdWelcomeBackBuilder welcomeBack =
+        appScreen ??
+        (context, request) => AdWelcomeBackScreen(
+          controller: this,
+          request: request,
+          style: style,
+        );
 
     _welcomeBackOpen = true;
     AdScenarioShowResult? result;
@@ -46,19 +53,38 @@ extension _ResumeFlow on AdScenarioController {
     Future<AdScenarioShowResult>? continuing;
     late final Route<void> route;
     Future<AdScenarioShowResult> continueFrom(BuildContext context) async {
-      final shown = await showFullscreenAds(
+      void closeWelcomeBack() {
+        if (route.isActive) navigator.removeRoute(route);
+      }
+
+      // Màn của app: chờ ad như showFullscreenAds. Màn mặc định đã chờ ad
+      // lúc mở: Continue chỉ hiện ad đã tải xong.
+      final shown = await _showFullscreenAds(
         context,
         key,
-        loading: _resumeLoading,
-        readyTimeout: _resumeReadyTimeout,
+        onboardingPage: null,
+        loading: appScreen != null ? _resumeLoading : null,
+        preloadNextAd: true,
+        skipInterstitial: false,
+        onBeforeInterstitialShow: null,
+        onAdReady: null,
+        loadTimeout: appScreen != null ? _resumeReadyTimeout : Duration.zero,
+        readyOnly: appScreen == null,
+        // Native đóng thì gỡ Welcome Back cùng khung hình với màn nền, không
+        // để lộ lại màn này trong lúc luồng chờ native gỡ hẳn.
+        onNativeClosed: closeWelcomeBack,
       );
       result = shown;
-      if (route.isActive) navigator.removeRoute(route);
+      closeWelcomeBack();
       return shown;
     }
 
-    route = MaterialPageRoute<void>(
-      builder: (context) => welcomeBack(
+    // Mở và gỡ không hiệu ứng, như màn loading và màn nền native: không có
+    // lúc hai màn chồng lên nhau nửa trong suốt.
+    route = PageRouteBuilder<void>(
+      transitionDuration: Duration.zero,
+      reverseTransitionDuration: Duration.zero,
+      pageBuilder: (context, animation, secondaryAnimation) => welcomeBack(
         context,
         AdResumeRequest._(
           plan: plan,

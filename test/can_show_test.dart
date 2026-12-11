@@ -70,6 +70,64 @@ void main() {
   );
 
   test(
+    'interstitial ignoreCooldown shows inside the gap and still marks it',
+    () async {
+      var now = _now;
+      final fullscreenAdController = FullscreenAdController(
+        cooldown: const FullscreenAdCooldownConfig(
+          interstitialInterval: Duration(seconds: 7),
+        ),
+        now: () => now,
+      );
+      final manager = InterstitialManager(
+        service: _FakeAdsService(),
+        consentManager: ConsentManager(),
+        placement: _interstitial,
+        fullscreenAdController: fullscreenAdController,
+        preloadAfterShow: false,
+      );
+      await manager.load();
+      fullscreenAdController.markShown(_interstitial);
+
+      expect((await manager.show()).isFailure, isTrue);
+      now = _now.add(const Duration(seconds: 1));
+      expect((await manager.show(ignoreCooldown: true)).isSuccess, isTrue);
+
+      // Lần bỏ qua khoảng nghỉ vẫn làm mốc mới cho lần sau.
+      await manager.load();
+      now = _now.add(const Duration(seconds: 7));
+      expect(manager.canShow, isFalse);
+      now = _now.add(const Duration(seconds: 8));
+      expect(manager.canShow, isTrue);
+    },
+  );
+
+  test(
+    'interstitial remembers the screen orientation it was loaded in',
+    () async {
+      var landscape = true;
+      final manager = InterstitialManager(
+        service: _FakeAdsService(),
+        consentManager: ConsentManager(),
+        placement: _interstitial,
+        fullscreenAdController: FullscreenAdController(),
+        preloadAfterShow: false,
+        screenIsLandscape: () => landscape,
+      );
+      expect(manager.loadedInLandscape, isNull);
+
+      await manager.load();
+      landscape = false;
+      expect(manager.loadedInLandscape, isTrue);
+
+      await manager.show();
+      expect(manager.loadedInLandscape, isNull);
+      await manager.load();
+      expect(manager.loadedInLandscape, isFalse);
+    },
+  );
+
+  test(
     'rewarded canShow depends on ready status and fullscreen lock',
     () async {
       final fullscreenAdController = FullscreenAdController();

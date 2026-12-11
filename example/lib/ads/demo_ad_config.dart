@@ -39,7 +39,8 @@ const String demoAdConfigJson = r'''
         "inter_gap_ignore": [
           "ads_splash",
           "inter_language",
-          "inter_onboarding"
+          "inter_onboarding",
+          "inter_test_orientation"
         ]
       },
       "placements": {
@@ -201,7 +202,7 @@ const String demoAdConfigJson = r'''
           "template": "Full2",
           "wait_ms": 3000,
           "fallback": "show_available",
-          "custom_ui": true
+          "custom_ui": false
         },
         "native_welcome_back": {
           "type": "native",
@@ -212,7 +213,7 @@ const String demoAdConfigJson = r'''
               "ca-app-pub-3940256099942544/2247696110"
             ]
           },
-          "template": "cta_top_purple"
+          "template": "Big1"
         },
         "banner_home": {
           "type": "banner",
@@ -334,6 +335,21 @@ const String demoAdConfigJson = r'''
           "ad_type": "native_as_inter",
           "enable": true,
           "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Full1",
+          "wait_ms": 3000
+        },
+        "inter_test_orientation": {
+          "type": "inter",
+          "ad_type": "inter_then_native",
+          "enable": true,
+          "ad_ids": {
+            "inter": [
+              "ca-app-pub-3940256099942544/1033173712"
+            ],
             "native": [
               "ca-app-pub-3940256099942544/2247696110"
             ]
@@ -611,7 +627,7 @@ const String demoAdConfigJson = r'''
               "ca-app-pub-3940256099942544/2247696110"
             ]
           },
-          "template": "cta_top_purple"
+          "template": "Big1"
         },
         "banner_home": {
           "type": "banner",

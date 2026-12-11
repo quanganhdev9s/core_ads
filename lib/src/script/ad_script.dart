@@ -65,6 +65,11 @@ final class AdScript {
 
   AdScriptPlacement? operator [](String key) => placements[key];
 
+  /// Placement native ở chân màn Welcome Back mặc định. Tên duy nhất package
+  /// tự đọc theo tên (app không gọi placement này), nên JSON phải đặt đúng tên
+  /// này. Native sau inter của `on_resume` dùng ID của chính `on_resume`.
+  static const welcomeBackNativeKey = 'native_welcome_back';
+
   /// Tên placement loại `resume` (mỗi phiên bản chỉ có 1), null nếu không có.
   String? get resumeKey {
     for (final placement in placements.values) {

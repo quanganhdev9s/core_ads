@@ -1,3 +1,5 @@
+import 'dart:ui' show Color;
+
 /// Tên các thuộc tính style trong JSON và key truyền qua native factory.
 abstract final class NativeAdStyleKeys {
   static const ctaBackground = 'cta_bg';
@@ -25,6 +27,15 @@ final class NativeAdStyle {
   NativeAdStyle._(this.values);
 
   final Map<String, Object> values;
+
+  /// Màu của [key] (`#RRGGBB` hoặc `#AARRGGBB`); null khi style không đặt.
+  Color? color(String key) {
+    final value = values[key];
+    if (value is! String) return null;
+    final hex = value.substring(1);
+    final color = int.parse(hex, radix: 16);
+    return Color(hex.length == 6 ? 0xFF000000 | color : color);
+  }
 
   static const _colors = {
     NativeAdStyleKeys.ctaBackground,

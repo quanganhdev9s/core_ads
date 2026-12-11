@@ -30,6 +30,12 @@ class AdFailure {
     Object? cause,
   ]) : this(code: 'missing_native_ad_factory', message: message, cause: cause);
 
+  /// Đã gọi show quảng cáo toàn màn mà sau 5 giây vẫn không có gì phủ lên
+  /// app (adapter lỗi, không báo hiện / đóng); luồng coi như không hiện được.
+  const AdFailure.notCovered([
+    String message = 'Fullscreen ad did not cover the app within 5 seconds',
+  ]) : this(code: 'fullscreen_not_covered', message: message);
+
   /// An unknown error occurred.
   const AdFailure.unknown([String message = 'Unknown ads error', Object? cause])
     : this(code: 'unknown', message: message, cause: cause);

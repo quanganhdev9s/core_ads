@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import '../app/example_navigator.dart';
 import '../pages/scripted/welcome_back_screen.dart';
 import 'demo_ad_config.dart';
-import 'demo_ad_loading.dart';
 import 'scripted_demo_ads.dart';
 import 'demo_ad_keys.dart';
 
@@ -16,7 +15,19 @@ class DemoAdsController extends ChangeNotifier {
   /// Đăng ký nhận sự kiện tải quảng cáo ngay khi controller được tạo.
   DemoAdsController() {
     CoreAds.addLoadListener(_onAdLoad);
+    // Soi lifecycle khi quảng cáo toàn màn phủ lên app (FullscreenCoverWatch
+    // coi app rời `resumed` là đã phủ).
+    _lifecycle = AppLifecycleListener(
+      onStateChange: (state) {
+        debugPrint(
+          'CORE_ADS_TRACE ${DateTime.now().toIso8601String()} '
+          'lifecycle ${state.name}',
+        );
+      },
+    );
   }
+
+  late final AppLifecycleListener _lifecycle;
 
   AdScenarioController? _ads;
   bool _disposed = false;
@@ -74,7 +85,7 @@ class DemoAdsController extends ChangeNotifier {
       // Quảng cáo khi quay lại app; màn Welcome Back là UI của app.
       loaded.startResumeAds(
         navigatorKey: exampleNavigatorKey,
-        loading: const DemoAdLoading(),
+        loading: const AdLoadingView(),
         welcomeBack: (context, request) =>
             DemoWelcomeBackScreen(ads: this, request: request),
       );
@@ -164,7 +175,7 @@ class DemoAdsController extends ChangeNotifier {
       final result = await ads.showFullscreenAds(
         context,
         key,
-        loading: const DemoAdLoading(),
+        loading: const AdLoadingView(),
         preloadNextAd: preloadNextAd,
         onBeforeInterstitialShow: (placement) =>
             _showInterstitialToast(context, placement.key),
@@ -182,6 +193,34 @@ class DemoAdsController extends ChangeNotifier {
     }
   }
 
+  /// Chạy luồng quay lại app ngay (không cần đưa app xuống nền): `on_resume`
+  /// kiểu inter mở màn Welcome Back (mặc định khi `custom_ui: false`).
+  Future<void> showResumeNow() async {
+    if (!isReady) return;
+    final result = await ads.showResumeAds();
+    log(
+      'on_resume: ${result == null ? 'nothing to show' : 'ad shown ${result.adShown}'}',
+    );
+  }
+
+  /// Mở màn Welcome Back mặc định của package. Màn này chỉ có ở bộ FULL
+  /// (Marketing user, không Premium): `on_resume` inter_then_native,
+  /// `custom_ui: false`; chưa ở bộ đó thì chuyển sang trước.
+  Future<void> showWelcomeBackNow() async {
+    if (!isMarketingUser || isPremium) {
+      await setAudience(marketing: true, premium: false);
+    }
+    await showResumeNow();
+  }
+
+  /// Tải sẵn native toàn màn của trang Onboarding đầu tiên trong `pages`, gọi
+  /// lúc vào Onboarding. Các trang sau package tự tải sẵn sau mỗi lần
+  /// [showOnboardingAds].
+  void preloadOnboardingAds() {
+    if (!isReady) return;
+    unawaited(ads.preloadNative(DemoAdKeys.nativeFullOnboarding));
+  }
+
   /// Trang native toàn màn hình sau trang Onboarding [page] (đếm từ 1); package
   /// chỉ mở khi [page] nằm trong `pages`.
   Future<void> showOnboardingAds(BuildContext context, int page) async {
@@ -193,7 +232,7 @@ class DemoAdsController extends ChangeNotifier {
         context,
         DemoAdKeys.nativeFullOnboarding,
         page: page,
-        loading: const DemoAdLoading(),
+        loading: const AdLoadingView(),
       );
       log('onboarding page $page → native shown: ${result.nativeAdShown}');
     } catch (exception) {
@@ -218,7 +257,7 @@ class DemoAdsController extends ChangeNotifier {
       final result = await ads.showSplashAds(
         context,
         DemoAdKeys.adsSplash,
-        loading: const DemoAdLoading(),
+        loading: const AdLoadingView(),
         readyTimeout: ads.script.settings.splashTimeout,
       );
       log(
@@ -376,6 +415,7 @@ class DemoAdsController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _lifecycle.dispose();
     CoreAds.removeLoadListener(_onAdLoad);
     _ads?.dispose();
     unawaited(CoreAds.dispose());

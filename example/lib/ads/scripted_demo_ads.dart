@@ -1,4 +1,6 @@
 import 'package:core_ads/core_ads.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import 'demo_ad_config.dart';
 import 'example_ad_unit_ids.dart';
@@ -29,6 +31,13 @@ abstract final class ScriptedDemoAds {
     return AdScenarioController(
       initialScript: AdScript.parse(json, scenario: scenario, useTestIds: true),
       useTestIds: true,
+      // Cùng danh sách chiều với Info.plist / AndroidManifest của example: đóng
+      // native toàn màn thì trả lại các chiều này.
+      appOrientations: const [
+        DeviceOrientation.portraitUp,
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ],
       resolveAdUnitIds: (name, type) => [
         switch (type) {
           AdType.appOpen => ExampleAdUnitIds.appOpen,
@@ -46,7 +55,23 @@ abstract final class ScriptedDemoAds {
         adUnitIds: NativeUiPreviewCatalog.withTestIds(ids),
         consent: const AdsConsentConfig(enabled: false),
         enableDebugLogs: true,
+        // In mốc thời gian của từng sự kiện toàn màn để soi trên máy ảo
+        // (`flutter run` / logcat): so với dòng lifecycle của app.
+        callbacks: AdsCallbacks(
+          onShown: (event) => _trace('shown ${event.placement.key}'),
+          onImpression: (event) => _trace('impression ${event.placement.key}'),
+          onDismissed: (event) => _trace('dismissed ${event.placement.key}'),
+          onFailed: (event) =>
+              _trace('failed ${event.placement.key}: ${event.failure.code}'),
+        ),
       ),
     );
+  }
+
+  /// Dòng log có mốc thời gian, lọc bằng `CORE_ADS_TRACE`.
+  static void _trace(String message) {
+    if (kDebugMode) {
+      debugPrint('CORE_ADS_TRACE ${DateTime.now().toIso8601String()} $message');
+    }
   }
 }

@@ -195,6 +195,7 @@ class _FakeAdsRepository implements AdsRepository {
   Future<AdResult<void>> showInterstitial(
     AdPlacement placement, {
     void Function()? onShown,
+    bool ignoreCooldown = false,
   }) async {
     return const AdResult.failure(AdFailure.notReady());
   }

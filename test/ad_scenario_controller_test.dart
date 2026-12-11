@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:core_ads/core_ads.dart';
+import 'package:core_ads/src/ads/native/full_screen_native_backdrop.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/ad_config_json.dart';
@@ -997,7 +999,7 @@ void main() {
         'on_resume': {'type': 'resume', 'ad_type': 'inter_then_native'},
       },
     );
-    final repository = _ScenarioRepository();
+    final repository = _ScenarioRepository()..reportLoadedAsReady = true;
     final ads = repositoryController(source, repository);
     expect((await ads.initialize()).isSuccess, isTrue);
     final navigatorKey = GlobalKey<NavigatorState>();
@@ -1012,22 +1014,28 @@ void main() {
       navigatorKey: navigatorKey,
       appStateStream: events.stream,
     );
+    // Quay lại app: màn Welcome Back mặc định, bấm Continue mới hiện ad.
     Future<void> returnToApp() async {
       events
         ..add(AppState.background)
         ..add(AppState.foreground);
+      await tester.pumpAndSettle();
+      if (find.text('Welcome Back').evaluate().isEmpty) return;
+      await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
     }
 
     // Foreground lúc mở app (chưa từng xuống nền) không tính là quay lại.
     events.add(AppState.foreground);
     await tester.pumpAndSettle();
+    expect(find.text('Welcome Back'), findsNothing);
     expect(repository.interstitialShows, 0);
 
     await returnToApp();
     expect(repository.interstitialShows, 1);
     expect(find.byType(AdsFullScreenNative), findsOneWidget);
     await closeNative(tester);
+    expect(find.text('Welcome Back'), findsNothing);
     expect(find.text('Home'), findsOneWidget);
 
     ads.skipNextResume();
@@ -1059,14 +1067,20 @@ void main() {
     startResume(
       WidgetTester tester,
       String adType,
-      Map<AdType, Duration> loadDelays,
-    ) async {
+      Map<AdType, Duration> loadDelays, {
+      bool customUi = false,
+    }) async {
       final source = adConfigJson(
         full: {
-          'on_resume': {'type': 'resume', 'ad_type': adType},
+          'on_resume': {
+            'type': 'resume',
+            'ad_type': adType,
+            'custom_ui': customUi,
+          },
         },
       );
-      final repository = _SlowLoadRepository(loadDelays);
+      final repository = _SlowLoadRepository(loadDelays)
+        ..reportLoadedAsReady = true;
       final ads = repositoryController(source, repository);
       expect((await ads.initialize()).isSuccess, isTrue);
       final navigatorKey = GlobalKey<NavigatorState>();
@@ -1081,6 +1095,12 @@ void main() {
         navigatorKey: navigatorKey,
         loading: const Text('Loading'),
         appStateStream: events.stream,
+        welcomeBack: (context, request) => Scaffold(
+          body: FilledButton(
+            onPressed: request.onContinue,
+            child: const Text('App continue'),
+          ),
+        ),
       );
       return (
         ads: ads,
@@ -1136,13 +1156,16 @@ void main() {
     });
 
     testWidgets('in total when the interstitial is missing', (tester) async {
-      // inter_then_native: inter chưa về sau 5 giây thì không chờ thêm native.
+      // inter_then_native, màn Welcome Back của app: inter chưa về sau 5 giây
+      // thì không chờ thêm native.
       final resume = await startResume(tester, 'inter_then_native', {
         AdType.interstitial: const Duration(seconds: 8),
-        AdType.native: const Duration(seconds: 1),
-      });
+        AdType.native: const Duration(seconds: 6),
+      }, customUi: true);
 
       resume.returnToApp();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('App continue'));
       await tester.pump();
       await tester.pump();
       expect(find.text('Loading'), findsOneWidget);
@@ -1158,17 +1181,56 @@ void main() {
 
       await resume.dispose();
     });
+
+    testWidgets('but the default Welcome Back waits 3 s, then shows only '
+        'ready ads', (tester) async {
+      final resume = await startResume(tester, 'inter_then_native', {
+        AdType.interstitial: const Duration(seconds: 8),
+        AdType.native: const Duration(seconds: 1),
+      });
+
+      resume.returnToApp();
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Welcome Back'), findsOneWidget);
+      // Mở không hiệu ứng: Home đã bị che hẳn, không chồng nửa trong suốt.
+      expect(find.text('Home'), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.text('Continue'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 2900));
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+      // Hết 3 giây: Continue bấm được (không có native chân màn nên không
+      // đếm ngược). Inter chưa về thì bỏ, native đã tải thì hiện; không mở
+      // màn loading.
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await tester.tap(find.text('Continue'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Loading'), findsNothing);
+      await tester.pumpAndSettle();
+      expect(resume.repository.interstitialShows, 0);
+      expect(find.byType(AdsFullScreenNative), findsOneWidget);
+      // Đóng native: Welcome Back gỡ cùng lúc, khung kế tiếp là Home luôn.
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pump();
+      expect(find.text('Welcome Back'), findsNothing);
+      expect(find.text('Home'), findsOneWidget);
+
+      // Lượt tải inter vẫn chạy tiếp tới giây thứ 8.
+      await tester.pump(const Duration(seconds: 5));
+      await resume.dispose();
+    });
   });
 
-  for (final (adType, customUi, opensScreen) in [
-    ('inter', true, true),
-    ('inter', false, false),
-    ('aoa', true, false),
+  for (final (adType, customUi, screen) in [
+    ('inter', true, 'app'),
+    ('inter', false, 'default'),
+    ('aoa', true, null),
   ]) {
-    testWidgets('resume $adType custom_ui=$customUi '
-        '${opensScreen ? 'opens' : 'skips'} the app Welcome Back screen', (
-      tester,
-    ) async {
+    testWidgets('resume $adType custom_ui=$customUi opens '
+        '${screen ?? 'no'} Welcome Back screen', (tester) async {
       final source = adConfigJson(
         full: {
           'on_resume': {
@@ -1210,12 +1272,22 @@ void main() {
       await tester.pumpAndSettle();
       int shows() => repository.interstitialShows + repository.appOpenShows;
 
-      if (opensScreen) {
-        expect(find.text('Welcome back'), findsOneWidget);
+      // Màn của app có chữ 'Welcome back', màn mặc định 'Welcome Back'.
+      final title = screen == 'app' ? 'Welcome back' : 'Welcome Back';
+      expect(
+        find.text('Welcome back'),
+        screen == 'app' ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.text('Welcome Back'),
+        screen == 'default' ? findsOneWidget : findsNothing,
+      );
+      if (screen != null) {
+        expect(find.text(title), findsOneWidget);
         expect(shows(), 0);
         // Bấm 2 lần liền: chỉ 1 lần hiện quảng cáo, màn đóng sau khi ad xong.
         await tester.tap(find.text('Continue'));
-        await tester.tap(find.text('Continue'));
+        await tester.tap(find.text('Continue'), warnIfMissed: false);
         await tester.pumpAndSettle();
       }
       expect(shows(), 1);
@@ -1226,6 +1298,7 @@ void main() {
         1,
       );
       expect(find.text('Welcome back'), findsNothing);
+      expect(find.text('Welcome Back'), findsNothing);
       expect(find.text('Home'), findsOneWidget);
 
       ads.dispose();
@@ -1236,16 +1309,548 @@ void main() {
     });
   }
 
-  testWidgets('splash fallback skips native_as_inter and obeys inter gaps', (
+  testWidgets('default Welcome Back: native_welcome_back at the bottom, '
+      '3 s countdown, Back continues', (tester) async {
+    tester.view
+      ..physicalSize = const Size(400, 500)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final source = adConfigJson(
+      full: {
+        'on_resume': {'type': 'resume', 'ad_type': 'inter'},
+        // Full1 không có chiều cao gợi ý (mặc định 360): bị giới hạn 60% màn.
+        'native_welcome_back': {
+          'type': 'native',
+          'ad_type': 'native',
+          'template': 'Full1',
+        },
+      },
+    );
+    final repository = _ScenarioRepository();
+    final ads = repositoryController(source, repository);
+    expect((await ads.initialize()).isSuccess, isTrue);
+    final navigatorKey = GlobalKey<NavigatorState>();
+    final events = StreamController<AppState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navigatorKey,
+        theme: ThemeData(brightness: Brightness.dark),
+        home: const Scaffold(body: Text('Home')),
+      ),
+    );
+    ads.startResumeAds(
+      navigatorKey: navigatorKey,
+      appStateStream: events.stream,
+      welcomeBackStyle: AdWelcomeBackStyle(
+        continueCountdownLabel: (context, seconds) => 'Wait $seconds',
+      ),
+    );
+    events
+      ..add(AppState.background)
+      ..add(AppState.foreground);
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Welcome Back'), findsOneWidget);
+    final native = find.byType(AdsNative);
+    expect(
+      tester.widget<AdsNative>(native).placement.key,
+      'native_welcome_back.native',
+    );
+    // Template gốc trên màn tối: thẻ đen, nút xanh đậm như thiết kế.
+    final darkStyle = tester.widget<AdsNative>(native).placement.nativeStyle!;
+    expect(darkStyle.values[NativeAdStyleKeys.cardBackground], '#000000');
+    expect(darkStyle.values[NativeAdStyleKeys.ctaBackground], '#225AE3');
+    expect(tester.getSize(native).height, 300);
+    // Màn mở không hiệu ứng: native chân màn hiện ngay nên không còn nút
+    // quay vòng, đếm ngược 3 giây tính từ lúc mở màn.
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('Wait 3'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Wait 2'), findsOneWidget);
+    await tester.tap(find.text('Wait 2'));
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(repository.interstitialShows, 0);
+    expect(find.text('Welcome Back'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('Continue'), findsOneWidget);
+    // Back = Continue: hiện inter của on_resume rồi đóng màn.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(repository.interstitialShows, 1);
+    expect(find.text('Welcome Back'), findsNothing);
+    expect(find.text('Home'), findsOneWidget);
+
+    ads.dispose();
+    unawaited(events.close());
+    await tester.pumpWidget(const SizedBox.shrink());
+    await CoreAds.dispose();
+  });
+
+  for (final (name, size, padding, textScale, scrolls) in [
+    // Máy thường: đủ chỗ cho phần đầu cao cố định, thừa chỗ để trống.
+    ('tall phone', const Size(400, 900), 24.0, 1.0, false),
+    // Máy thấp, xoay ngang, chữ 200%: phần trên native cuộn được.
+    ('short phone', const Size(320, 360), 24.0, 1.0, true),
+    ('landscape phone', const Size(667, 375), 0.0, 1.0, true),
+    ('320×480 phone at 200% text', const Size(320, 480), 24.0, 2.0, true),
+  ]) {
+    testWidgets('default Welcome Back on a $name: a fixed-height picture with '
+        'the title and Continue over its bottom${scrolls ? ', scrolls' : ''}', (
+      tester,
+    ) async {
+      tester.view
+        ..physicalSize = size
+        ..devicePixelRatio = 1
+        ..padding = FakeViewPadding(top: padding);
+      tester.platformDispatcher.textScaleFactorTestValue = textScale;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final source = adConfigJson(
+        full: {
+          'on_resume': {'type': 'resume', 'ad_type': 'inter'},
+          'native_welcome_back': {
+            'type': 'native',
+            'ad_type': 'native',
+            'template': 'Big1',
+          },
+        },
+      );
+      final ads = repositoryController(source, _ScenarioRepository());
+      expect((await ads.initialize()).isSuccess, isTrue);
+      final navigatorKey = GlobalKey<NavigatorState>();
+      final events = StreamController<AppState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigatorKey,
+          home: const Scaffold(body: Text('Home')),
+        ),
+      );
+      ads.startResumeAds(
+        navigatorKey: navigatorKey,
+        appStateStream: events.stream,
+      );
+      events
+        ..add(AppState.background)
+        ..add(AppState.foreground);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 3));
+      expect(tester.takeException(), isNull);
+
+      final screen = find.byType(AdWelcomeBackScreen);
+      final image = find.descendant(of: screen, matching: find.byType(Image));
+      final nativeTop = tester.getTopLeft(find.byType(AdsNative)).dy;
+      final scrollable = tester.state<ScrollableState>(
+        find.descendant(of: screen, matching: find.byType(Scrollable)),
+      );
+      expect(tester.getSize(image).height, AdWelcomeBackScreen.headerHeight);
+      // Mở ra thấy ngay tiêu đề và nút Continue, đè lên đáy ảnh, trên native.
+      final imageRect = tester.getRect(image);
+      final title = tester.getRect(find.text('Welcome Back'));
+      final button = tester.getRect(find.byType(TextButton));
+      expect(title.top, greaterThanOrEqualTo(0));
+      expect(title.top, greaterThan(imageRect.top));
+      expect(button.top, greaterThan(title.bottom));
+      expect(button.bottom, lessThanOrEqualTo(imageRect.bottom));
+      expect(button.bottom, lessThanOrEqualTo(nativeTop));
+      // Chữ nằm trọn trong nút, kể cả khi phóng to.
+      final label = tester.getRect(find.text('Continue'));
+      expect(button.top, lessThanOrEqualTo(label.top));
+      expect(button.bottom, greaterThanOrEqualTo(label.bottom));
+      expect(button.height, greaterThanOrEqualTo(48));
+      // Một dòng chữ cao 24 × tỉ lệ chữ: không bị nút ép thấp đi.
+      expect(label.height, greaterThanOrEqualTo(24 * textScale));
+      if (!scrolls) {
+        // Đủ chỗ: ảnh sát mép trên (dưới thanh trạng thái), không cuộn.
+        expect(imageRect.top, 0);
+        expect(scrollable.position.maxScrollExtent, 0);
+      } else {
+        // Thiếu chỗ: phần trên ảnh bị che; kéo xuống để xem hết ảnh, native
+        // đứng yên.
+        expect(
+          scrollable.position.maxScrollExtent,
+          closeTo(AdWelcomeBackScreen.headerHeight - nativeTop, 0.01),
+        );
+        expect(imageRect.top, closeTo(nativeTop - imageRect.height, 0.01));
+        await tester.dragFrom(
+          Offset(size.width / 2, nativeTop / 2),
+          const Offset(0, 1000),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.getRect(image).top, closeTo(0, 0.01));
+        expect(tester.getTopLeft(find.byType(AdsNative)).dy, nativeTop);
+      }
+
+      ads.dispose();
+      unawaited(events.close());
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
+      await CoreAds.dispose();
+    });
+  }
+
+  for (final (template, reloads) in [('Big1', true), ('wb_custom', false)]) {
+    testWidgets(
+      'default Welcome Back with $template: the app turning dark '
+      'while it is open ${reloads ? 'reloads the native in dark colors' : 'keeps the native'}',
+      (tester) async {
+        tester.view
+          ..physicalSize = const Size(400, 900)
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final source = adConfigJson(
+          full: {
+            'on_resume': {'type': 'resume', 'ad_type': 'inter'},
+            'native_welcome_back': {
+              'type': 'native',
+              'ad_type': 'native',
+              'template': template,
+            },
+          },
+          templates: {
+            'wb_custom': {'base': 'Big1', 'cta_bg': '#FF0000'},
+          },
+        );
+        final repository = _ScenarioRepository();
+        final ads = repositoryController(source, repository);
+        expect((await ads.initialize()).isSuccess, isTrue);
+        final navigatorKey = GlobalKey<NavigatorState>();
+        final events = StreamController<AppState>();
+        Widget app(ThemeMode mode) => MaterialApp(
+          navigatorKey: navigatorKey,
+          theme: ThemeData(),
+          darkTheme: ThemeData(brightness: Brightness.dark),
+          themeMode: mode,
+          home: const Scaffold(body: Text('Home')),
+        );
+        List<Object?> nativeLoads() => [
+          for (final placement in repository.loadedPlacements)
+            if (placement.key == 'native_welcome_back.native')
+              placement.nativeStyle?.values[NativeAdStyleKeys.ctaBackground],
+        ];
+        await tester.pumpWidget(app(ThemeMode.light));
+        ads.startResumeAds(
+          navigatorKey: navigatorKey,
+          appStateStream: events.stream,
+        );
+        events
+          ..add(AppState.background)
+          ..add(AppState.foreground);
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        final light = reloads ? '#3375FA' : '#FF0000';
+        expect(nativeLoads(), [light]);
+
+        // App đổi sang tối khi màn đang mở; theme chuyển có hiệu ứng.
+        await tester.pumpWidget(app(ThemeMode.dark));
+        for (var i = 0; i < 5; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(tester.takeException(), isNull);
+        final native = tester.widget<AdsNative>(find.byType(AdsNative));
+        if (reloads) {
+          expect(repository.clearedKeys, ['native_welcome_back.native']);
+          expect(nativeLoads(), [light, '#225AE3']);
+          expect(
+            native.placement.nativeStyle!.values[NativeAdStyleKeys
+                .ctaBackground],
+            '#225AE3',
+          );
+        } else {
+          expect(repository.clearedKeys, isEmpty);
+          expect(nativeLoads(), [light]);
+        }
+
+        ads.dispose();
+        unawaited(events.close());
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 5));
+        await CoreAds.dispose();
+      },
+    );
+  }
+
+  testWidgets('default Welcome Back opened while the theme is still turning '
+      'dark ends with a dark native', (tester) async {
+    tester.view
+      ..physicalSize = const Size(400, 900)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final source = adConfigJson(
+      full: {
+        'on_resume': {'type': 'resume', 'ad_type': 'inter'},
+        'native_welcome_back': {
+          'type': 'native',
+          'ad_type': 'native',
+          'template': 'Big1',
+        },
+      },
+    );
+    final repository = _ScenarioRepository();
+    final ads = repositoryController(source, repository);
+    expect((await ads.initialize()).isSuccess, isTrue);
+    final navigatorKey = GlobalKey<NavigatorState>();
+    final events = StreamController<AppState>();
+    Widget app(ThemeMode mode) => MaterialApp(
+      navigatorKey: navigatorKey,
+      theme: ThemeData(),
+      darkTheme: ThemeData(brightness: Brightness.dark),
+      themeMode: mode,
+      home: const Scaffold(body: Text('Home')),
+    );
+    await tester.pumpWidget(app(ThemeMode.light));
+    ads.startResumeAds(
+      navigatorKey: navigatorKey,
+      appStateStream: events.stream,
+    );
+    // Vừa đổi chế độ tối của máy rồi quay lại app: theme đang chuyển thì màn
+    // mở (nửa đầu hiệu ứng vẫn là theme sáng).
+    await tester.pumpWidget(app(ThemeMode.dark));
+    events
+      ..add(AppState.background)
+      ..add(AppState.foreground);
+    await tester.pump();
+    await tester.pump();
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(tester.takeException(), isNull);
+    final native = tester.widget<AdsNative>(find.byType(AdsNative));
+    expect(
+      native.placement.nativeStyle!.values[NativeAdStyleKeys.ctaBackground],
+      '#225AE3',
+    );
+    expect(
+      repository.loadedPlacements
+          .where((p) => p.key == 'native_welcome_back.native')
+          .last
+          .nativeStyle!
+          .values[NativeAdStyleKeys.ctaBackground],
+      '#225AE3',
+    );
+
+    ads.dispose();
+    unawaited(events.close());
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 5));
+    await CoreAds.dispose();
+  });
+
+  for (final (template, cardBackground, ctaBackground) in [
+    ('Big1', '#FFFFFF', '#3375FA'),
+    ('wb_custom', null, '#FF0000'),
+  ]) {
+    testWidgets('default Welcome Back colors a $template bottom native for '
+        'the light screen', (tester) async {
+      final source = adConfigJson(
+        full: {
+          'on_resume': {'type': 'resume', 'ad_type': 'inter'},
+          'native_welcome_back': {
+            'type': 'native',
+            'ad_type': 'native',
+            'template': template,
+          },
+        },
+        // Template riêng trong `templates`: giữ nguyên màu của nó.
+        templates: {
+          'wb_custom': {'base': 'Big1', 'cta_bg': '#FF0000'},
+        },
+      );
+      final ads = repositoryController(source, _ScenarioRepository());
+      expect((await ads.initialize()).isSuccess, isTrue);
+      final navigatorKey = GlobalKey<NavigatorState>();
+      final events = StreamController<AppState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigatorKey,
+          home: const Scaffold(body: Text('Home')),
+        ),
+      );
+      ads.startResumeAds(
+        navigatorKey: navigatorKey,
+        appStateStream: events.stream,
+      );
+      events
+        ..add(AppState.background)
+        ..add(AppState.foreground);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+
+      final style = tester
+          .widget<AdsNative>(find.byType(AdsNative))
+          .placement
+          .nativeStyle!;
+      expect(style.values[NativeAdStyleKeys.cardBackground], cardBackground);
+      expect(style.values[NativeAdStyleKeys.ctaBackground], ctaBackground);
+
+      ads.dispose();
+      unawaited(events.close());
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
+      await CoreAds.dispose();
+    });
+  }
+
+  test('resume inter_then_native uses its own ad_ids.native for the native '
+      'after the inter, never native_welcome_back', () {
+    AdScenarioPlan resumePlan({required bool welcomeEnabled}) => controller(
+      adConfigJson(
+        full: {
+          'on_resume': {
+            'type': 'resume',
+            'ad_type': 'inter_then_native',
+            'template': 'Full1',
+          },
+          'native_welcome_back': {
+            'type': 'native',
+            'ad_type': 'native',
+            'enable': welcomeEnabled,
+            'template': 'Big1',
+          },
+        },
+      ),
+    ).resolve('on_resume');
+
+    for (final welcomeEnabled in [true, false]) {
+      final plan = resumePlan(welcomeEnabled: welcomeEnabled);
+      expect(plan.native!.ids, ['on_resume.native']);
+      // Bước riêng, template native toàn màn của on_resume.
+      expect(plan.native!.placement.key, 'on_resume.native_inter');
+      expect(plan.native!.placement.nativeFactoryId, 'Full1');
+      expect(plan.interstitial!.ids, ['on_resume.inter']);
+    }
+  });
+
+  testWidgets('an interstitial that never covers the app skips the native', (
+    tester,
+  ) async {
+    final source = adConfigJson(
+      full: {
+        'inter_home': {'type': 'inter', 'ad_type': 'inter_then_native'},
+      },
+    );
+    final repository = _NotCoveredRepository();
+    final ads = repositoryController(source, repository);
+    expect((await ads.initialize()).isSuccess, isTrue);
+    AdScenarioShowResult? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => FilledButton(
+              onPressed: () async =>
+                  result = await ads.showFullscreenAds(context, 'inter_home'),
+              child: const Text('Show'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Show'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AdsFullScreenNative), findsNothing);
+    // Màn nền mở lúc inter báo hiện đã được gỡ: thấy lại màn cũ.
+    expect(find.byType(FullScreenNativeBackdrop), findsNothing);
+    expect(find.text('Show'), findsOneWidget);
+    expect(failureCode(result!), 'fullscreen_not_covered');
+    expect(result!.adShown, isFalse);
+    expect(ads.isFullscreenFlowActive, isFalse);
+
+    ads.dispose();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await CoreAds.dispose();
+  });
+
+  testWidgets('full-screen native locks to the ad orientation, then restores '
+      'appOrientations', (tester) async {
+    final calls = <Object?>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'SystemChrome.setPreferredOrientations') {
+          calls.add(call.arguments);
+        }
+        return null;
+      },
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      );
+      tester.view.reset();
+    });
+    final source = adConfigJson(
+      full: {
+        'inter_home': {'type': 'inter', 'ad_type': 'native_as_inter'},
+      },
+    );
+    final ads = repositoryController(source, _ScenarioRepository());
+    expect((await ads.initialize()).isSuccess, isTrue);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => FilledButton(
+              onPressed: () => ads.showFullscreenAds(context, 'inter_home'),
+              child: const Text('Show'),
+            ),
+          ),
+        ),
+      ),
+    );
+    Future<void> showAndClose() async {
+      await tester.tap(find.text('Show'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AdsFullScreenNative), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pumpAndSettle();
+    }
+
+    // Dọc như app (mặc định chỉ dọc): không cần khoá.
+    tester.view
+      ..physicalSize = const Size(400, 900)
+      ..devicePixelRatio = 1;
+    await tester.pump();
+    await showAndClose();
+    expect(calls, isEmpty);
+
+    // Đang nằm ngang (chỉ có native: theo chiều đang mở): khoá ngang, đóng
+    // thì trả lại chiều của app.
+    tester.view
+      ..physicalSize = const Size(900, 400)
+      ..devicePixelRatio = 1;
+    await tester.pump();
+    await showAndClose();
+    expect(calls, [
+      ['DeviceOrientation.landscapeLeft', 'DeviceOrientation.landscapeRight'],
+      ['DeviceOrientation.portraitUp'],
+    ]);
+
+    ads.dispose();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await CoreAds.dispose();
+  });
+
+  testWidgets('splash fallback follows ad_type and ignores step and gaps', (
     tester,
   ) async {
     final source = adConfigJson(
       settings: {
-        'splash_fallback': ['inter_onboarding', 'inter_language'],
+        'splash_fallback': ['inter_onboarding', 'inter_language', 'inter_home'],
       },
       full: {
         'inter_onboarding': {'type': 'inter', 'ad_type': 'native_as_inter'},
         'inter_language': {'type': 'inter', 'ad_type': 'inter'},
+        'inter_home': {'type': 'inter', 'ad_type': 'inter_then_native'},
       },
     );
     final repository = _ScenarioRepository();
@@ -1258,7 +1863,11 @@ void main() {
           body: Builder(
             builder: (context) => Column(
               children: [
-                for (final key in ['inter_onboarding', 'inter_language'])
+                for (final key in [
+                  'inter_onboarding',
+                  'inter_language',
+                  'inter_home',
+                ])
                   FilledButton(
                     onPressed: () async =>
                         results.add(await ads.showFullscreenAds(context, key)),
@@ -1271,7 +1880,9 @@ void main() {
       ),
     );
 
-    // native_as_inter không có ID inter: bỏ lần bù, chạy luồng thường.
+    // native_as_inter: lần bù là native toàn màn, kể cả khi đang trong khoảng
+    // nghỉ; vẫn ghi mốc như 1 lần Inter.
+    repository.blockedGapKeys.add('inter_onboarding.inter');
     ads.markSplashAdMissed();
     await tester.tap(find.text('inter_onboarding'));
     await tester.pumpAndSettle();
@@ -1280,23 +1891,73 @@ void main() {
     expect(find.byType(AdsFullScreenNative), findsOneWidget);
     await tester.tap(find.byIcon(Icons.close));
     await tester.pumpAndSettle();
+    expect(repository.markedShown, ['interstitial:inter_onboarding.inter']);
 
-    // Lần bù vẫn bị inter_gap_ms chặn.
-    ads.markSplashAdMissed();
+    // inter: bỏ qua khoảng nghỉ, cả khoảng nghỉ trong lệnh show (bỏ qua step
+    // có test riêng).
     repository.blockedGapKeys.add('inter_language.inter');
+    ads.markSplashAdMissed();
     await tester.tap(find.text('inter_language'));
     await tester.pumpAndSettle();
-    expect(ads.isSplashFallbackPending, isFalse);
-    expect(repository.interstitialShows, 0);
+    expect(repository.interstitialShows, 1);
+    expect(repository.ignoreCooldownShows, ['inter_language.inter']);
+
+    // Lần thường sau đó vẫn bị khoảng nghỉ chặn.
+    await tester.tap(find.text('inter_language'));
+    await tester.pumpAndSettle();
+    expect(repository.interstitialShows, 1);
     expect(
       (results.last.fullscreenResult as AdFailed<void>).failure.code,
       'fullscreen_gap_active',
     );
 
+    // inter_then_native: inter rồi native.
+    ads.markSplashAdMissed();
+    await tester.tap(find.text('inter_home'));
+    await tester.pumpAndSettle();
+    expect(repository.interstitialShows, 2);
+    expect(find.byType(AdsFullScreenNative), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+    expect(results.last.adShown, isTrue);
+
     await tester.pumpWidget(const SizedBox.shrink());
     ads.dispose();
     await CoreAds.dispose();
   });
+
+  test(
+    'splash fallback preloads the first placement only on request',
+    () async {
+      final source = adConfigJson(
+        settings: {
+          'splash_fallback': ['inter_onboarding', 'inter_language'],
+        },
+        full: {
+          'inter_onboarding': {'type': 'inter', 'ad_type': 'inter_then_native'},
+          'inter_language': {'type': 'inter', 'ad_type': 'inter'},
+        },
+      );
+      final repository = _ScenarioRepository();
+      final ads = repositoryController(source, repository);
+      expect((await ads.initialize()).isSuccess, isTrue);
+      repository.loadedKeys.clear();
+
+      ads.markSplashAdMissed();
+      await Future<void>.delayed(Duration.zero);
+      expect(repository.loadedKeys, isEmpty);
+
+      ads.markSplashAdMissed(preload: true);
+      await Future<void>.delayed(Duration.zero);
+      expect(repository.loadedKeys, [
+        'inter_onboarding.inter',
+        'inter_onboarding.native_inter',
+      ]);
+
+      ads.dispose();
+      await CoreAds.dispose();
+    },
+  );
 
   test('late attribution switches BASIC to FULL in the same session', () async {
     final source = adConfigJson(
@@ -1997,6 +2658,126 @@ void main() {
     );
   }
 
+  testWidgets('native backdrop opens under the inter, the native takes it '
+      'over and closes without transitions', (tester) async {
+    final source = adConfigJson(
+      full: {
+        'inter_home': {'type': 'inter', 'ad_type': 'inter_then_native'},
+      },
+    );
+    final repository = _NextNativePreloadRepository();
+    final ads = repositoryController(source, repository);
+    expect((await ads.initialize()).isSuccess, isTrue);
+
+    AdScenarioShowResult? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => FilledButton(
+              onPressed: () async =>
+                  result = await ads.showFullscreenAds(context, 'inter_home'),
+              child: const Text('Show scenario'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // Inter báo hiện: màn nền đã phủ màn cũ (không hiệu ứng), chưa có native.
+    await tester.tap(find.text('Show scenario'));
+    await tester.pump();
+    expect(find.byType(FullScreenNativeBackdrop), findsOneWidget);
+    expect(find.byType(AdsFullScreenNative), findsNothing);
+    expect(find.text('Show scenario'), findsNothing);
+
+    // Inter đóng: native hiện ngay trên màn nền, màn cũ không lộ ra.
+    repository.finishInterstitial();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(AdsFullScreenNative), findsOneWidget);
+    expect(find.text('Show scenario'), findsNothing);
+
+    // Đóng native: về màn cũ ngay, không có hiệu ứng trượt ra.
+    await tester.pump(const Duration(seconds: 6));
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pump();
+    expect(find.byType(AdsFullScreenNative), findsNothing);
+    expect(find.byType(FullScreenNativeBackdrop), findsNothing);
+    expect(find.text('Show scenario'), findsOneWidget);
+    expect(result?.nativeAdShown, isTrue);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    ads.dispose();
+    await CoreAds.dispose();
+  });
+
+  for (final withLoading in [true, false]) {
+    testWidgets('native still loading when the inter closes waits on '
+        '${withLoading ? 'the backdrop with loading' : 'the old screen'}', (
+      tester,
+    ) async {
+      final source = adConfigJson(
+        full: {
+          'inter_home': {'type': 'inter', 'ad_type': 'inter_then_native'},
+        },
+      );
+      final repository = _SlowLoadRepository({
+        AdType.native: const Duration(seconds: 2),
+      })..reportLoadedAsReady = true;
+      final ads = repositoryController(source, repository);
+      expect((await ads.initialize()).isSuccess, isTrue);
+
+      AdScenarioShowResult? result;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => FilledButton(
+                onPressed: () async => result = await ads.showFullscreenAds(
+                  context,
+                  'inter_home',
+                  loading: withLoading ? const Text('Loading') : null,
+                ),
+                child: const Text('Show'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Inter hiện rồi đóng ngay, native còn 2 giây nữa mới về.
+      await tester.tap(find.text('Show'));
+      await tester.pump();
+      expect(repository.interstitialShows, 1);
+      expect(find.byType(AdsFullScreenNative), findsNothing);
+      if (withLoading) {
+        expect(find.text('Loading'), findsOneWidget);
+        expect(find.text('Show'), findsNothing);
+      } else {
+        // Không có màn loading: không để màn nền trống, chờ trên màn cũ.
+        expect(find.byType(FullScreenNativeBackdrop), findsNothing);
+        expect(find.text('Show'), findsOneWidget);
+      }
+
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(find.byType(AdsFullScreenNative), findsOneWidget);
+
+      // Fake chờ 2 giây ở cả lần AdsNative tải lại, rồi mới tới đếm ngược.
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 6));
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pump();
+      expect(find.text('Show'), findsOneWidget);
+      expect(result?.nativeAdShown, isTrue);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      ads.dispose();
+      await CoreAds.dispose();
+    });
+  }
+
   testWidgets('onboarding native appears after the pages the app passes', (
     tester,
   ) async {
@@ -2118,18 +2899,46 @@ class _ScenarioRepository implements AdsRepository {
   final Set<AdType> failLoadTypes = {};
 
   @override
-  AdLoadStatus getStatus(AdPlacement placement) => AdLoadStatus.idle;
+  Future<AdResult<void>> initialize() async => const AdResult.success(null);
+
+  /// Key của các lần gọi load, theo thứ tự.
+  final List<String> loadedKeys = [];
+
+  /// Placement của các lần gọi load (kèm style native), theo thứ tự.
+  final List<AdPlacement> loadedPlacements = [];
+
+  /// Key của các lần xoá ad.
+  final List<String> clearedKeys = [];
+
+  /// Bật thì placement đã tải xong báo `ready` (cho luồng chỉ hiện ad có sẵn,
+  /// như nút Continue của màn Welcome Back mặc định).
+  bool reportLoadedAsReady = false;
+  final Set<AdPlacement> _loaded = {};
 
   @override
-  Future<AdResult<void>> initialize() async => const AdResult.success(null);
+  AdLoadStatus getStatus(AdPlacement placement) =>
+      reportLoadedAsReady && _loaded.contains(placement)
+      ? AdLoadStatus.ready
+      : AdLoadStatus.idle;
+
+  /// Key của các lần hiện inter bỏ qua khoảng nghỉ.
+  final List<String> ignoreCooldownShows = [];
 
   @override
   Future<AdResult<void>> load(
     AdPlacement placement, {
     BannerAdConfig? bannerConfig,
-  }) async => failLoadTypes.contains(placement.type)
-      ? const AdResult.failure(AdFailure(code: 'no_fill', message: 'No fill'))
-      : const AdResult.success(null);
+  }) async {
+    loadedKeys.add(placement.key);
+    loadedPlacements.add(placement);
+    if (failLoadTypes.contains(placement.type)) {
+      return const AdResult.failure(
+        AdFailure(code: 'no_fill', message: 'No fill'),
+      );
+    }
+    _loaded.add(placement);
+    return const AdResult.success(null);
+  }
 
   @override
   Widget nativeAd(AdPlacement placement) => const SizedBox.expand();
@@ -2138,8 +2947,11 @@ class _ScenarioRepository implements AdsRepository {
   Future<AdResult<void>> showInterstitial(
     AdPlacement placement, {
     void Function()? onShown,
+    bool ignoreCooldown = false,
   }) async {
     interstitialShows++;
+    _loaded.remove(placement);
+    if (ignoreCooldown) ignoreCooldownShows.add(placement.key);
     onShown?.call();
     return const AdResult.success(null);
   }
@@ -2173,13 +2985,30 @@ class _ScenarioRepository implements AdsRepository {
       markedShown.add('${placement.type.name}:${placement.key}');
 
   @override
-  Future<void> clear(AdPlacement placement) async {}
+  Future<void> clear(AdPlacement placement) async {
+    clearedKeys.add(placement.key);
+  }
 
   @override
   Future<void> dispose() async {}
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Inter báo đã gọi show nhưng không phủ màn (adapter lỗi).
+class _NotCoveredRepository extends _ScenarioRepository {
+  @override
+  Future<AdResult<void>> showInterstitial(
+    AdPlacement placement, {
+    void Function()? onShown,
+    bool ignoreCooldown = false,
+  }) async {
+    interstitialShows++;
+    // SDK báo đã hiện nhưng không phủ màn.
+    onShown?.call();
+    return const AdResult.failure(AdFailure.notCovered());
+  }
 }
 
 /// Loại ad trong [loadDelays] chưa sẵn sàng cho tới khi tải xong (mất từng
@@ -2211,6 +3040,7 @@ class _SlowLoadRepository extends _ScenarioRepository {
   Future<AdResult<void>> showInterstitial(
     AdPlacement placement, {
     void Function()? onShown,
+    bool ignoreCooldown = false,
   }) {
     _ready.remove(placement);
     return super.showInterstitial(placement, onShown: onShown);
@@ -2250,6 +3080,7 @@ class _DeferredScenarioRepository extends _ScenarioRepository {
   Future<AdResult<void>> showInterstitial(
     AdPlacement placement, {
     void Function()? onShown,
+    bool ignoreCooldown = false,
   }) {
     interstitialShows++;
     this.onShown = onShown;
@@ -2299,6 +3130,7 @@ class _NextNativePreloadRepository extends _ScenarioRepository {
   Future<AdResult<void>> showInterstitial(
     AdPlacement placement, {
     void Function()? onShown,
+    bool ignoreCooldown = false,
   }) {
     interstitialShows++;
     onShown?.call();
@@ -2310,15 +3142,5 @@ class _NextNativePreloadRepository extends _ScenarioRepository {
   }
 }
 
-class _RecordingPreloadRepository extends _ScenarioRepository {
-  final List<String> loadedKeys = [];
-
-  @override
-  Future<AdResult<void>> load(
-    AdPlacement placement, {
-    BannerAdConfig? bannerConfig,
-  }) async {
-    loadedKeys.add(placement.key);
-    return const AdResult.success(null);
-  }
-}
+/// Ghi key của các lần load (`loadedKeys` của lớp cha).
+class _RecordingPreloadRepository extends _ScenarioRepository {}

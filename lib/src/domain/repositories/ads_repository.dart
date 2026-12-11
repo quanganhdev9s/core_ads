@@ -43,9 +43,12 @@ abstract interface class AdsRepository {
 
   /// Shows an interstitial ad when one is ready.
   /// [onShown] belongs only to this show attempt.
+  /// [ignoreCooldown] bỏ qua khoảng nghỉ giữa các quảng cáo toàn màn cho lần
+  /// này (lần bù Splash); lần hiện vẫn được ghi mốc như thường.
   Future<AdResult<void>> showInterstitial(
     AdPlacement placement, {
     void Function()? onShown,
+    bool ignoreCooldown = false,
   });
 
   /// Shows a rewarded ad and completes after the reward flow finishes.
