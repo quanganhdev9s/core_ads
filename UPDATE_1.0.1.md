@@ -30,7 +30,8 @@ dùng quyết).
 | 12 | Hạn chờ mặc định 5 giây cho luồng toàn màn | (có từ trước) | - | xong |
 | 13 | iOS tự kiểm internet (Wi-Fi không ra internet) | (không có) | - | xong |
 | 14 | `refresh_ms` chỉ tải lại khi màn đang hiện | (có từ trước) | - | xong |
-| - | Next-Gen SDK | 6 | ngoài 1.0.1 | - |
+| 17 | Android chỉ chạy Next-Gen SDK 1.7.0 | 6 | - | xong |
+| 18 | Biểu tượng AdChoices ở góc trên trái (Android, iOS) | 4 | - | xong |
 
 ---
 
@@ -358,7 +359,8 @@ iOS SDK 13.3.
 
 - [x] Lên 9.3.0: Android SDK 25.5.0, iOS SDK 13.13.0, UMP Android 4.0.0 / iOS
       3.1.0. Plugin 9.3.0 có Next-Gen 1.7.0, nhưng chỉ dùng khi build với
-      `--dart-define=USE_NEXT_GEN_SDK=true`.
+      `--dart-define=USE_NEXT_GEN_SDK=true`. Từ mục 17 core_ads chỉ chạy
+      Next-Gen trên Android, không còn SDK 25.5.0.
 - [x] Đọc changelog 9.1.0 → 9.3.0 (9.1.0 đổi sang giá trị trả về null-safe), sửa
       chỗ bị ảnh hưởng.
 - [x] Chạy example trên Android và iOS: banner, native, inter, App Open, reward.
@@ -412,7 +414,7 @@ iOS SDK 13.3.
 - Phần còn lại của changelog không đụng tới core_ads: null-safe ở 9.1.0 không
   gây lỗi analyze; Ad Preloading API, `isMounted` của `AdManagerBannerAd`,
   `setConsentSyncId` là API mới, core_ads chưa dùng; các sửa lỗi Next-Gen chỉ
-  có tác dụng khi bật Next-Gen.
+  có tác dụng khi bật Next-Gen (từ mục 17 luôn bật).
 
 **Test:**
 
@@ -480,7 +482,7 @@ iOS SDK 13.3.
   `regulated_us_state`, form không tải được (mất mạng lúc mở app).
 - Banner thường (`banner`) adaptive trên Android: mới thấy trên iOS; trên
   Android mới thấy banner collapsible (vốn đã adaptive).
-- Next-Gen SDK (ngoài 1.0.1).
+- Next-Gen SDK: làm ở mục 17.
 - Máy thật Android / iOS.
 
 ## 6. Log debug thời gian chờ ad
@@ -535,7 +537,9 @@ Trạng thái: **chưa làm**
 - [ ] Chép `TemplateScale` / `TemplateScaler` sang Kotlin
       (`android/src/main/kotlin/com/quanganh/core_ads/`) và Swift
       (`ios/core_ads/Sources/core_ads/`).
-- [ ] Cập nhật media, Full1/3/4, Collap 75%, góc AdChoices, Tiny1.
+- [ ] Cập nhật media, Full1/3/4, Collap 75%. Góc AdChoices và ô AdChoices của
+      Tiny1 đã làm ở mục 18; khi chép `TemplateScaler` thì thêm phần hạ lề
+      trên khi góc trống (`balanceChoicesTop`).
 - [ ] `AdsLanguageStartNative`: native không quá 40% màn.
 - [ ] Shimmer co theo cùng tỉ lệ.
 - [ ] Bỏ đoạn "đáy ad bị cắt" trong tài liệu.
@@ -779,6 +783,156 @@ Ghi nhận thêm (không sửa ở mục này):
 
 ---
 
+## 17. Android chỉ chạy Next-Gen SDK 1.7.0
+
+Trạng thái: **xong** (18/12/2026)
+
+**Android:** base Android chỉ dùng Next-Gen (12 file dùng lớp Next-Gen, không
+file nào dùng SDK cũ; `play-services-ads` bị loại khỏi mọi module), lên 1.7.0
+ở `c076f6c`.
+
+**Đã chốt** (18/12/2026): core_ads chỉ hỗ trợ một kiểu là Next-Gen 1.7.0 trên
+Android. Mediation là việc của tầng app, package không khai adapter nào.
+
+**core_ads trước khi làm:** native factory Kotlin dùng lớp SDK cũ
+(`com.google.android.gms.ads.nativead.NativeAd`, `NativeAdView`, `MediaView`);
+plugin 9.3.0 mặc định build SDK cũ 25.5.0.
+
+**Đã đổi:**
+
+- Kotlin native (`CoreAdsNativeFactories.kt`, `NativeAdLayouts.kt`,
+  `NativeAdStyle.kt`, `NativeCollapsibleState.kt`, `NativeAdDesign.kt`): dùng
+  lớp `com.google.android.libraries.ads.mobile.sdk.nativead.*`. Chỗ khác API:
+  - Next-Gen không có setter `mediaView` hay `setNativeAd`:
+    `NativeAdElements.bind` gán các view asset rồi gọi
+    `root.registerNativeAd(ad, mediaView)`. `root.mediaView` chỉ đọc được sau
+    lệnh này, nên `NativeAdStyle` vẫn chạy sau `bind`.
+  - `MediaView.imageScaleType` (property) thay `setImageScaleType`; đặt lại
+    `FIT_CENTER` sau khi gắn ad vì SDK tạo ImageView lúc gắn (như base).
+  - `mediaContent` luôn khác null: ad không có media nhận ra qua việc không có
+    video lẫn ảnh chính, khi đó ẩn `MediaView`.
+  - Native collapsible: plugin giữ đúng view factory trả về, nên vẫn dựng lại
+    trong cùng `NativeAdView` rồi `registerNativeAd` lại (base thay view gốc,
+    Flutter không làm được).
+- `android/build.gradle`: task `coreAdsRequireNextGenSdk` chạy trước
+  `preBuild`, đọc `dart-defines`; thiếu `USE_NEXT_GEN_SDK=true` thì dừng build
+  với thông báo nêu tên cờ, thay vì lỗi biên dịch khó hiểu.
+- `example/android/settings.gradle.kts`: `gradle.beforeProject` tự thêm cờ vào
+  `dart-defines`, chạy example từ IDE không cần tham số.
+- Tài liệu: `README.md` (mục "Android: Next-Gen SDK only", Production
+  Checklist, factory tự đăng ký), `APP_INTEGRATION.md` (mục 1, checklist).
+
+**Test:**
+
+- `flutter analyze` (package, example) sạch; `dart format` không đổi file nào;
+  `flutter test` 339 pass. Phần Kotlin không có unit test (như trước).
+- Build:
+  - có cờ: APK có `com.google.android.libraries.ads.mobile.sdk.MobileAds`,
+    không có `com.google.android.gms.ads.AdView`;
+  - không cờ, không có đoạn trong settings: dừng ở
+    `:core_ads:coreAdsRequireNextGenSdk` với thông báo;
+  - example không cờ: build được nhờ đoạn trong settings, APK vẫn là Next-Gen.
+- Emulator (sdk_gphone16k arm64, Android 17), request gửi
+  `afma-sdk-a-v1.7.0`, `request_agent=Flutter-GMA-9.3.0`:
+  - Splash (native + inter), Welcome Back, App Open khi quay lại app,
+    inter → native toàn màn, reward (nhận thưởng đúng 1 lần): hiện và có
+    impression;
+  - native: Native Catalog Big2, UI gallery Tiny1, Small2: đủ asset, media
+    `FIT_CENTER`;
+  - native collapsible: thu gọn dựng lại trong cùng `NativeAdView`, view mới
+    nhận click (đã register), chỉ 1 impression;
+- AdChoices: không thấy biểu tượng trên native test ad, cả với Next-Gen lẫn
+  bản build SDK cũ từ HEAD (Tiny1, Big1, cùng emulator), nên không phải do đổi
+  SDK. Base Android đặt `setAdChoicesPlacement(TOP_LEFT)` và có ô
+  `AdChoicesView` riêng cho Tiny1; đã làm theo ở mục 18.
+
+**Chưa kiểm:**
+
+- iOS: không đổi, không chạy lại;
+- máy thật Android; Android 7–9;
+- mediation (tầng app);
+- paid event với Next-Gen (test ad chưa bắn);
+- AdChoices trên ad thật;
+- Native UI gallery: các mẫu Full, Collap, Card, Language mới xem qua đường
+  Splash / Welcome Back / native toàn màn, chưa mở từng mẫu.
+
+---
+
+## 18. Biểu tượng AdChoices ở góc trên trái (Android, iOS)
+
+Trạng thái: **xong** (18/12/2026)
+
+**Android** (`d81abe1`, `034520c`, BASE_GUIDE mục native):
+
+- Request đặt `setAdChoicesPlacement(TOP_LEFT)`: góc trên phải để cho nút X /
+  Next / thu gọn.
+- `AdChoicesCorner.reserve`: dời padding của root vào lớp nội dung để biểu
+  tượng nằm sát góc thẻ; padding trên tối thiểu 16dp, trừ khi phần tử đầu là
+  media (biểu tượng đè lên góc media).
+- Tiny1 có ô `AdChoicesView` 16dp riêng, sát mép trên, giữa cột chữ và CTA (CTA
+  cách 4dp).
+- Full2: nhãn "Ad" dời sang `marginStart="32dp"`.
+- Base không dùng cờ `USE_NEXT_GEN_SDK`: app Kotlin khai thẳng `ads-mobile-sdk`
+  và loại `play-services-ads` trong `build.gradle.kts` gốc.
+
+**core_ads:**
+
+- Nhánh Next-Gen của `google_mobile_ads` 9.3.0 bỏ qua
+  `NativeAdOptions.adChoicesPlacement` (`FlutterAdLoader.loadNativeAd` chỉ đặt
+  video options), nên mẫu tự đặt `AdChoicesView` và gán cho `NativeAdView`
+  trước khi gắn ad. iOS làm giống vậy (`GADAdChoicesView`) cho hai nền tảng đi
+  cùng một đường, không cần truyền tuỳ chọn từ Dart.
+- `AdChoicesCorner` (Kotlin, Swift): chọn chỗ theo mẫu:
+  - ô cạnh CTA: Tiny1 và dải thu gọn có nút chữ (Android: Collap1 / Collap3
+    thu gọn; iOS: cả ba dải thu gọn vì đều là dải nút chữ);
+  - góc thẻ, nội dung lùi: mẫu có hàng thông tin / chữ / CTA ở đầu (Small,
+    Big không mở đầu bằng media, LanguageStart2, Collap3 mở rộng; iOS thêm
+    Collap2 mở rộng). Mẫu cao cố định (Small; Android thêm LanguageStart) lấy
+    phần lùi vào lề dưới: trên 16, dưới 10, ô Flutter không đổi chiều cao. Mẫu
+    kéo đầy ô (Big, Expanded) giữ lề dưới, media co lại;
+  - góc thẻ, không lùi: media ở đầu, Card1, Tiny2 (icon căn giữa nằm dưới góc),
+    Full.
+- Full2–4 (iOS: Full1–5 có nhãn): nhãn "Ad" cách trái 32 thay cho 12.
+- iOS: thẻ bo góc vốn cắt nội dung theo góc bo và vẽ viền trên mọi view con,
+  nên ô ở góc bị cắt một góc và bị đường viền chạy qua. `CoreAdsNativeAdView`
+  (lớp con của `NativeAdView`, chỉ khi có ô ở góc): cắt bằng mask hình thẻ cộng
+  ô AdChoices, viền vẽ ở lớp dưới cùng. Như Android: biểu tượng đè lên góc bo
+  và nằm trên viền; phần ngoài thẻ vẫn bị cắt.
+- Style: `card_padding_dp` áp trước, phần chừa góc áp sau nên không bị ghi đè;
+  iOS bỏ qua ràng buộc của ô AdChoices khi áp `card_padding_dp`.
+- Tài liệu: `README.md` (mục Native), `APP_INTEGRATION.md` (mục 1: factory
+  riêng; mục 7). `ADS_SHOW.md`, `ADS_LOAD_AND_CACHE.md` không đổi (không liên
+  quan luồng show / load).
+
+**Test:**
+
+- `flutter analyze` (package, example) sạch; `dart format` không đổi file nào;
+  `flutter test` 339 pass (không đổi Dart). Kotlin / Swift không có unit test
+  (như trước); build APK debug và app iOS simulator đều qua.
+- Emulator Android (Next-Gen 1.7.0), đọc khung view bằng `uiautomator dump`:
+  - Tiny1: ô 16dp sát mép trên dòng, cách chữ 8dp, CTA cách 4dp;
+  - Small1: ô ở góc thẻ, nội dung lùi 16dp, lề dưới 10dp, thẻ vẫn 136dp;
+  - Big1 (media đầu): ô ở góc, không lùi; Big3, LanguageStart2, Collap3 mở
+    rộng: nội dung lùi 16dp;
+  - Tiny2: ô ở góc, icon bắt đầu dưới ô; Full2: ô ở góc, nhãn "Ad" ở 32dp, nút
+    X góc phải;
+  - Collap1 mở rộng → thu gọn trong cùng view: chỉ còn ô cạnh CTA, không crash.
+- Simulator iOS (iPhone 17 Pro, SDK 13.13), tô màu tạm ô AdChoices để thấy vị
+  trí (đã gỡ): Tiny1, Small1, Full2, LanguageStart2, Collap3 mở rộng → thu gọn
+  → mở rộng lại: vị trí đúng; ô ở góc đủ hình vuông, nằm trên viền; thẻ vẫn bo
+  góc và có viền. AdMob native ad validator: "No implementation issues found".
+
+**Chưa kiểm:**
+
+- Biểu tượng thật: ad test không vẽ AdChoices trên cả Android lẫn iOS (base ghi
+  như vậy), chỉ thấy với ad thật;
+- máy thật, iPad, máy ngang;
+- style có `card_padding_dp` / `card_corner_dp` khác mặc định;
+- mẫu chưa mở riêng: Small2–5, Big2/4–9, LanguageStart1, Card1, Full1/3–5,
+  Collap2 (đã kiểm theo nhóm trên một mẫu đại diện).
+
+---
+
 ## Không cần làm trong package
 
 - **Đã có:**
@@ -796,15 +950,14 @@ Ghi nhận thêm (không sửa ở mục này):
 
 ## Ngoài phạm vi 1.0.1
 
-- **Next-Gen SDK trên Android:** native factory Kotlin của core_ads dùng lớp của
-  SDK cũ (`com.google.android.gms.ads.nativead.NativeAd`, `NativeAdView`,
-  `MediaView`). Muốn chạy Next-Gen (`USE_NEXT_GEN_SDK=true`) phải viết lại phần
-  này theo API Next-Gen, nên tách thành việc riêng.
+- Không còn mục nào: Next-Gen SDK trước đây ghi ở đây, nay đã làm ở mục 17.
 
 ## Trước khi phát hành 1.0.1
 
 - [ ] `pubspec.yaml`: `version: 1.0.1`.
-- [ ] `CHANGELOG.md`: thêm mục 1.0.1 (tiếng Anh, tóm tắt từ file này).
+- [ ] `CHANGELOG.md`: thêm mục 1.0.1 (tiếng Anh, tóm tắt từ file này). Ghi rõ
+      thay đổi phá vỡ: Android bắt buộc build với `USE_NEXT_GEN_SDK=true`
+      (mục 17).
 - [ ] Cập nhật `README.md`, `APP_INTEGRATION.md`, `ADS_LOAD_AND_CACHE.md`,
       `ADS_SHOW.md` theo các mục đã làm.
 - [ ] `flutter analyze` sạch, `flutter test` pass, `dart format` không đổi file

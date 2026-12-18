@@ -41,3 +41,27 @@ android {
 dependencies {
     implementation project(':google_mobile_ads')
 }
+
+// core_ads trên Android chỉ chạy với GMA Next-Gen SDK. google_mobile_ads chỉ dùng Next-Gen khi app build với
+// `--dart-define=USE_NEXT_GEN_SDK=true` (Flutter truyền dart-define cho Gradle qua property `dart-defines`, mỗi mục
+// mã hoá base64); thiếu cờ thì plugin dùng play-services-ads và code native ad của core_ads không biên dịch được.
+// Chặn ở preBuild với thông báo rõ thay vì lỗi biên dịch khó hiểu; không chặn lúc cấu hình để IDE vẫn sync được.
+def coreAdsUsesNextGenSdk = project.hasProperty('dart-defines') &&
+        project.property('dart-defines').toString().split(',').any { entry ->
+            def pair = new String(entry.decodeBase64(), 'UTF-8').split('=', 2)
+            pair.length == 2 && pair[0] == 'USE_NEXT_GEN_SDK' && pair[1].toBoolean()
+        }
+
+def coreAdsRequireNextGenSdk = tasks.register('coreAdsRequireNextGenSdk') {
+    doLast {
+        if (!coreAdsUsesNextGenSdk) {
+            throw new GradleException(
+                    'core_ads requires the GMA Next-Gen SDK on Android. Build and run the app with ' +
+                            '--dart-define=USE_NEXT_GEN_SDK=true (flutter run / flutter build / IDE run configuration).')
+        }
+    }
+}
+
+tasks.matching { it.name == 'preBuild' }.configureEach {
+    dependsOn coreAdsRequireNextGenSdk
+}

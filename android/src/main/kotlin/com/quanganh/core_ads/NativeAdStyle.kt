@@ -14,7 +14,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.google.android.gms.ads.nativead.NativeAdView
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAdView
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt

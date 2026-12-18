@@ -187,6 +187,7 @@ final class NativeAdElements {
   private(set) var callToActionView: UIView?
   private(set) var callToActionHeightConstraint: NSLayoutConstraint?
   private(set) var starRatingView: UIView?
+  private(set) var adChoicesView: AdChoicesView?
 
   init(ad: NativeAd, dark: Bool) {
     self.ad = ad
@@ -224,6 +225,15 @@ final class NativeAdElements {
     view.layer.cornerRadius = NativeAdDesign.mediaRadius
     view.clipsToBounds = true
     mediaView = view
+    return view
+  }
+
+  /// Ô SDK vẽ biểu tượng AdChoices; mẫu đặt nó ở góc trên trái hoặc cạnh CTA
+  /// (xem `AdChoicesCorner`).
+  func adChoices() -> AdChoicesView {
+    if let adChoicesView { return adChoicesView }
+    let view = AdChoicesCorner.view()
+    adChoicesView = view
     return view
   }
 
@@ -348,6 +358,7 @@ final class NativeAdElements {
     view.mediaView = mediaView
     view.callToActionView = callToActionView
     view.starRatingView = starRatingView
+    view.adChoicesView = adChoicesView
     view.nativeAd = ad
   }
 }

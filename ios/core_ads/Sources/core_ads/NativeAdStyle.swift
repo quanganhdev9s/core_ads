@@ -101,9 +101,11 @@ final class NativeAdStyle {
       // Even with `card_padding_dp: 0`, assets stay inside the ad view frame.
       let padding = max(padding, NativeAdDesign.assetEdgeInset)
       for constraint in root.constraints {
+        // Ô AdChoices nằm ở góc thẻ, không theo lề nội dung (AdChoicesCorner).
         guard let child = constraint.firstItem as? UIView,
           let parent = constraint.secondItem as? UIView,
-          child.superview === root, parent === root else { continue }
+          child.superview === root, parent === root,
+          !(child is AdChoicesView) else { continue }
         switch constraint.firstAttribute {
         case .leading, .top: constraint.constant = padding
         case .trailing, .bottom: constraint.constant = -padding

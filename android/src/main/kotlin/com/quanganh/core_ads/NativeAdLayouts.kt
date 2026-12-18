@@ -7,8 +7,8 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.google.android.gms.ads.nativead.NativeAd
-import com.google.android.gms.ads.nativead.NativeAdView
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAd
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAdView
 
 internal enum class NativeAdTemplate(val factoryId: String) {
     Tiny1("Tiny1"), Tiny2("Tiny2"),
@@ -75,15 +75,21 @@ internal class NativeAdLayouts(private val context: Context) {
             NativeAdTemplate.Collap3Expanded -> collapsible(elements, 3)
             NativeAdTemplate.Card1 -> card(elements)
         }
+        val fillsSlot = template.name.startsWith("Full") ||
+            template.name.startsWith("Big") ||
+            template.name.endsWith("Expanded")
         root.addView(content, ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            if (template.name.startsWith("Full") ||
-                template.name.startsWith("Big") ||
-                template.name.endsWith("Expanded")) ViewGroup.LayoutParams.MATCH_PARENT
-            else ViewGroup.LayoutParams.WRAP_CONTENT,
+            if (fillsSlot) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT,
         ))
+        // AdChoices ở góc trên trái (xem AdChoicesCorner); dải Tiny1 đã có ô riêng cạnh CTA (tiny()). Ô phải gán cho
+        // NativeAdView trước khi gắn ad (bind).
+        val spot = AdChoicesCorner.spot(template)
+        if (spot != AdChoicesSpot.INLINE) AdChoicesCorner.addToCorner(root, elements.adChoices())
         elements.bind(root)
         style?.apply(context, root, template)
+        // Sau style: card_padding_dp đã vào padding của thẻ, chừa góc không bị style ghi đè.
+        if (spot == AdChoicesSpot.CORNER_RESERVE) AdChoicesCorner.reserve(content, fixedHeight = !fillsSlot)
     }
 
     private fun media(elements: NativeAdElements): View =
@@ -245,12 +251,20 @@ internal class NativeAdLayouts(private val context: Context) {
                 ), LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
                 ))
+                // Dải Tiny1 (cả dải thu gọn của Collap1 / Collap3): ô AdChoices cạnh nút CTA, sát mép trên như base;
+                // Tiny2 dùng góc thẻ (AdChoicesCorner).
+                if (!circle) addView(elements.adChoices(), LinearLayout.LayoutParams(
+                    dp(AdChoicesCorner.SIZE_DP), dp(AdChoicesCorner.SIZE_DP),
+                ).apply {
+                    gravity = Gravity.TOP
+                    marginStart = dp(NativeAdDesign.itemGap)
+                })
                 val button = elements.cta(circle)
                 constrainedCta = button as? TextView
                 addView(button, LinearLayout.LayoutParams(
                     if (circle) dp(48) else ViewGroup.LayoutParams.WRAP_CONTENT,
                     dp(NativeAdDesign.buttonHeight),
-                ).apply { marginStart = dp(NativeAdDesign.itemGap) })
+                ).apply { marginStart = dp(if (circle) NativeAdDesign.itemGap else 4) })
             }, match(dp(if (circle) 48 else 54)))
         }
 
@@ -329,7 +343,8 @@ internal class NativeAdLayouts(private val context: Context) {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     dp(NativeAdDesign.badgeHeight),
                     Gravity.TOP or Gravity.START,
-                ).apply { setMargins(dp(12), dp(12), 0, 0) },
+                    // Chừa góc trên trái cho AdChoices như Full2 của base (marginStart 32dp).
+                ).apply { setMargins(dp(32), dp(12), 0, 0) },
             )
             addView(mediaArea, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f,

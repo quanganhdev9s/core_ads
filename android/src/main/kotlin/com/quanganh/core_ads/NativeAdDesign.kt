@@ -14,9 +14,10 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.widget.TextViewCompat
-import com.google.android.gms.ads.nativead.MediaView
-import com.google.android.gms.ads.nativead.NativeAd
-import com.google.android.gms.ads.nativead.NativeAdView
+import com.google.android.libraries.ads.mobile.sdk.common.AdChoicesView
+import com.google.android.libraries.ads.mobile.sdk.nativead.MediaView
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAd
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAdView
 import kotlin.math.roundToInt
 
 /** Values shared by the Android layouts in the WaveZ native ad design. */
@@ -130,7 +131,7 @@ internal object NativeAdDesign {
         MediaView(context).apply {
             outlineProvider = roundedOutline(context, mediaRadius)
             clipToOutline = true
-            setImageScaleType(ImageView.ScaleType.FIT_CENTER)
+            imageScaleType = ImageView.ScaleType.FIT_CENTER
         }
 
     fun button(context: Context, label: String?) = text(
@@ -184,6 +185,7 @@ internal class NativeAdElements(
     }
     private var iconView: ImageView? = null
     private var mediaView: MediaView? = null
+    private var adChoicesView: AdChoicesView? = null
     private var ctaView: View? = null
     private var ratingView: View? = null
 
@@ -194,12 +196,18 @@ internal class NativeAdElements(
             if (drawable == null) it.visibility = View.GONE else it.setImageDrawable(drawable)
         }
 
+    // Next-Gen: SDK tự gắn mediaContent vào MediaView lúc registerNativeAd (xem [bind]); mediaContent luôn khác null,
+    // nên ad không có media nhận ra qua việc không có video lẫn ảnh chính.
     fun media(): MediaView =
         NativeAdDesign.media(context).also {
             mediaView = it
-            it.mediaContent = ad.mediaContent
-            if (ad.mediaContent == null) it.visibility = View.GONE
+            val content = ad.mediaContent
+            if (!content.hasVideoContent && content.mainImage == null) it.visibility = View.GONE
         }
+
+    /** Ô SDK vẽ biểu tượng AdChoices; mẫu đặt nó ở góc trên trái hoặc cạnh CTA (xem [AdChoicesCorner]). */
+    fun adChoices(): AdChoicesView =
+        adChoicesView ?: AdChoicesCorner.view(context).also { adChoicesView = it }
 
     fun cta(circle: Boolean = false): View =
         (if (circle) NativeAdDesign.circleButton(context, ad.callToAction)
@@ -309,10 +317,14 @@ internal class NativeAdElements(
         root.headlineView = headline
         root.bodyView = body.takeIf { it.parent != null }
         root.iconView = iconView
-        root.mediaView = mediaView
         root.callToActionView = ctaView
         root.starRatingView = ratingView
-        root.setNativeAd(ad)
+        root.adChoicesView = adChoicesView
+        // Next-Gen không có setter mediaView: MediaView truyền vào lúc gắn ad, sau đó root.mediaView mới đọc ra được
+        // (NativeAdStyle đọc nó, nên style phải chạy sau bind). SDK tạo ImageView cho ảnh lúc gắn ad, nên đặt lại
+        // scale type sau đó, như base Android.
+        root.registerNativeAd(ad, mediaView)
+        mediaView?.imageScaleType = ImageView.ScaleType.FIT_CENTER
     }
 }
 

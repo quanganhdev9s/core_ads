@@ -25,6 +25,28 @@ cách… mà luôn gọi base. Placement tắt thì base tự không hiện gì.
 
 ## 1. Khởi tạo
 
+Trước hết, Android: core_ads chỉ chạy với GMA Next-Gen SDK 1.7.0, không hỗ trợ
+SDK cũ `play-services-ads`. `google_mobile_ads` 9.3.0 chọn Next-Gen khi build có
+cờ `USE_NEXT_GEN_SDK=true`; thiếu cờ thì build Android dừng ở task
+`:core_ads:coreAdsRequireNextGenSdk` kèm thông báo tên cờ. Bật cờ một trong hai
+cách:
+
+- Thêm `--dart-define=USE_NEXT_GEN_SDK=true` vào mọi lệnh `flutter run` /
+  `flutter build` và cấu hình chạy của IDE.
+- Hoặc khai một lần trong `android/settings.gradle.kts`, trước
+  `include(":app")`, để mọi lần build đều có cờ, kể cả bấm chạy trong IDE không
+  kèm tham số. Đoạn code ở mục "Android: Next-Gen SDK only" của
+  [README.md](README.md#android-next-gen-sdk-only); app example làm cách này.
+
+Cờ chỉ đổi Android; iOS vẫn dùng SDK Google Mobile Ads 13.13. Mediation là
+việc của app: khai adapter đúng bản Google ghép cho Next-Gen 1.7.0. App tự đăng
+ký native factory riêng trên Android thì dùng lớp Next-Gen
+(`com.google.android.libraries.ads.mobile.sdk.nativead.NativeAd`,
+`NativeAdView`, gắn ad bằng `registerNativeAd(ad, mediaView)`). Factory riêng
+(Android và iOS) tự đặt `AdChoicesView` ở góc trên trái như mẫu của package
+(mục 7): nhánh Next-Gen của plugin bỏ qua `adChoicesPlacement`, để mặc định thì
+biểu tượng nằm góc trên phải, dưới nút X của widget Flutter.
+
 1. Fetch + activate Remote Config, lấy chuỗi JSON quảng cáo. Base không đóng
    gói cấu hình mặc định nào: chưa có JSON thì không có quảng cáo (cũng là
    cách base Android làm). App muốn có cấu hình ngay lúc mở thì tự lưu bản
@@ -393,6 +415,12 @@ liệu cấu hình. Ví dụ v111:
 - Native ở chân màn, bên trên có nút (Tiếp tục, Đóng…): bọc slot trong
   `Flexible` để native Big / Collap co lại vừa chỗ trống, không đẩy nút ra
   ngoài màn. Media không xuống dưới 120; chỗ trống ít hơn thì đáy ad bị cắt.
+- Biểu tượng AdChoices ("i") nằm góc trên trái mọi mẫu native, như base
+  Android; góc trên phải để cho nút X / Next / thu gọn. Mẫu có phần tử đầu thẻ
+  không phải media thì lề trên tối thiểu 16 dp (mẫu cao cố định lấy bớt lề
+  dưới, ô không đổi chiều cao); Tiny1 và dải thu gọn có nút chữ để biểu tượng
+  trong ô riêng cạnh nút CTA. Ad test không vẽ biểu tượng này, chỉ ad thật mới
+  thấy. App không cần làm gì.
 - Mất mạng: tới `refresh_ms` thì ô giữ ad đang hiện; ô trống vì tải lỗi tự
   tải lại ngay khi có mạng. App không cần làm gì.
 - `refresh_ms` chỉ tải lại khi màn chứa ô đang hiện: tới hạn lúc màn bị che
@@ -593,10 +621,13 @@ App phải:
       `CoreAds.debugNetworkSimulation`): không màn chờ nào treo, ô giữ ad.
 - [ ] Không còn log `REMOTE_CONFIG_ERROR` với JSON của bản phát hành.
 - [ ] Bản release không bật `useTestIds`.
-- [ ] core_ads dùng `google_mobile_ads` 9.3.0 (SDK Android 25.5.0, iOS 13.13).
-      App có khai `google_mobile_ads` trong `pubspec.yaml` của mình thì để đúng
-      bản này. iOS dùng CocoaPods: chạy `pod update Google-Mobile-Ads-SDK`; dùng
-      Swift Package Manager thì build lại là tự lên bản mới.
+- [ ] core_ads dùng `google_mobile_ads` 9.3.0 (Android: GMA Next-Gen SDK
+      1.7.0; iOS: SDK 13.13). App có khai `google_mobile_ads` trong
+      `pubspec.yaml` của mình thì để đúng bản này. iOS dùng CocoaPods: chạy
+      `pod update Google-Mobile-Ads-SDK`; dùng Swift Package Manager thì build
+      lại là tự lên bản mới.
+- [ ] Bản release Android build với `USE_NEXT_GEN_SDK=true` (mục 1); adapter
+      mediation của app là bản dành cho Next-Gen 1.7.0.
 - [ ] Android build bằng AGP 9 (R8): nếu bản release crash lúc mở app với lỗi
       `Failed to create an instance of androidx.work.impl.WorkDatabase`
       (WorkManager do Google Mobile Ads kéo vào), thêm vào `proguard-rules.pro`:

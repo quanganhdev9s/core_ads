@@ -23,4 +23,15 @@ plugins {
     id("org.jetbrains.kotlin.android") version "2.3.20" apply false
 }
 
+// core_ads chỉ chạy với GMA Next-Gen SDK trên Android: luôn bật USE_NEXT_GEN_SDK cho google_mobile_ads, kể cả khi
+// chạy từ IDE hay quên --dart-define. Flutter truyền dart-define cho Gradle qua property `dart-defines` (mỗi mục mã
+// hoá base64, cách nhau bởi dấu phẩy); thêm mục này vào trước khi build script của từng project chạy.
+gradle.beforeProject {
+    val nextGen = java.util.Base64.getEncoder().encodeToString("USE_NEXT_GEN_SDK=true".toByteArray())
+    val defines = findProperty("dart-defines")?.toString().orEmpty()
+    if (nextGen !in defines.split(',')) {
+        extensions.extraProperties["dart-defines"] = if (defines.isEmpty()) nextGen else "$defines,$nextGen"
+    }
+}
+
 include(":app")

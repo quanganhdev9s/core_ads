@@ -118,11 +118,47 @@ if (result case AdFailed(:final failure)) {
 
 ## Platform Setup
 
-core_ads depends on `google_mobile_ads` 9.3.0: Google Mobile Ads SDK 25.5.0 on
-Android and 13.13 on iOS, UMP SDK 4.0.0 on Android and 3.1.0 on iOS. If the host
-app also lists `google_mobile_ads` in its own `pubspec.yaml`, use the same
-version. On iOS, Swift Package Manager picks up the new SDK on the next build;
-with CocoaPods, run `pod update Google-Mobile-Ads-SDK`.
+core_ads depends on `google_mobile_ads` 9.3.0: the GMA Next-Gen SDK 1.7.0 on
+Android and Google Mobile Ads SDK 13.13 on iOS, UMP SDK 4.0.0 on Android and
+3.1.0 on iOS. If the host app also lists `google_mobile_ads` in its own
+`pubspec.yaml`, use the same version. On iOS, Swift Package Manager picks up the
+new SDK on the next build; with CocoaPods, run `pod update Google-Mobile-Ads-SDK`.
+
+### Android: Next-Gen SDK only
+
+On Android, core_ads supports only the GMA Next-Gen SDK
+(`com.google.android.libraries.ads.mobile.sdk:ads-mobile-sdk`). The older
+`play-services-ads` SDK is not supported. `google_mobile_ads` picks the Next-Gen
+SDK when the build gets the Dart define `USE_NEXT_GEN_SDK=true`. Without it,
+the Android build stops at `:core_ads:coreAdsRequireNextGenSdk` with a message
+that names the missing flag.
+
+Turn the flag on in one of two ways:
+
+- Pass `--dart-define=USE_NEXT_GEN_SDK=true` to every `flutter run` and
+  `flutter build`, and add it to the IDE run configurations.
+- Or add it once in `android/settings.gradle.kts`, before `include(":app")`, so
+  every build gets it, including IDE runs without arguments (the example app
+  does this):
+
+```kotlin
+gradle.beforeProject {
+    val nextGen = java.util.Base64.getEncoder().encodeToString("USE_NEXT_GEN_SDK=true".toByteArray())
+    val defines = findProperty("dart-defines")?.toString().orEmpty()
+    if (nextGen !in defines.split(',')) {
+        extensions.extraProperties["dart-defines"] = if (defines.isEmpty()) nextGen else "$defines,$nextGen"
+    }
+}
+```
+
+The flag changes only Android; iOS stays on Google Mobile Ads SDK 13.13.
+
+Mediation adapters belong to the host app, not to core_ads. Use the adapter
+versions that Google lists for Next-Gen SDK 1.7.0. A native ad factory the app
+registers itself must implement the Next-Gen `NativeAdFactory` of
+`google_mobile_ads` and use the Next-Gen classes
+(`com.google.android.libraries.ads.mobile.sdk.nativead.NativeAd` and
+`NativeAdView`, with `registerNativeAd(ad, mediaView)`).
 
 The host app must configure a Google Mobile Ads app ID before initializing ads.
 
@@ -907,9 +943,22 @@ This avoids reusing one `BannerAd` object in multiple `AdWidget`s.
 Native ads require a platform factory. The `nativeFactoryId` in `AdPlacement`
 must match the factory registered on Android and iOS.
 The package supplies the Tiny, Small, Big, Full, and Collap factory families,
-plus `Card1`, on Android and iOS. Apps may still register their own factory IDs.
+plus `Card1`, on Android and iOS. Apps may still register their own factory IDs
+(on Android with the Next-Gen classes, see
+[Android: Next-Gen SDK only](#android-next-gen-sdk-only)).
 `AdsNative` and `AdsCollapsibleNative` show the matching `NativeAdShimmer` while
 loading unless the app supplies a custom loading widget.
+
+The package templates put the AdChoices icon in the top-left corner, as the
+Android base does, because the top-right corner belongs to the close / Next /
+collapse buttons that the Flutter widgets draw over the ad. Each template places
+its own `AdChoicesView` (the Next-Gen path of `google_mobile_ads` ignores
+`NativeAdOptions.adChoicesPlacement`). Templates whose first element is not
+media get at least 16 dp of top padding; fixed-height templates (such as
+Small) take it from the bottom padding so the slot height does not change.
+Tiny1 and the collapsed strips with a text button keep the icon in its own cell
+next to the button. Test ads do not draw the icon, so it only shows with real
+ads. App-registered factories should place their `AdChoicesView` the same way.
 
 1. Configure native in Dart:
 
@@ -1424,4 +1473,7 @@ Before releasing:
 - Add `NSUserTrackingUsageDescription` on iOS when ATT is enabled.
 - Register every native ad factory used by `AdPlacement.nativeFactoryId` on both
   Android and iOS.
+- Build Android with `USE_NEXT_GEN_SDK=true` (see
+  [Android: Next-Gen SDK only](#android-next-gen-sdk-only)); the release build
+  must use the Next-Gen SDK and Next-Gen mediation adapters.
 - Keep `enableDebugLogs` off unless you intentionally want package logs.

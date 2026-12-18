@@ -28,7 +28,7 @@ final class NativeAdLayouts {
     _ template: NativeAdTemplate, ad: NativeAd, placementKey: String? = nil,
     style: NativeAdStyle? = nil
   ) -> NativeAdView {
-    let root = NativeAdView()
+    let root = CoreAdsNativeAdView()
     render(template, in: root, ad: ad, placementKey: placementKey, style: style)
     return root
   }
@@ -94,8 +94,23 @@ final class NativeAdLayouts {
     case .card1:
       card(root, elements: elements)
     }
+    // AdChoices ở góc trên trái (xem AdChoicesCorner); dải compact có nút chữ
+    // đã có ô riêng cạnh CTA (compact). Ô phải gán trước khi gắn ad (bind).
+    let content = root.subviews.first
+    let spot = AdChoicesCorner.spot(template)
+    if spot != .inline {
+      AdChoicesCorner.addToCorner(elements.adChoices(), in: root)
+    }
+    (root as? CoreAdsNativeAdView)?.cornerAdChoices =
+      spot == .inline ? nil : elements.adChoicesView
     elements.bind(to: root)
     style?.apply(to: root, elements: elements, template: template)
+    // Sau style: card_padding_dp đã vào ràng buộc, chừa góc không bị ghi đè.
+    if spot == .cornerReserve, let content {
+      AdChoicesCorner.reserve(
+        content, in: root, fixedHeight: template.rawValue.hasPrefix("Small")
+      )
+    }
   }
 
   private func column(in root: NativeAdView) -> UIStackView {
@@ -123,6 +138,22 @@ final class NativeAdLayouts {
     NativeAdDesign.pin(row, to: root, inset: NativeAdDesign.cardInset)
     row.addArrangedSubview(elements.icon(size: 40))
     row.addArrangedSubview(elements.textColumn(bodyLines: circle ? 1 : 2))
+    if !circle {
+      // Dải Tiny1 (cả dải thu gọn của Collap): ô AdChoices cạnh nút CTA, sát
+      // mép trên như base Android.
+      let slot = UIView()
+      slot.translatesAutoresizingMaskIntoConstraints = false
+      let adChoices = elements.adChoices()
+      slot.addSubview(adChoices)
+      row.addArrangedSubview(slot)
+      NSLayoutConstraint.activate([
+        slot.widthAnchor.constraint(equalToConstant: AdChoicesCorner.size),
+        slot.heightAnchor.constraint(equalTo: row.heightAnchor),
+        adChoices.leadingAnchor.constraint(equalTo: slot.leadingAnchor),
+        adChoices.topAnchor.constraint(equalTo: slot.topAnchor),
+      ])
+      row.setCustomSpacing(4, after: slot)
+    }
     let button = elements.button(circle: circle)
     if circle {
       row.addArrangedSubview(button)
@@ -308,7 +339,8 @@ final class NativeAdLayouts {
       badge.translatesAutoresizingMaskIntoConstraints = false
       header.addSubview(badge)
       NSLayoutConstraint.activate([
-        badge.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 12),
+        // Chừa góc trên trái cho AdChoices như Full2 của base (cách trái 32).
+        badge.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 32),
         badge.topAnchor.constraint(equalTo: header.topAnchor, constant: 12),
         badge.heightAnchor.constraint(equalToConstant: 16),
       ])
@@ -341,7 +373,7 @@ final class NativeAdLayouts {
       badge.translatesAutoresizingMaskIntoConstraints = false
       mediaArea.addSubview(badge)
       NSLayoutConstraint.activate([
-        badge.leadingAnchor.constraint(equalTo: mediaArea.leadingAnchor, constant: 12),
+        badge.leadingAnchor.constraint(equalTo: mediaArea.leadingAnchor, constant: 32),
         badge.topAnchor.constraint(equalTo: mediaArea.topAnchor, constant: 12),
         badge.heightAnchor.constraint(equalToConstant: 16),
       ])
