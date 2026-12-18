@@ -15,6 +15,7 @@ export 'src/core/events/ads_load_event.dart';
 export 'src/core/events/ads_paid_event.dart';
 export 'src/core/events/ads_reward_event.dart';
 export 'src/core/load/ads_load_notifier.dart' show AdsLoadListener;
+export 'src/core/network/ads_network.dart' show AdsNetworkSimulation;
 export 'src/core/fullscreen/fullscreen_ad_cooldown_config.dart';
 export 'src/core/results/ad_failure.dart';
 export 'src/core/results/ad_result.dart';

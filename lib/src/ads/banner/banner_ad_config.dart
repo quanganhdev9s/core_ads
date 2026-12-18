@@ -1,4 +1,4 @@
-import 'package:google_mobile_ads/google_mobile_ads.dart';
+import 'anchored_adaptive_size.dart';
 
 /// Supported fixed banner sizes.
 enum BannerAdSize {
@@ -134,7 +134,9 @@ class BannerAdConfig {
       BannerAdSize.mediumRectangle => 250,
       BannerAdSize.fullBanner => 60,
       BannerAdSize.leaderboard => 90,
-      BannerAdSize.anchoredAdaptive => height ?? 50,
+      // Khung chờ cao như shimmer banner của base Android (60dp); banner
+      // adaptive thật cao khoảng 50–90dp tuỳ máy.
+      BannerAdSize.anchoredAdaptive => height ?? 60,
     };
   }
 
@@ -158,9 +160,8 @@ class BannerAdConfig {
       return null;
     }
 
-    final adSize = await AdSize.getLargeAnchoredAdaptiveBannerAdSize(
-      width.round(),
-    );
+    // Cùng cỡ với banner được tải (`GoogleAdsService._bannerAdSize`).
+    final adSize = await anchoredAdaptiveBannerAdSize(width);
     return adSize?.height.toDouble();
   }
 

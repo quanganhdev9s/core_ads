@@ -53,7 +53,13 @@ abstract final class ScriptedDemoAds {
       buildAdsConfig: (ids) => AdsConfig(
         environment: AdsEnvironment.test,
         adUnitIds: NativeUiPreviewCatalog.withTestIds(ids),
-        consent: const AdsConsentConfig(enabled: false),
+        // Mặc định tắt UMP cho nhanh. Thử UMP: chạy với
+        // `--dart-define=DEMO_CONSENT=true` (thêm
+        // `ADS_CONSENT_DEBUG_GEOGRAPHY=eea` và `ADS_CONSENT_RESET=true` để
+        // form GDPR test của Google hiện lại mỗi lần mở app).
+        consent: const AdsConsentConfig(
+          enabled: bool.fromEnvironment('DEMO_CONSENT'),
+        ),
         enableDebugLogs: true,
         // In mốc thời gian của từng sự kiện toàn màn để soi trên máy ảo
         // (`flutter run` / logcat): so với dòng lifecycle của app.

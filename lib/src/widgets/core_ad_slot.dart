@@ -35,7 +35,7 @@ class CoreAdSlot extends StatefulWidget {
     this.template,
     this.nativeHeight,
     this.collapsedNativeHeight,
-    this.bannerConfig = const BannerAdConfig.banner(),
+    this.bannerConfig = const BannerAdConfig.anchoredAdaptive(),
     this.expanded,
     this.closeButton,
     this.onCollapsed,
@@ -61,8 +61,10 @@ class CoreAdSlot extends StatefulWidget {
   /// Overrides the height suggested by the collapsed native factory.
   final double? collapsedNativeHeight;
 
-  /// Cấu hình banner của app (kích thước). Với `banner_collapsible`, hướng
-  /// neo lấy theo `collapsible_position` của config, không theo
+  /// Cấu hình banner của app (kích thước). Mặc định banner adaptive rộng bằng
+  /// ô, cho cả `banner` lẫn `banner_collapsible`, như base Android
+  /// (`BannerAds.kt`). Với `banner_collapsible`, hướng neo lấy theo
+  /// `collapsible_position` của config, không theo
   /// `bannerConfig.collapsiblePosition`; app đặt slot ở đầu hay chân màn hình
   /// theo `plan.collapsiblePosition`.
   final BannerAdConfig bannerConfig;

@@ -19,6 +19,12 @@ class AdFailure {
   const AdFailure.network([String message = 'Network error'])
     : this(code: 'network_error', message: message);
 
+  /// Máy chắc chắn mất mạng (chế độ máy bay, tắt Wi-Fi và dữ liệu): không gửi
+  /// request. Cũng dùng khi thôi chờ ad vì mạng chưa ra được internet. Không
+  /// tính vào khoảng nghỉ sau no-fill: có mạng lại là tải được ngay.
+  const AdFailure.offline([String message = 'No network connection'])
+    : this(code: 'offline', message: message);
+
   /// Production config is using a Google sample ad unit ID.
   const AdFailure.testAdUnitInProduction([
     String message = 'Test ad unit ID cannot be used in production',
@@ -35,6 +41,13 @@ class AdFailure {
   const AdFailure.notCovered([
     String message = 'Fullscreen ad did not cover the app within 5 seconds',
   ]) : this(code: 'fullscreen_not_covered', message: message);
+
+  /// User bấm nút đóng của màn loading toàn màn (hoặc Không thử lại ở màn
+  /// báo lỗi tải): thôi chờ quảng cáo. Lượt tải đang chạy vẫn tiếp tục để
+  /// dùng cho lần sau.
+  const AdFailure.userCancelled([
+    String message = 'The user closed the ad loading screen',
+  ]) : this(code: 'user_cancelled', message: message);
 
   /// An unknown error occurred.
   const AdFailure.unknown([String message = 'Unknown ads error', Object? cause])

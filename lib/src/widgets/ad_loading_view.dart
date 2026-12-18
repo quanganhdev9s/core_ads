@@ -8,6 +8,10 @@ import '../core/l10n/ad_strings.dart';
 /// `showOnboardingAds`, `startResumeAds` (`AdScenarioController`). Base phủ
 /// nó lên toàn màn, nền theo `scaffoldBackgroundColor` của theme.
 ///
+/// Màn chờ của `showRewardAds` được package bọc thêm nút đóng (X) và màn báo
+/// lỗi tải với nút "Try again" quanh mọi widget `loading` (kể cả widget riêng
+/// của app), không nằm trong widget này. Các màn chờ khác không có.
+///
 /// Chữ:
 /// - App truyền [message] thì dùng chữ của app. [message] chạy mỗi lần vẽ nên
 ///   app đổi ngôn ngữ thì chữ đổi theo, kể cả `startResumeAds` chỉ gọi 1 lần

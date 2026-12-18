@@ -53,6 +53,11 @@ final ads = AdScenarioController(
     environment: AdsEnvironment.production,
     adUnitIds: ids,
     consent: const AdsConsentConfig(/* UMP / ATT của app */),
+    // App cho trẻ em / thiếu niên: chọn mức tuổi theo tư vấn pháp lý.
+    // Không truyền thì không gửi gì xuống SDK.
+    // request: const AdsRequestConfig(
+    //   ageRestrictedTreatment: AdsAgeRestrictedTreatment.child,
+    // ),
     callbacks: AdsCallbacks(onPaid: logAdRevenue), // analytics của app
   ),
 );
@@ -64,6 +69,13 @@ await ads.initialize();
 Trước khi có JSON, `updateAudience` / `switchScenario` không làm gì (chưa có
 `ads_profile`); app chọn bộ bằng `AdScript.selectScenario` khi gọi
 `applyRemoteJson` lần đầu.
+
+Cờ tuổi: dùng `AdsRequestConfig.ageRestrictedTreatment`
+(`unspecified` / `teen` / `child`). Hai cờ cũ `tagForChildDirectedTreatment`,
+`tagForUnderAgeOfConsent` đã deprecated: vẫn chạy (`true` thành `child`,
+`false` thành `unspecified`), base chỉ gửi `ageRestrictedTreatment` xuống SDK;
+đặt nhiều cờ thì lấy mức chặt nhất. `AdsConsentConfig.tagForUnderAgeOfConsent`
+là cờ riêng của form UMP, không đổi.
 
 4. Khai báo tên placement (key trong JSON của web) thành hằng số ở **một chỗ**
    trong app, đúng tên web xuất. Mọi lời gọi base (`CoreAdSlot`,
@@ -105,6 +117,14 @@ abstract final class AdKeys {
    app. Form đồng ý vẫn hiện nếu UMP yêu cầu (user EU). User đã trả lời form,
    kể cả từ chối, thì không thử lại. Muốn tắt: `AdsConfig(...,
    retryInitOnNetworkRestore: false)`.
+
+   Màn Settings cần mục "Privacy options" (AdMob bắt buộc khi có thông báo
+   GDPR): hiện mục khi `await CoreAds.isPrivacyOptionsRequired()` là `true`,
+   bấm thì `CoreAds.showPrivacyOptionsForm()`. Thử form: build debug với
+   `--dart-define=ADS_CONSENT_DEBUG_GEOGRAPHY=eea` (thêm
+   `ADS_CONSENT_RESET=true` để form hiện lại mỗi lần khởi tạo, kể cả lần khởi
+   tạo lại khi đổi nhóm user hay nhận JSON mới); emulator / simulator luôn là
+   máy test của UMP, máy thật thì thêm `ADS_CONSENT_TEST_DEVICE_IDS`.
 
 5. Khi Remote Config có bản mới: gọi `ads.applyRemoteJson(json, scenario: ...)`
    ở **thời điểm an toàn** (không có quảng cáo đang hiện, vd lúc mở app lần
@@ -245,6 +265,10 @@ if (context.mounted) navigateNext();
 
 - **Luôn gọi**, kể cả khi nghĩ placement đang tắt: base tự bỏ qua theo
   `enable`, `step`, khoảng cách, `fallback`. Đừng tự đếm hay tự chặn.
+- Màn loading và native toàn màn mở trên Navigator gốc: gọi từ màn nằm trong
+  Navigator lồng (tab, `ShellRoute`) thì vẫn phủ cả thanh tab / banner của
+  khung ngoài. **Đừng đặt banner ngoài Navigator gốc** (vd trong
+  `MaterialApp.builder`): ô đó luôn hiện cạnh màn ad toàn màn và Welcome Back.
 - `AdLoadingView` là màn chờ có sẵn của package: vòng xoay và chữ "Loading
   ad" ở giữa, nền theo theme. Chữ có sẵn của package ("Loading ad", và
   "Welcome Back", "Continue", "Next" ở mục 5, 8) đổi theo ngôn ngữ của app
@@ -287,22 +311,63 @@ if (context.mounted) navigateNext();
 
   App muốn giao diện khác thì truyền widget riêng vào `loading`. Không truyền
   `loading` thì không có màn chờ: base chờ ngay trên màn hiện tại.
-- Ad chưa tải sẵn thì base tải ngay và chờ (phủ `loading`). Muốn hàm trả về
-  sớm thì truyền `readyTimeout` (mặc định 0 = chờ tới khi tải xong hoặc lỗi);
-  hết giờ thì bỏ qua ad lần này, ad vẫn tải tiếp để dùng cho lần sau.
+- Chỉ màn chờ của `showRewardAds` (như `showReward` của base Android) được
+  package bọc thêm, kể cả widget `loading` riêng của app:
+  - Nút đóng (X) ở góc trên phải, luôn hiện: user thôi chờ, `showRewardAds`
+    trả `skipped`. Lượt tải vẫn chạy tiếp cho lần sau. Back vẫn không đóng.
+  - Tải lỗi (no fill, lỗi mạng), hết giờ chờ hoặc mất mạng: màn không tự
+    đóng mà đổi sang "Couldn't load ad" + nút **Try again** (chữ theo ngôn
+    ngữ app, 67 ngôn ngữ), như dialog "Tải thất bại" + Thử lại của base. Chưa
+    ra internet thì màn mở lên báo lỗi ngay. Try again tải lại và tính lại
+    hạn chờ; đóng thì như trên. Chỉ lỗi cấu hình (consent, ID test ở bản
+    production...) là đóng màn ngay, trả `unavailable`.
+  - Màn chờ của inter, App Open, native toàn màn, Splash, Welcome Back không
+    có nút nào (như base Android): tải lỗi hoặc hết giờ thì tự đóng và đi tiếp.
+- Ad chưa tải sẵn thì base tải ngay và chờ (phủ `loading`) tối đa
+  `readyTimeout`: mặc định 5 giây cho `showFullscreenAds` và
+  `showOnboardingAds` (`AdScenarioController.defaultFullscreenReadyTimeout`),
+  truyền `Duration.zero` để chờ tới khi tải xong hoặc lỗi. Hết giờ thì bỏ qua
+  ad lần này, ad vẫn tải tiếp để dùng cho lần sau.
   `readyTimeout` là tổng thời gian user nhìn màn loading cho tới khi có ad
   hiện: inter không về rồi chờ native cũng chỉ trong hạn đó. Native sau 1
   inter đã hiện được chờ hạn mới.
+- Wi-Fi không ra internet (kể cả Wi-Fi bắt đăng nhập): Android biết qua hệ
+  thống; iOS không cho biết nên base tự kiểm bằng 1 request tới
+  `captive.apple.com` (hạn 1 giây) lúc mở app, mỗi khi đổi mạng, và lúc quay
+  lại app nếu lần kiểm trước trượt hoặc đã cũ hơn 30 giây.
+  Không ra internet thì base vẫn gửi request ad nhưng không bắt user chờ.
+- Mất mạng: base không gửi request, không mở màn `loading` và trả về ngay
+  (`offline`); mạng mất giữa lúc chờ thì đóng `loading` ngay. App không cần tự
+  kiểm mạng trước khi gọi.
 - Ad tải sẵn quá 1 giờ chưa dùng (App Open: 60 phút) thì base bỏ và tải lại,
   app không cần làm gì.
 - Luôn `await` rồi mới điều hướng; kết quả `result.adShown` cho biết user có
   thấy quảng cáo không (dùng cho analytics nếu cần).
 - Không gọi 2 luồng chồng nhau; base trả `fullscreen_flow_active` cho lần sau.
-- Reward: tự gọi `CoreAds.showRewarded` với bước `reward` của
-  `ads.resolve(AdKeys.rewardUnlock)` khi user bấm mở khoá, trao thưởng trong
-  `onRewardEarned`. Có cần xem reward để mở khoá hay không (user Premium, tắt
-  quảng cáo, placement tắt, không tải được) do app quyết; base chỉ tải và hiện
-  reward ad.
+- Reward: gọi `showRewardAds` khi user bấm xem quảng cáo, trao thưởng trong
+  `onRewardEarned`:
+
+  ```dart
+  final result = await ads.showRewardAds(
+    context,
+    AdKeys.rewardUnlock,
+    onRewardEarned: () => unlockLesson(),
+  );
+  if (result.status == AdRewardStatus.unavailable) {
+    // Premium, placement tắt, không tải được: app tự quyết vẫn cho thưởng
+    // hay báo thử lại.
+  }
+  ```
+
+  - Ad có sẵn thì hiện ngay. Chưa có thì base tải và phủ màn `loading` (mặc
+    định `AdLoadingView`, truyền `loading:` để dùng màn riêng) tối đa 15 giây;
+    Back không đóng; nút đóng (X) trả `skipped`. Tải lỗi thì màn chờ đổi sang
+    "Couldn't load ad" + Try again (tải lại) hoặc đóng; hết giờ hoặc mất mạng
+    thì cũng báo lỗi kèm Try again; `unavailable` chỉ còn cho lỗi cấu hình.
+  - Kết quả: `rewarded` (đã nhận thưởng), `skipped` (đóng trước khi đủ),
+    `unavailable` (không hiện được; `failure` null nghĩa là placement tắt hoặc
+    user Premium).
+  - Reward chỉ tải khi bấm, không cần tải sẵn khi mở màn.
 
 ## 7. Banner và native trong màn hình
 
@@ -321,10 +386,18 @@ liệu cấu hình. Ví dụ v111:
 | `native_check` | App tự quyết vị trí (spec không mô tả) |
 
 - Kích thước: slot tự lấy chiều cao theo template; chỉ truyền `nativeHeight`
-  khi màn cần khác.
+  khi màn cần khác. Banner (`banner`, `banner_collapsible`) mặc định là banner
+  adaptive rộng bằng ô (dp làm tròn xuống, tối thiểu 320), cao khoảng 50–90 dp
+  tuỳ máy, như `BannerAds.kt` của base; khung chờ cao 60 dp như shimmer của
+  base. Muốn cỡ cố định thì truyền `bannerConfig`.
 - Native ở chân màn, bên trên có nút (Tiếp tục, Đóng…): bọc slot trong
   `Flexible` để native Big / Collap co lại vừa chỗ trống, không đẩy nút ra
   ngoài màn. Media không xuống dưới 120; chỗ trống ít hơn thì đáy ad bị cắt.
+- Mất mạng: tới `refresh_ms` thì ô giữ ad đang hiện; ô trống vì tải lỗi tự
+  tải lại ngay khi có mạng. App không cần làm gì.
+- `refresh_ms` chỉ tải lại khi màn chứa ô đang hiện: tới hạn lúc màn bị che
+  (màn khác, dialog, ad toàn màn) hay app ở nền thì ô chờ, màn hiện lại mới tải.
+  App không cần làm gì.
 - Placement có mảng `templates` (1 ad unit, mỗi màn 1 giao diện): truyền
   `template:` theo `desc` hoặc tên template, vd
   `CoreAdSlot(..., placementKey: AdKeys.nativeInapp, template: 'Màn Setting')`.
@@ -464,6 +537,10 @@ Hết giờ thì đóng màn loading, user dùng app tiếp, không có quảng 
 Lượt tải đang chạy không bị huỷ: tải xong thì ad nằm chờ (không tự bật lên) và
 lần quay lại sau hiện ngay.
 
+Quay lại app lúc mạng chưa ra internet mà chưa có ad tải sẵn thì base không mở
+màn `loading` hay Welcome Back; máy còn đường mạng thì ad vẫn tải chạy nền cho
+lần quay lại sau. Có ad tải sẵn thì hiện như thường.
+
 App phải:
 
 - Gọi `startResumeAds` chỉ sau `setupCompleted` (trên).
@@ -508,8 +585,18 @@ App phải:
       (chữ đa ngôn ngữ qua `AdWelcomeBackStyle`, native chân màn `Big1`) hoặc
       màn riêng khi `custom_ui: true`; `skipNextResume` trước share / IAP / xin
       quyền.
+- [ ] Bấm xem reward lúc ad chưa tải: màn chờ phủ màn rồi reward hiện; nhận
+      thưởng đúng một lần.
+- [ ] UMP: thử form với `ADS_CONSENT_DEBUG_GEOGRAPHY=eea` (đồng ý, từ chối,
+      Manage options); Settings có mục "Privacy options" mở lại được form.
+- [ ] Thử luồng khi mất mạng và khi Wi-Fi không ra internet (bản debug:
+      `CoreAds.debugNetworkSimulation`): không màn chờ nào treo, ô giữ ad.
 - [ ] Không còn log `REMOTE_CONFIG_ERROR` với JSON của bản phát hành.
 - [ ] Bản release không bật `useTestIds`.
+- [ ] core_ads dùng `google_mobile_ads` 9.3.0 (SDK Android 25.5.0, iOS 13.13).
+      App có khai `google_mobile_ads` trong `pubspec.yaml` của mình thì để đúng
+      bản này. iOS dùng CocoaPods: chạy `pod update Google-Mobile-Ads-SDK`; dùng
+      Swift Package Manager thì build lại là tự lên bản mới.
 - [ ] Android build bằng AGP 9 (R8): nếu bản release crash lúc mở app với lỗi
       `Failed to create an instance of androidx.work.impl.WorkDatabase`
       (WorkManager do Google Mobile Ads kéo vào), thêm vào `proguard-rules.pro`:

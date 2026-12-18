@@ -9,6 +9,8 @@ import '../../core/events/ads_failure_event.dart';
 import '../../core/fullscreen/fullscreen_ad_controller.dart';
 import '../../core/fullscreen/fullscreen_ad_cooldown_config.dart';
 import '../../core/load/ads_load_notifier.dart';
+import '../../core/logging/ads_logger.dart';
+import '../../core/network/network_gated_ads_service.dart';
 import '../../core/results/ad_failure.dart';
 import '../../core/results/ad_result.dart';
 import '../../core/enums/ad_load_status.dart';
@@ -34,7 +36,11 @@ class AdsRepositoryImpl implements AdsRepository {
   }) : consentManager = consentManager ?? ConsentManager(),
        fullscreenAdController =
            fullscreenAdController ??
-           FullscreenAdController(cooldown: config.fullscreenCooldown) {
+           FullscreenAdController(cooldown: config.fullscreenCooldown),
+       _managerService = NetworkGatedAdsService(
+         service,
+         logger: AdsLogger(enabled: config.enableDebugLogs),
+       ) {
     this.fullscreenAdController.updateCooldown(config.fullscreenCooldown);
   }
 
@@ -43,6 +49,9 @@ class AdsRepositoryImpl implements AdsRepository {
 
   /// SDK-facing ads service.
   final AdsService service;
+
+  /// [service] cho các manager: chặn request khi mất mạng.
+  final AdsService _managerService;
 
   /// Consent lifecycle manager.
   final ConsentManager consentManager;
@@ -310,7 +319,7 @@ class AdsRepositoryImpl implements AdsRepository {
     return _bannerManagers.putIfAbsent(
       placement,
       () => BannerManager(
-        service: service,
+        service: _managerService,
         consentManager: consentManager,
         placement: placement,
       ),
@@ -321,7 +330,7 @@ class AdsRepositoryImpl implements AdsRepository {
     return _interstitialManagers.putIfAbsent(
       placement,
       () => InterstitialManager(
-        service: service,
+        service: _managerService,
         consentManager: consentManager,
         placement: placement,
         fullscreenAdController: fullscreenAdController,
@@ -334,7 +343,7 @@ class AdsRepositoryImpl implements AdsRepository {
     return _rewardManagers.putIfAbsent(
       placement,
       () => RewardManager(
-        service: service,
+        service: _managerService,
         consentManager: consentManager,
         placement: placement,
         fullscreenAdController: fullscreenAdController,
@@ -349,7 +358,7 @@ class AdsRepositoryImpl implements AdsRepository {
     return _rewardedInterstitialManagers.putIfAbsent(
       placement,
       () => RewardedInterstitialManager(
-        service: service,
+        service: _managerService,
         consentManager: consentManager,
         placement: placement,
         fullscreenAdController: fullscreenAdController,
@@ -362,7 +371,7 @@ class AdsRepositoryImpl implements AdsRepository {
     return _appOpenManagers.putIfAbsent(
       placement,
       () => AppOpenManager(
-        service: service,
+        service: _managerService,
         consentManager: consentManager,
         placement: placement,
         fullscreenAdController: fullscreenAdController,
@@ -375,7 +384,7 @@ class AdsRepositoryImpl implements AdsRepository {
     return _nativeManagers.putIfAbsent(
       placement,
       () => NativeManager(
-        service: service,
+        service: _managerService,
         consentManager: consentManager,
         placement: placement,
       ),

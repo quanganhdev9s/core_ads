@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:core_ads/core_ads.dart';
 import 'package:core_ads/src/ads/native/full_screen_native_backdrop.dart';
+import 'package:core_ads/src/core/network/ads_network.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +11,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/ad_config_json.dart';
 
 void main() {
+  tearDown(AdsNetwork.instance.debugReset);
+
   String bannerScript(
     String? adType, {
     Map<String, Object?> extra = const {},
@@ -68,6 +71,11 @@ void main() {
     expect((await ads.initialize()).isSuccess, isTrue);
     await tester.pump();
     expect(find.byType(AdsBanner), findsOneWidget);
+    // Banner thường cũng là banner adaptive rộng bằng ô, như base Android.
+    expect(
+      tester.widget<AdsBanner>(find.byType(AdsBanner)).config,
+      const BannerAdConfig.anchoredAdaptive(),
+    );
 
     // banner_collapsible: collapsible banner của AdMob, neo theo
     // collapsible_position của config; app đọc cùng giá trị để đặt slot.
@@ -825,6 +833,96 @@ void main() {
     await CoreAds.dispose();
   });
 
+  group('Navigator lồng nhau (tab, ShellRoute)', () {
+    // Nút Show nằm trong Navigator của tab; khung ngoài có thanh 'Shell bar'
+    // (chỗ app hay đặt thanh tab, banner). Màn ad toàn màn phải phủ cả khung
+    // ngoài, như Activity của base Android.
+    Future<List<AdScenarioShowResult>> pumpNestedShowButton(
+      WidgetTester tester,
+      AdScenarioController ads,
+      String key,
+    ) async {
+      final results = <AdScenarioShowResult>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Navigator(
+              onGenerateRoute: (_) => MaterialPageRoute<void>(
+                builder: (context) => FilledButton(
+                  onPressed: () async => results.add(
+                    await ads.showFullscreenAds(
+                      context,
+                      key,
+                      loading: const Text('Loading'),
+                    ),
+                  ),
+                  child: const Text('Show'),
+                ),
+              ),
+            ),
+            bottomNavigationBar: const Text('Shell bar'),
+          ),
+        ),
+      );
+      return results;
+    }
+
+    testWidgets('native toàn màn phủ cả khung ngoài', (tester) async {
+      final source = adConfigJson(
+        full: {
+          'inter_home': {'type': 'inter', 'ad_type': 'native_as_inter'},
+        },
+      );
+      final ads = repositoryController(source, _ScenarioRepository());
+      expect((await ads.initialize()).isSuccess, isTrue);
+      final results = await pumpNestedShowButton(tester, ads, 'inter_home');
+      expect(find.text('Shell bar'), findsOneWidget);
+
+      await tapShow(tester);
+      expect(find.byType(AdsFullScreenNative), findsOneWidget);
+      expect(find.text('Shell bar'), findsNothing);
+
+      await closeNative(tester);
+      expect(results.single.nativeAdShown, isTrue);
+      expect(find.text('Shell bar'), findsOneWidget);
+      expect(find.text('Show'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      ads.dispose();
+      await CoreAds.dispose();
+    });
+
+    testWidgets('màn loading phủ cả khung ngoài', (tester) async {
+      final source = adConfigJson(
+        full: {
+          'inter_home': {'type': 'inter', 'ad_type': 'inter'},
+        },
+      );
+      final repository = _SlowLoadRepository({
+        AdType.interstitial: const Duration(seconds: 2),
+      });
+      final ads = repositoryController(source, repository);
+      expect((await ads.initialize()).isSuccess, isTrue);
+      await pumpNestedShowButton(tester, ads, 'inter_home');
+
+      await tester.tap(find.text('Show'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Loading'), findsOneWidget);
+      expect(find.text('Shell bar'), findsNothing);
+
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(repository.interstitialShows, 1);
+      expect(find.text('Loading'), findsNothing);
+      expect(find.text('Shell bar'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      ads.dispose();
+      await CoreAds.dispose();
+    });
+  });
+
   testWidgets('a step turn that shows no ad is not counted', (tester) async {
     final source = adConfigJson(
       full: {
@@ -1280,6 +1378,77 @@ void main() {
 
       // Lượt tải inter vẫn chạy tiếp tới giây thứ 8.
       await tester.pump(const Duration(seconds: 5));
+      await resume.dispose();
+    });
+
+    testWidgets('offline with no ad ready opens nothing and sends nothing', (
+      tester,
+    ) async {
+      final resume = await startResume(tester, 'aoa', {
+        AdType.appOpen: const Duration(seconds: 1),
+      });
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.offline);
+
+      resume.returnToApp();
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Loading'), findsNothing);
+      expect(find.text('Home'), findsOneWidget);
+      expect(resume.ads.isFullscreenFlowActive, isFalse);
+      expect(resume.repository.loadedKeys, isEmpty);
+
+      await resume.dispose();
+    });
+
+    testWidgets('a network without internet loads in the background, '
+        'the next return shows that ad', (tester) async {
+      final resume = await startResume(tester, 'aoa', {
+        AdType.appOpen: const Duration(seconds: 1),
+      });
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.noInternet);
+
+      resume.returnToApp();
+      await tester.pump();
+      await tester.pump();
+      // Không mở màn chờ, nhưng request vẫn đi (máy có thể vẫn ra internet).
+      expect(find.text('Loading'), findsNothing);
+      expect(resume.ads.isFullscreenFlowActive, isFalse);
+      await tester.pump(const Duration(seconds: 1));
+      expect(resume.repository.loadedKeys, isNotEmpty);
+      expect(resume.repository.appOpenShows, 0);
+
+      // Ad đã nằm sẵn: lần quay lại sau hiện ngay, kể cả khi mạng vẫn vậy.
+      resume.returnToApp();
+      await tester.pumpAndSettle();
+      expect(find.text('Loading'), findsNothing);
+      expect(resume.repository.appOpenShows, 1);
+
+      await resume.dispose();
+    });
+
+    testWidgets('the default Welcome Back does not wait for ads when the '
+        'network cannot reach the internet', (tester) async {
+      final resume = await startResume(tester, 'inter', {
+        AdType.interstitial: const Duration(seconds: 1),
+      });
+      // Ad của Continue đã tải sẵn từ trước.
+      unawaited(resume.ads.preloadScenario('on_resume'));
+      await tester.pump(const Duration(seconds: 1));
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.noInternet);
+
+      resume.returnToApp();
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Welcome Back'), findsOneWidget);
+      // Không chờ 3 giây: Continue bấm được ngay.
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+      expect(resume.repository.interstitialShows, 1);
+      expect(find.text('Welcome Back'), findsNothing);
+
+      // Lượt tải sẵn sau khi hiện (1 giây) chạy xong trước khi dọn.
+      await tester.pump(const Duration(seconds: 1));
       await resume.dispose();
     });
   });
@@ -2364,10 +2533,13 @@ void main() {
     await tester.tap(find.text('Show scenario'));
     await tester.pump();
     expect(find.text('App ad loading'), findsOneWidget);
+    // Màn chờ của inter không có nút đóng / Try again (chỉ reward có).
+    expect(find.byIcon(Icons.close), findsNothing);
 
     repository.failLoad();
     await tester.pumpAndSettle();
     expect(find.text('App ad loading'), findsNothing);
+    expect(find.text('Try again'), findsNothing);
     expect(repository.interstitialShows, 0);
     expect(
       (result?.fullscreenResult as AdFailed<void>).failure.code,
@@ -2428,6 +2600,211 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     ads.dispose();
     await CoreAds.dispose();
+  });
+
+  group('waiting while the network cannot reach the internet', () {
+    Future<
+      ({
+        AdScenarioController ads,
+        _DeferredScenarioRepository repository,
+        AdScenarioShowResult? Function() result,
+      })
+    >
+    pumpShowButton(WidgetTester tester) async {
+      final source = adConfigJson(
+        full: {
+          'inter_home': {'type': 'inter', 'ad_type': 'inter'},
+        },
+      );
+      final repository = _DeferredScenarioRepository();
+      final ads = repositoryController(source, repository);
+      expect((await ads.initialize()).isSuccess, isTrue);
+      AdScenarioShowResult? result;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => FilledButton(
+                // Không giới hạn thời gian chờ: chỉ mạng làm lượt chờ dừng.
+                onPressed: () async => result = await ads.showFullscreenAds(
+                  context,
+                  'inter_home',
+                  loading: const Center(child: Text('App ad loading')),
+                ),
+                child: const Text('Show scenario'),
+              ),
+            ),
+          ),
+        ),
+      );
+      return (ads: ads, repository: repository, result: () => result);
+    }
+
+    testWidgets('does not open the loading screen; the load still goes out', (
+      tester,
+    ) async {
+      final show = await pumpShowButton(tester);
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.noInternet);
+
+      await tester.tap(find.text('Show scenario'));
+      await tester.pump();
+      expect(find.text('App ad loading'), findsNothing);
+      await tester.pumpAndSettle();
+      expect(show.ads.isFullscreenFlowActive, isFalse);
+      expect(show.repository.status, AdLoadStatus.loading);
+      expect(
+        (show.result()?.fullscreenResult as AdFailed<void>).failure.code,
+        'offline',
+      );
+
+      show.repository.failLoad();
+      await tester.pumpWidget(const SizedBox.shrink());
+      show.ads.dispose();
+      await CoreAds.dispose();
+    });
+
+    testWidgets('closes the loading screen as soon as the network drops', (
+      tester,
+    ) async {
+      final show = await pumpShowButton(tester);
+
+      await tester.tap(find.text('Show scenario'));
+      await tester.pump();
+      expect(find.text('App ad loading'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.text('App ad loading'), findsOneWidget);
+
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.noInternet);
+      await tester.pumpAndSettle();
+      expect(find.text('App ad loading'), findsNothing);
+      expect(show.repository.interstitialShows, 0);
+      expect(
+        (show.result()?.fullscreenResult as AdFailed<void>).failure.code,
+        'offline',
+      );
+
+      show.repository.failLoad();
+      await tester.pumpWidget(const SizedBox.shrink());
+      show.ads.dispose();
+      await CoreAds.dispose();
+    });
+  });
+
+  group('default wait of 5 seconds', () {
+    Future<
+      ({
+        AdScenarioController ads,
+        _DeferredScenarioRepository repository,
+        AdScenarioShowResult? Function() result,
+      })
+    >
+    pumpButton(
+      WidgetTester tester,
+      Map<String, Map<String, Object?>> placements,
+      Future<AdScenarioShowResult> Function(
+        AdScenarioController ads,
+        BuildContext context,
+      )
+      show,
+    ) async {
+      final repository = _DeferredScenarioRepository();
+      final ads = repositoryController(
+        adConfigJson(full: placements),
+        repository,
+      );
+      expect((await ads.initialize()).isSuccess, isTrue);
+      AdScenarioShowResult? result;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => FilledButton(
+                onPressed: () async => result = await show(ads, context),
+                child: const Text('Show scenario'),
+              ),
+            ),
+          ),
+        ),
+      );
+      return (ads: ads, repository: repository, result: () => result);
+    }
+
+    Future<void> waitFiveSeconds(
+      WidgetTester tester,
+      AdScenarioShowResult? Function() result,
+    ) async {
+      await tester.tap(find.text('Show scenario'));
+      await tester.pump();
+      expect(find.text('App ad loading'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 4900));
+      expect(find.text('App ad loading'), findsOneWidget);
+      expect(result(), isNull);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
+      expect(find.text('App ad loading'), findsNothing);
+    }
+
+    testWidgets('showFullscreenAds stops waiting for the inter after 5 s', (
+      tester,
+    ) async {
+      final flow = await pumpButton(
+        tester,
+        {
+          'inter_home': {'type': 'inter', 'ad_type': 'inter'},
+        },
+        (ads, context) => ads.showFullscreenAds(
+          context,
+          'inter_home',
+          loading: const Center(child: Text('App ad loading')),
+        ),
+      );
+
+      await waitFiveSeconds(tester, flow.result);
+      expect(
+        (flow.result()?.fullscreenResult as AdFailed<void>).failure.code,
+        'not_ready',
+      );
+      expect(flow.repository.interstitialShows, 0);
+      // Hết giờ chỉ thôi chờ: lượt tải vẫn chạy cho lần gọi sau.
+      expect(flow.repository.status, AdLoadStatus.loading);
+
+      flow.repository.failLoad();
+      await tester.pumpWidget(const SizedBox.shrink());
+      flow.ads.dispose();
+      await CoreAds.dispose();
+    });
+
+    testWidgets('showOnboardingAds stops waiting for the native after 5 s', (
+      tester,
+    ) async {
+      final flow = await pumpButton(
+        tester,
+        {
+          'native_full_onboarding': {
+            'type': 'onboarding',
+            'ad_type': 'native',
+            'template': 'Full1',
+            'pages': [1],
+          },
+        },
+        (ads, context) => ads.showOnboardingAds(
+          context,
+          'native_full_onboarding',
+          page: 1,
+          loading: const Center(child: Text('App ad loading')),
+        ),
+      );
+
+      await waitFiveSeconds(tester, flow.result);
+      expect(flow.result()?.nativeAdShown, isFalse);
+      expect(flow.result()?.nativeLoadFailure?.code, 'not_ready');
+      expect(flow.repository.status, AdLoadStatus.loading);
+
+      flow.repository.failLoad();
+      await tester.pumpWidget(const SizedBox.shrink());
+      flow.ads.dispose();
+      await CoreAds.dispose();
+    });
   });
 
   test(

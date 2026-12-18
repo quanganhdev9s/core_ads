@@ -12,7 +12,7 @@ Pod::Spec.new do |s|
     'core_ads' => ['core_ads/Sources/core_ads/Resources/*']
   }
   s.dependency 'Flutter'
-  s.dependency 'Google-Mobile-Ads-SDK', '~> 13.3.0'
+  s.dependency 'Google-Mobile-Ads-SDK', '~> 13.13'
   s.ios.deployment_target = '15.0'
   s.swift_version = '5.0'
   s.static_framework = true

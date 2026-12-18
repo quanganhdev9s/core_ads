@@ -267,7 +267,9 @@ class DemoRewardAction extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             FilledButton.tonal(
-              onPressed: ads.isBusy ? null : () => ads.showReward(keyName),
+              onPressed: ads.isBusy
+                  ? null
+                  : () => ads.showReward(context, keyName),
               child: Text('Show reward · earned ${ads.rewardCount}'),
             ),
           ],

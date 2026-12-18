@@ -277,6 +277,10 @@ extension _FullscreenFlow on AdScenarioController {
       } else if (wait.isExpired) {
         // Đã chờ hết hạn mà chưa hiện được ad nào: không mở thêm màn loading.
         nativeResult = const AdResult.failure(AdFailure.notReady());
+      } else if (!AdsNetwork.instance.isOnline) {
+        // Mạng chưa ra internet: không chờ, không mở màn loading. Lượt tải
+        // vẫn đi nếu còn đường mạng; ad về thì để cho lần sau.
+        nativeResult = await wait.forLoad(startNativeLoad());
       } else if (loading != null) {
         // Chờ ngay trên màn nền (chưa có thì mở) với màn loading của app: tải
         // xong thì native thay loading trên cùng màn, không gỡ màn này trước
@@ -379,6 +383,52 @@ extension _FullscreenFlow on AdScenarioController {
     return lock;
   }
 
+  bool _userCancelled(AdResult<void>? result) => switch (result) {
+    AdFailed<void>(:final failure) =>
+      failure.code == const AdFailure.userCancelled().code,
+    _ => false,
+  };
+
+  /// Chờ [start] tải xong trên màn loading có [prompt] (null = màn không có
+  /// nút; chỉ chờ như [_ReadyWait.forLoad]). Dùng cho reward.
+  ///
+  /// - User bấm nút đóng: trả `user_cancelled`; lượt tải vẫn chạy tiếp.
+  /// - Tải lỗi (no fill, lỗi mạng, hết giờ chờ `not_ready`, mất mạng
+  ///   `offline`): màn chuyển sang báo lỗi, chờ user bấm Try again (tải lại,
+  ///   hạn chờ tính lại từ đầu, [start] nhận số lần đã thử) hoặc đóng
+  ///   (`user_cancelled`). Lỗi cấu hình thì trả luôn, không hỏi (thử lại vẫn
+  ///   lỗi như cũ).
+  Future<AdResult<void>> _loadOnScreen(
+    _ReadyWait wait,
+    Future<AdResult<void>> Function(int attempt) start, {
+    AdLoadingPrompt? prompt,
+  }) async {
+    const cancelled = AdResult<void>.failure(AdFailure.userCancelled());
+    for (var attempt = 0; ; attempt++) {
+      final loading = wait.forLoad(start(attempt));
+      final result = prompt == null
+          ? await loading
+          : await prompt.raceDismiss(loading, cancelled);
+      if (prompt == null ||
+          prompt.isDismissed ||
+          result is! AdFailed<void> ||
+          !_isRetryable(result.failure)) {
+        return result;
+      }
+      if (!await prompt.askRetry()) return cancelled;
+      wait.restart();
+    }
+  }
+
+  /// Lỗi tải mà thử lại có thể khác: không tính user đóng và lỗi cấu hình
+  /// (thử lại vẫn lỗi như cũ).
+  bool _isRetryable(AdFailure failure) => !const {
+    'user_cancelled',
+    'consent_denied',
+    'test_ad_unit_in_production',
+    'missing_native_ad_factory',
+  }.contains(failure.code);
+
   bool _notCovered(AdResult<void>? result) => switch (result) {
     AdFailed<void>(:final failure) =>
       failure.code == const AdFailure.notCovered().code,
@@ -399,12 +449,22 @@ extension _FullscreenFlow on AdScenarioController {
     }
   }
 
+  /// Mở màn loading của app trong lúc chờ ad. Không mở khi mạng chưa ra
+  /// internet: lượt chờ dừng ngay ([_ReadyWait.forLoad]). [interactive]: màn
+  /// có nút đóng và Try again (chỉ reward, như base Android), mở cả khi chưa
+  /// có mạng để báo lỗi kèm Try again.
   _FullscreenLoadingRoute? _openLoadingRoute(
     BuildContext context,
-    Widget? loading,
-  ) {
+    Widget? loading, {
+    bool interactive = false,
+  }) {
     if (loading == null || !context.mounted) return null;
-    return _FullscreenLoadingRoute.open(context, loading);
+    if (!interactive && !AdsNetwork.instance.isOnline) return null;
+    return _FullscreenLoadingRoute.open(
+      context,
+      loading,
+      interactive: interactive,
+    );
   }
 }
 
@@ -415,33 +475,68 @@ extension _FullscreenFlow on AdScenarioController {
 /// tối đa từng ấy. Có ad hiện rồi thì [restart] để lần chờ sau (native sau
 /// inter) có hạn mới. Hết hạn chỉ bỏ lần chờ: lượt tải đang chạy vẫn tiếp tục
 /// để dùng cho lần gọi sau. [timeout] null = chờ đến khi tải xong.
+///
+/// Mọi lần chờ cũng dừng khi mạng chưa ra được internet
+/// ([AdsNetwork.isOnline] sai, như `AdWait` của base Android): Wi-Fi không ra
+/// internet làm SDK treo tới hết giờ chứ không báo lỗi ngay. Lượt tải vẫn chạy
+/// tiếp như khi hết hạn.
 final class _ReadyWait {
   _ReadyWait(this.timeout) : _alwaysExpired = false;
 
   /// Không chờ lần nào: chỉ dùng ad đã tải xong.
   _ReadyWait.expired() : timeout = Duration.zero, _alwaysExpired = true;
 
+  static const _offline = AdResult<void>.failure(
+    AdFailure.offline('Stopped waiting: the network cannot reach the internet'),
+  );
+
   final Duration? timeout;
   final bool _alwaysExpired;
   Timer? _timer;
   Completer<void>? _expired;
 
+  /// Listener mạng của các lần chờ chưa xong, gỡ khi xong hoặc [cancel].
+  final Set<VoidCallback> _networkListeners = {};
+
   bool get isExpired => _alwaysExpired || (_expired?.isCompleted ?? false);
 
-  /// Chờ [loading] tới khi tải xong hoặc hết hạn (`not_ready`).
+  /// Chờ [loading] tới khi tải xong, hết hạn (`not_ready`) hoặc mạng chưa ra
+  /// internet (`offline`).
   Future<AdResult<void>> forLoad(Future<AdResult<void>> loading) {
-    final timeout = this.timeout;
-    if (timeout == null) return loading;
     if (isExpired) {
       return Future.value(const AdResult.failure(AdFailure.notReady()));
     }
-    final expired = _expired ??= _start(timeout);
-    return Future.any([
-      loading,
+    final network = AdsNetwork.instance;
+    if (!network.isOnline) return Future.value(_offline);
+
+    final done = Completer<AdResult<void>>();
+    void finish(AdResult<void> result) {
+      if (!done.isCompleted) done.complete(result);
+    }
+
+    void onNetwork() {
+      if (!network.isOnline) finish(_offline);
+    }
+
+    network.addListener(onNetwork);
+    _networkListeners.add(onNetwork);
+    loading.then(
+      finish,
+      onError: (Object error, StackTrace stack) {
+        if (!done.isCompleted) done.completeError(error, stack);
+      },
+    );
+    final timeout = this.timeout;
+    if (timeout != null) {
+      final expired = _expired ??= _start(timeout);
       expired.future.then(
-        (_) => const AdResult<void>.failure(AdFailure.notReady()),
-      ),
-    ]);
+        (_) => finish(const AdResult.failure(AdFailure.notReady())),
+      );
+    }
+    return done.future.whenComplete(() {
+      network.removeListener(onNetwork);
+      _networkListeners.remove(onNetwork);
+    });
   }
 
   Completer<void> _start(Duration timeout) {
@@ -459,21 +554,38 @@ final class _ReadyWait {
     _expired = null;
   }
 
-  /// Dừng đồng hồ khi luồng kết thúc.
-  void cancel() => _timer?.cancel();
+  /// Dừng đồng hồ và thôi nghe mạng khi luồng kết thúc.
+  void cancel() {
+    _timer?.cancel();
+    for (final listener in _networkListeners) {
+      AdsNetwork.instance.removeListener(listener);
+    }
+    _networkListeners.clear();
+  }
 }
 
 /// Giữ route loading cho đến khi SDK báo ad đã hiện hoặc lần show kết thúc.
 final class _FullscreenLoadingRoute {
-  _FullscreenLoadingRoute._(this.navigator, this.route);
+  _FullscreenLoadingRoute._(this.navigator, this.route, this.prompt);
 
   final NavigatorState navigator;
   final PageRoute<void> route;
+
+  /// Nút đóng và màn báo lỗi tải (Try again); chỉ có ở màn chờ của reward
+  /// (`interactive`, như base Android), màn chờ khác là null.
+  final AdLoadingPrompt? prompt;
   bool _closed = false;
 
-  static _FullscreenLoadingRoute open(BuildContext context, Widget loading) {
-    final navigator = Navigator.of(context);
+  static _FullscreenLoadingRoute open(
+    BuildContext context,
+    Widget loading, {
+    bool interactive = false,
+  }) {
+    // Navigator gốc: app có Navigator lồng nhau (tab, ShellRoute) thì màn vẫn
+    // phủ cả khung ngoài (thanh tab, banner), như Activity của base Android.
+    final navigator = Navigator.of(context, rootNavigator: true);
     final backgroundColor = Theme.of(context).scaffoldBackgroundColor;
+    final prompt = interactive ? AdLoadingPrompt() : null;
     final route = PageRouteBuilder<void>(
       transitionDuration: Duration.zero,
       reverseTransitionDuration: Duration.zero,
@@ -481,11 +593,17 @@ final class _FullscreenLoadingRoute {
         canPop: false,
         child: Material(
           color: backgroundColor,
-          child: SizedBox.expand(child: loading),
+          child: SizedBox.expand(
+            child: prompt == null
+                ? loading
+                : AdLoadingScreen(loading: loading, prompt: prompt),
+          ),
         ),
       ),
     );
-    final session = _FullscreenLoadingRoute._(navigator, route);
+    final session = _FullscreenLoadingRoute._(navigator, route, prompt);
+    // Màn bị gỡ (luồng xong, hoặc app gỡ route): thôi chờ.
+    if (prompt != null) unawaited(route.popped.then((_) => prompt.dismiss()));
     navigator.push(route);
     return session;
   }
@@ -517,7 +635,8 @@ final class _NativeBreakRoute {
     required List<DeviceOrientation>? lock,
     required List<DeviceOrientation>? restore,
   }) {
-    final navigator = Navigator.of(context);
+    // Navigator gốc, như màn loading ([_FullscreenLoadingRoute.open]).
+    final navigator = Navigator.of(context, rootNavigator: true);
     final content = ValueNotifier<Widget?>(null);
     final route = PageRouteBuilder<void>(
       transitionDuration: Duration.zero,

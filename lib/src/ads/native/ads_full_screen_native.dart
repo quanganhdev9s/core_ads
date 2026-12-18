@@ -7,6 +7,7 @@ import '../../app_ads.dart';
 import '../../core/enums/ad_type.dart';
 import '../../core/l10n/ad_strings.dart';
 import '../../core/results/ad_failure.dart';
+import '../../core/network/ads_network.dart';
 import '../../script/ad_scenario_coordinator.dart';
 import 'ads_native.dart';
 import 'full_screen_native_backdrop.dart';
@@ -232,7 +233,10 @@ class _AdsFullScreenNativeState extends State<AdsFullScreenNative>
       remaining > Duration.zero ? remaining : Duration.zero,
       () async {
         if (!mounted) return;
-        if (ModalRoute.of(context)?.isCurrent == false) {
+        // Màn bị che, hoặc mạng chưa ra internet (ad mới chắc không về): giữ
+        // ad đang hiện, hẹn lại sau refreshRate.
+        if (ModalRoute.of(context)?.isCurrent == false ||
+            !AdsNetwork.instance.isOnline) {
           _lastVisibleAt = DateTime.now();
           _startRefreshTimer();
           return;

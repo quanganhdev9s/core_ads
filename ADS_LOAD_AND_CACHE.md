@@ -64,7 +64,8 @@ Luồng hiện tại:
 3. `AdsRepositoryImpl.load` emit `AdLoadStatus.loading`.
 4. Repository chọn manager theo `placement.type`.
 5. Manager kiểm tra điều kiện load.
-6. Manager gọi `AdsService.load`.
+6. Manager gọi `AdsService.load` qua lớp bọc `NetworkGatedAdsService`: máy
+   chắc chắn mất mạng thì trả `offline` ngay, không gọi SDK (mục Mất Mạng).
 7. `GoogleAdsService` load theo ad unit id hoặc waterfall.
 8. Repository emit:
    - `AdLoadStatus.ready` nếu result success.
@@ -121,6 +122,55 @@ Các manager fullscreen có guard:
 - nếu status `idle` hoặc `failed`, sẽ load mới.
 
 Mục tiêu là tránh nhiều load request song song và tránh mất ad cache đang ready.
+
+### Mất Mạng
+
+`AdsNetwork` (`lib/src/core/network/ads_network.dart`) đọc trạng thái mạng
+từ hệ điều hành, không tự gửi request đi kiểm, ở hai mức như `NetworkState` của
+base Android:
+
+| Mức | Android | iOS | Sai khi | Dùng để |
+|---|---|---|---|---|
+| `hasInternet` | mạng mặc định có `NET_CAPABILITY_INTERNET` | `NWPath` `.satisfied` (`connectivity_plus`) | máy bay, tắt Wi-Fi và dữ liệu | gửi request hay không |
+| `isOnline` | mạng đó có `NET_CAPABILITY_VALIDATED` | package tự kiểm: `captive.apple.com` trả "Success" trong 1 giây | thêm Wi-Fi không ra internet, Wi-Fi bắt đăng nhập | chờ ad, refresh ô |
+
+- Android: plugin của package (`AdsNetworkStream.kt`, kênh `core_ads/network`)
+  nghe callback mạng mặc định và gửi cả hai mức sang Dart. iOS: đường mạng từ
+  `connectivity_plus`; iOS không cho app biết mạng có ra internet không nên
+  `AdsIosNetworkSource` (`ads_internet_check.dart`) tự kiểm bằng 1 request GET
+  tới `http://captive.apple.com/hotspot-detect.html`, hạn 1 giây (tính cả DNS,
+  kết nối, trả lời). Lỗi mạng, chuyển hướng hay trang khác (trang đăng nhập
+  Wi-Fi) là không ra ngay. Quá hạn lúc đang có mạng thì kiểm lại ngay 1 lần,
+  quá hạn 2 lần liên tiếp mới là không ra (lần kiểm đầu lúc mở app có thể quá
+  1 giây vì máy bận, DNS chưa có sẵn). Lỗi không phải lỗi mạng thì coi là có.
+- Bật log debug thì mỗi lần trạng thái mạng đổi (cả hai nền tảng) log
+  `network: AdsNetworkStatus(...)`, mỗi lần iOS kiểm log `network check: ...`.
+- Lúc iOS kiểm: lúc bắt đầu nghe và mỗi khi đường mạng đổi; kiểm trượt thì thử
+  lại sau 2, 4, 8, 16, 30 giây rồi mỗi 30 giây tới khi qua hoặc đường mạng đổi
+  (đăng nhập Wi-Fi xong không làm đường mạng đổi), ngừng khi app ở nền; app
+  quay lại mà lần trước trượt hoặc lần qua gần nhất cũ hơn 30 giây. Đang kiểm
+  thì giữ giá trị cũ: mới mở app là có mạng, vừa có mạng lại là chưa.
+- Chưa đọc được (chưa khởi tạo, kênh lỗi, thiếu quyền) thì coi là có mạng.
+- Chỉ theo dõi mạng thật khi `CoreAds.initialize` dùng SDK thật (không truyền
+  `repository` / `service`); test ép trạng thái bằng
+  `AdsNetwork.instance.debugOverride`.
+
+Chặn request:
+
+- `AdsRepositoryImpl` đưa cho mọi manager service đã bọc
+  `NetworkGatedAdsService`. `hasInternet` sai thì `load` trả
+  `AdFailure.offline()` ngay, không gọi SDK; manager ghi status `failed` như
+  một lần tải lỗi để chỗ đang chờ đi tiếp.
+- Áp dụng cho mọi loại ad, kể cả banner và tải sẵn sau khi show.
+- Máy có internet mà hệ thống chưa xác nhận (`hasInternet` đúng, `isOnline`
+  sai) vẫn gửi request: chỉ chặn khi chắc chắn mất mạng.
+- Ad đã nằm sẵn vẫn hiện được: chỉ chặn request, không chặn show.
+- `offline` không phải no-fill: có mạng lại thì lần gọi sau tải ngay.
+
+Giả lập (chỉ bản debug), như `ad_sim` của base Android:
+`CoreAds.debugNetworkSimulation = AdsNetworkSimulation.offline` (như máy
+bay) hoặc `.noInternet` (Wi-Fi không ra internet: `isOnline` sai, lượt tải treo
+20 giây rồi trả `network_error`). Example có công tắc ở màn Overview.
 
 ### Hạn Dùng
 
@@ -258,6 +308,40 @@ Khi user bấm retry:
 - nếu success, widget render `CoreAds.banner(...)` hoặc `CoreAds.nativeAd(...)`.
 - nếu fail, widget tiếp tục hiển thị error.
 
+### Refresh Chỉ Khi Màn Đang Hiện
+
+`refreshRate` (`refresh_ms`) chỉ tải lại khi màn chứa ô đang hiện
+(`isAdHostShowing` trong `lib/src/ads/ad_host_showing.dart`): app `resumed`,
+route của ô ở trên cùng (không bị màn khác, dialog, sheet hay ad toàn màn che),
+ticker bật (không ở tab đang ẩn) và không nằm trong `Offstage`.
+
+| Ô | Đếm từ | Tới hạn lúc màn không hiện |
+| --- | --- | --- |
+| `AdsBanner` (`banner`, `banner_collapsible`) | lúc tải xong | chờ, màn hiện lại thì tải ngay |
+| `AdsCollapsibleNative` lúc đang thu gọn | lúc native hiện | chờ, màn hiện lại thì tải native mới và mở rộng ngay |
+| `AdsNative` (`native_as_banner`, native thu gọn lúc mở rộng) | lúc ad hiện | huỷ hẹn; màn hiện lại thì đếm lại đủ `refreshRate` |
+| `AdsFullScreenNative` | lúc ad hiện | hẹn lại sau `refreshRate` |
+
+- Màn hiện lại được biết qua route (`ModalRoute`) / ticker
+  (`didChangeDependencies`) và `WidgetsBindingObserver` (app `resumed`).
+- Ô banner trống vì tải lỗi mà có mạng lại lúc màn đang ẩn: cũng chờ màn hiện
+  lại mới tải.
+- Base Android (`BannerSlotReloader`) làm giống `AdsBanner`: tới hạn lúc màn
+  chưa `RESUMED` thì chờ, `onResume` thì tải ngay; base không xét vị trí cuộn.
+
+### Ô Banner / Native Khi Mất Mạng
+
+- Tới `refreshRate` (`refresh_ms`) mà `isOnline` sai: không `CoreAds.clear`,
+  ô giữ ad đang hiện, hẹn lại sau `refreshRate`. Áp dụng cho `AdsNative`,
+  `AdsBanner`, khung thu gọn của `AdsCollapsibleNative` và
+  `AdsFullScreenNative`.
+- Ô đang trống vì lượt tải trước lỗi: khi `isOnline` chuyển từ sai sang đúng
+  thì tải lại ngay, không chờ `refreshRate`. `AdsNative` / `AdsBanner` ở màn
+  đang bị che thì tải khi màn hiện lại. Ô đang có ad không tải lại khi mạng về.
+- `CoreAds.clear` do app gọi vẫn xoá như thường.
+- Hạn chế: máy có internet mà hệ thống không bao giờ xác nhận được thì ô không
+  refresh (giống base Android).
+
 ### Waterfall Không Phải Retry
 
 Waterfall là fallback trong một lần load operation.
@@ -317,9 +401,9 @@ ad instance không thể mount ở nhiều vị trí trong widget tree.
 - Load success cache `BannerAd` vào `_bannerAds[placement]`.
 - `BannerManager` status `ready` nghĩa là có cached banner.
 - Khi load mới thực sự chạy, service dispose cached banner cũ trước.
-- `AdsBanner` mặc định `clearOnDispose: true`, nên khi widget dispose sẽ gọi
-  `CoreAds.clear(placement)`.
-- Nếu muốn giữ cache khi đổi màn, set `clearOnDispose: false`.
+- `AdsBanner` mặc định `clearOnDispose: false`: widget dispose thì banner vẫn
+  nằm trong cache cho lần sau. `clearOnDispose: true` thì gọi
+  `CoreAds.clear(placement)` khi widget cuối cùng dùng placement rời đi.
 
 ### Native
 
@@ -327,7 +411,7 @@ ad instance không thể mount ở nhiều vị trí trong widget tree.
 - `NativeManager` status `ready` nghĩa là có cached native ad (còn hạn, hoặc
   đã gắn vào widget).
 - Khi load mới thực sự chạy, service dispose cached native cũ trước.
-- `AdsNative` mặc định `clearOnDispose: true`.
+- `AdsNative` mặc định `clearOnDispose: false` (giữ cache khi widget rời đi).
 - Nếu cùng màn có nhiều native widgets, mỗi widget nên có placement riêng.
 
 ### Interstitial
@@ -345,6 +429,10 @@ ad instance không thể mount ở nhiều vị trí trong widget tree.
 
 ### Rewarded
 
+- Với script quảng cáo, reward / reward inter chỉ tải khi user bấm xem
+  (`AdScenarioController.showRewardAds`), không tải sẵn khi mở màn: phần lớn
+  user không bấm. Chưa tải xong thì phủ màn chờ tối đa 15 giây; hết giờ thì lượt
+  tải vẫn chạy, ad về nằm cache cho lần bấm sau (hạn 1 giờ).
 - Load success cache `RewardedAd` vào `_rewardedAds[placement]`.
 - Show success dispose/remove ad trong service callback.
 - Reward callback chỉ gọi khi SDK xác nhận user earned reward.
@@ -422,4 +510,6 @@ không bị `ready` chạy trước `loading`.
 - Không tạo manager mới chỉ để đọc status. Nếu manager chưa tồn tại, status là `idle`.
 - Fullscreen ad sau show không còn cache cũ; status phải về `idle` trước khi preload.
 - Banner/native dùng `AdWidget`; không share cùng placement cho nhiều widget đồng thời.
+- Chặn request theo `AdsNetwork.hasInternet` (chỉ khi chắc chắn mất mạng);
+  thôi chờ ad và quyết định refresh ô theo `AdsNetwork.isOnline`.
 - Khi thay đổi load/cache/preload/retry/waterfall, cập nhật file này.

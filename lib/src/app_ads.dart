@@ -8,6 +8,8 @@ import 'core/enums/ad_type.dart';
 import 'core/fullscreen/fullscreen_ad_controller.dart';
 import 'core/fullscreen/fullscreen_ad_cooldown_config.dart';
 import 'core/load/ads_load_notifier.dart';
+import 'core/logging/ads_logger.dart';
+import 'core/network/ads_network.dart';
 import 'core/reload/ads_reload_notifier.dart';
 import 'core/results/ad_failure.dart';
 import 'core/results/ad_result.dart';
@@ -68,6 +70,13 @@ class CoreAds {
     AdsRepository? repository,
     AdsService? service,
   }) async {
+    // Theo dõi mạng thật chỉ khi dùng SDK thật: repository / service tự cấp
+    // (test) thì để nguyên trạng thái mạng của [AdsNetwork].
+    if (repository == null && service == null) {
+      AdsNetwork.instance.start(
+        logger: AdsLogger(enabled: config.enableDebugLogs),
+      );
+    }
     final previousRepository = _repository;
     final nextRepository =
         repository ??
@@ -100,6 +109,16 @@ class CoreAds {
 
     return result;
   }
+
+  /// Giả lập mạng cho bản debug, như `debug.ads.ad_sim` của base Android:
+  /// [AdsNetworkSimulation.offline] như chế độ máy bay,
+  /// [AdsNetworkSimulation.noInternet] như Wi-Fi không ra internet (lượt tải
+  /// treo 20 giây rồi lỗi). Bản release luôn là [AdsNetworkSimulation.off].
+  static AdsNetworkSimulation get debugNetworkSimulation =>
+      AdsNetwork.instance.simulation;
+
+  static set debugNetworkSimulation(AdsNetworkSimulation value) =>
+      AdsNetwork.instance.simulation = value;
 
   /// Shows an interstitial ad for [placement] if one is ready.
   /// [onShown] runs for this show when the SDK confirms the ad is visible.

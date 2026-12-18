@@ -537,6 +537,11 @@ final class AdScenarioPlan {
   AdScenarioStep? get banner => _first(AdType.banner);
   AdScenarioStep? get appOpen => _first(AdType.appOpen);
 
+  /// Bước quảng cáo thưởng: rewarded (`reward`) hoặc rewarded interstitial
+  /// (`reward_inter`).
+  AdScenarioStep? get reward =>
+      _first(AdType.rewarded) ?? _first(AdType.rewardedInterstitial);
+
   AdScenarioStep? _first(AdType type) {
     for (final step in steps) {
       if (step.placement.type == type) return step;

@@ -273,47 +273,26 @@ class DemoAdsController extends ChangeNotifier {
     }
   }
 
-  /// Tải reward/reward_inter nếu cần, hiển thị ad và đếm khi nhận thưởng.
-  /// Placement phải có một bước rewarded được bật trong config hiện tại.
-  Future<void> showReward(String key) async {
+  /// Hiện reward / reward_inter qua `showRewardAds`: chưa có ad sẵn thì
+  /// package tải và phủ màn chờ (tối đa 15 giây), đếm khi nhận thưởng.
+  Future<void> showReward(BuildContext context, String key) async {
     if (!isReady || isBusy) return;
-    AdScenarioStep? reward;
-    for (final step in ads.resolve(key).steps) {
-      if (step.placement.type == AdType.rewarded ||
-          step.placement.type == AdType.rewardedInterstitial) {
-        reward = step;
-        break;
-      }
-    }
-    if (reward == null) {
-      log('$key: disabled or no rewarded step');
-      return;
-    }
     isBusy = true;
     _notify();
     try {
-      if (!CoreAds.canShow(reward.placement)) {
-        final loaded = await CoreAds.load(reward.placement);
-        if (loaded.isFailure) {
-          log('$key load: ${_resultText(loaded)}');
-          return;
-        }
-      }
-      void onRewardEarned() {
-        rewardCount++;
-        log('$key: reward earned');
-      }
-
-      final result = reward.placement.type == AdType.rewardedInterstitial
-          ? await CoreAds.showRewardedInterstitial(
-              placement: reward.placement,
-              onRewardEarned: onRewardEarned,
-            )
-          : await CoreAds.showRewarded(
-              placement: reward.placement,
-              onRewardEarned: onRewardEarned,
-            );
-      log('$key show: ${_resultText(result)}');
+      final result = await ads.showRewardAds(
+        context,
+        key,
+        onRewardEarned: () {
+          rewardCount++;
+          log('$key: reward earned');
+        },
+      );
+      final failure = result.failure;
+      log(
+        '$key: ${result.status.name}'
+        '${failure == null ? '' : ' (${failure.code})'}',
+      );
     } catch (exception) {
       log('$key: $exception');
     } finally {
@@ -346,6 +325,16 @@ class DemoAdsController extends ChangeNotifier {
       isBusy = false;
       _notify();
     }
+  }
+
+  /// Mở lại form "Privacy options" của UMP (AdMob bắt buộc app có lối vào
+  /// này khi có thông báo GDPR), ghi kết quả vào log.
+  Future<void> showPrivacyOptions() async {
+    final required = await CoreAds.isPrivacyOptionsRequired();
+    log('privacy options required: $required');
+    if (!required) return;
+    final result = await CoreAds.showPrivacyOptionsForm();
+    log('privacy options form: ${result.isSuccess ? 'closed' : 'failed'}');
   }
 
   /// Thêm một sự kiện mới vào đầu danh sách và chỉ giữ 40 sự kiện gần nhất.

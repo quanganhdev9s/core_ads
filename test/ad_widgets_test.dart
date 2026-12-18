@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:core_ads/core_ads.dart';
+import 'package:core_ads/src/core/network/ads_network.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -1337,6 +1338,475 @@ void main() {
     );
     debugDefaultTargetPlatformOverride = null;
   });
+
+  group('offline', () {
+    tearDown(AdsNetwork.instance.debugReset);
+
+    testWidgets('native refresh keeps the ad while offline, then refreshes', (
+      tester,
+    ) async {
+      final repository = _FakeAdsRepository();
+      await CoreAds.initialize(_config(), repository: repository);
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: AdsNative(
+              placement: _nativeA,
+              refreshRate: Duration(seconds: 2),
+              error: Text('native error'),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.noInternet);
+
+      // Tới hạn refresh lúc mạng chưa ra internet: không xoá, ô giữ ad.
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(repository.clearedPlacements, isEmpty);
+      expect(repository.nativeLoadCount, 1);
+      expect(find.text('native error'), findsNothing);
+      expect(find.byType(NativeAdShimmer), findsNothing);
+
+      // Hẹn lại sau refreshRate; có mạng rồi thì refresh như thường.
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.online);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(repository.clearedPlacements, [_nativeA]);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('an empty native slot loads as soon as the network is back', (
+      tester,
+    ) async {
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.offline);
+      final repository = _FakeAdsRepository()
+        ..nextNativeLoad = Future.value(
+          const AdResult.failure(AdFailure.offline()),
+        );
+      await CoreAds.initialize(_config(), repository: repository);
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            // Không có refreshRate: chỉ mạng về mới làm ô tải lại.
+            body: AdsNative(placement: _nativeA, error: Text('native error')),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('native error'), findsOneWidget);
+      expect(repository.nativeLoadCount, 1);
+
+      // Mạng có đường nhưng chưa ra internet: chưa tải.
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.noInternet);
+      await tester.pump();
+      expect(repository.nativeLoadCount, 1);
+
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.online);
+      await tester.pump();
+      expect(repository.nativeLoadCount, 2);
+      await tester.pump();
+      expect(find.text('native error'), findsNothing);
+
+      // Ô đã có ad: mạng chập chờn không làm tải lại.
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.offline);
+      await tester.pump();
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.online);
+      await tester.pump();
+      expect(repository.nativeLoadCount, 2);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('an empty native slot behind another route loads when shown', (
+      tester,
+    ) async {
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.offline);
+      final repository = _FakeAdsRepository()
+        ..nextNativeLoad = Future.value(
+          const AdResult.failure(AdFailure.offline()),
+        );
+      await CoreAds.initialize(_config(), repository: repository);
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          home: const Scaffold(body: AdsNative(placement: _nativeA)),
+        ),
+      );
+      await tester.pump();
+      navigator.currentState!.push(
+        MaterialPageRoute<void>(builder: (_) => const Text('other screen')),
+      );
+      await tester.pumpAndSettle();
+
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.online);
+      await tester.pump();
+      expect(repository.nativeLoadCount, 1);
+
+      navigator.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(repository.nativeLoadCount, 2);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('banner refresh keeps the banner while offline', (
+      tester,
+    ) async {
+      final repository = _FakeAdsRepository();
+      await CoreAds.initialize(_config(), repository: repository);
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: AdsBanner(
+              placement: _bannerA,
+              refreshRate: Duration(seconds: 2),
+              error: Text('banner error'),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(repository.bannerLoadCount, 1);
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.offline);
+
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(repository.clearedPlacements, isEmpty);
+      expect(repository.bannerLoadCount, 1);
+      expect(find.text('banner error'), findsNothing);
+
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.online);
+      // Ô đang có banner: mạng về không tải lại ngay, chờ hạn refresh kế.
+      await tester.pump();
+      expect(repository.bannerLoadCount, 1);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(repository.clearedPlacements, [_bannerA]);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('an empty banner slot loads as soon as the network is back', (
+      tester,
+    ) async {
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.offline);
+      final repository = _FakeAdsRepository()
+        ..nextBannerLoad = Future.value(
+          const AdResult.failure(AdFailure.offline()),
+        );
+      await CoreAds.initialize(_config(), repository: repository);
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: AdsBanner(
+              placement: _bannerA,
+              refreshRate: Duration(seconds: 30),
+              error: Text('banner error'),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('banner error'), findsOneWidget);
+
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.online);
+      await tester.pump();
+      expect(repository.bannerLoadCount, 2);
+      await tester.pump();
+      expect(find.text('banner error'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('full-screen native refresh keeps the ad while offline', (
+      tester,
+    ) async {
+      final repository = _FakeAdsRepository();
+      await CoreAds.initialize(_config(), repository: repository);
+      const step = AdScenarioStep(
+        branch: 'native_inter',
+        placement: _nativeA,
+        ids: ['native-a'],
+        waitTime: Duration.zero,
+        refreshRate: Duration(seconds: 2),
+        collapseClickCounts: {},
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AdsFullScreenNative(step: step, onClose: () {}),
+          ),
+        ),
+      );
+      await tester.pump();
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.noInternet);
+
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(repository.clearedPlacements, isEmpty);
+
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.online);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(repository.clearedPlacements, [_nativeA]);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('collapsed native keeps the banner while offline', (
+      tester,
+    ) async {
+      final repository = _FakeAdsRepository();
+      await CoreAds.initialize(_config(), repository: repository);
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: AdsCollapsibleNative(
+              nativePlacement: _nativeA,
+              bannerPlacement: _bannerA,
+              nativeHeight: 120,
+              nativeRefreshRate: Duration(seconds: 2),
+              closeButton: SizedBox.square(
+                dimension: 24,
+                child: Text('collapse'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.text('collapse'));
+      await tester.pump();
+      expect(find.byType(AdsBanner), findsOneWidget);
+      // Native lớn được dọn lúc thu gọn; từ đây không được xoá thêm gì.
+      final clearedAtCollapse = [...repository.clearedPlacements];
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.offline);
+
+      // Tới hạn refresh lúc mất mạng: vẫn thu gọn, không tải native mới.
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(find.byType(AdsBanner), findsOneWidget);
+      expect(repository.clearedPlacements, clearedAtCollapse);
+      expect(repository.loadedNativePlacements.length, 1);
+
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.online);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(find.byType(AdsBanner), findsNothing);
+      expect(repository.loadedNativePlacements.length, 2);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
+
+  group('refresh chỉ khi màn đang hiện', () {
+    tearDown(AdsNetwork.instance.debugReset);
+
+    // Mỗi lần refresh, CoreAds.clear còn báo tải lại placement nên widget gọi
+    // load 2 lần; repository thật gộp 2 lượt này thành 1 request. Vì vậy test
+    // đếm lần xoá (mỗi refresh 1 lần) và chỉ so số lần load lúc không tải.
+
+    Route<void> otherScreen() =>
+        MaterialPageRoute<void>(builder: (_) => const Text('other screen'));
+
+    testWidgets('banner tới hạn lúc bị màn khác che: chờ, Back về mới tải', (
+      tester,
+    ) async {
+      final repository = _FakeAdsRepository();
+      await CoreAds.initialize(_config(), repository: repository);
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          home: const Scaffold(
+            body: AdsBanner(
+              placement: _bannerA,
+              refreshRate: Duration(seconds: 2),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(repository.bannerLoadCount, 1);
+
+      navigator.currentState!.push(otherScreen());
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(repository.clearedPlacements, isEmpty);
+      expect(repository.bannerLoadCount, 1);
+
+      navigator.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(repository.clearedPlacements, [_bannerA]);
+      expect(repository.bannerLoadCount, greaterThan(1));
+
+      // Đếm lại từ lần tải mới.
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(repository.clearedPlacements, [_bannerA, _bannerA]);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('banner tới hạn lúc app ở nền: chờ, app mở lại mới tải', (
+      tester,
+    ) async {
+      addTearDown(
+        () => tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        ),
+      );
+      final repository = _FakeAdsRepository();
+      await CoreAds.initialize(_config(), repository: repository);
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: AdsBanner(
+              placement: _bannerA,
+              refreshRate: Duration(seconds: 2),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump(const Duration(seconds: 5));
+      expect(repository.clearedPlacements, isEmpty);
+      expect(repository.bannerLoadCount, 1);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(repository.clearedPlacements, [_bannerA]);
+      expect(repository.bannerLoadCount, greaterThan(1));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('ô banner trống có mạng lại lúc bị che: Back về mới tải', (
+      tester,
+    ) async {
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.offline);
+      final repository = _FakeAdsRepository()
+        ..nextBannerLoad = Future.value(
+          const AdResult.failure(AdFailure.offline()),
+        );
+      await CoreAds.initialize(_config(), repository: repository);
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          home: const Scaffold(body: AdsBanner(placement: _bannerA)),
+        ),
+      );
+      await tester.pump();
+      expect(repository.bannerLoadCount, 1);
+      navigator.currentState!.push(otherScreen());
+      await tester.pumpAndSettle();
+
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.online);
+      await tester.pump();
+      expect(repository.bannerLoadCount, 1);
+
+      navigator.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(repository.bannerLoadCount, greaterThan(1));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('native đang thu gọn tới hạn lúc bị che: Back về mới tải', (
+      tester,
+    ) async {
+      final repository = _FakeAdsRepository();
+      await CoreAds.initialize(_config(), repository: repository);
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          home: const Scaffold(
+            body: AdsCollapsibleNative(
+              nativePlacement: _nativeA,
+              bannerPlacement: _bannerA,
+              nativeHeight: 120,
+              nativeRefreshRate: Duration(seconds: 2),
+              closeButton: SizedBox.square(
+                dimension: 24,
+                child: Text('collapse'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.text('collapse'));
+      await tester.pump();
+      expect(find.byType(AdsBanner), findsOneWidget);
+      final clearedAtCollapse = [...repository.clearedPlacements];
+
+      navigator.currentState!.push(otherScreen());
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(repository.loadedNativePlacements.length, 1);
+      expect(repository.clearedPlacements, clearedAtCollapse);
+
+      navigator.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(find.byType(AdsBanner), findsNothing);
+      expect(repository.loadedNativePlacements.length, 2);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('native đang thu gọn tới hạn lúc app ở nền: mở lại mới tải', (
+      tester,
+    ) async {
+      addTearDown(
+        () => tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        ),
+      );
+      final repository = _FakeAdsRepository();
+      await CoreAds.initialize(_config(), repository: repository);
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: AdsCollapsibleNative(
+              nativePlacement: _nativeA,
+              bannerPlacement: _bannerA,
+              nativeHeight: 120,
+              nativeRefreshRate: Duration(seconds: 2),
+              closeButton: SizedBox.square(
+                dimension: 24,
+                child: Text('collapse'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.text('collapse'));
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(find.byType(AdsBanner), findsOneWidget);
+      expect(repository.loadedNativePlacements.length, 1);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(AdsBanner), findsNothing);
+      expect(repository.loadedNativePlacements.length, 2);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
 }
 
 /// Ghi lại lệnh gửi xuống `core_ads/collapsible_native`.
@@ -1402,6 +1872,8 @@ class _FakeAdsRepository implements AdsRepository {
   int nativeLoadCount = 0;
   int nativeTapCount = 0;
   Future<AdResult<void>>? nextNativeLoad;
+  int bannerLoadCount = 0;
+  Future<AdResult<void>>? nextBannerLoad;
 
   @override
   Future<AdResult<void>> initialize() async {
@@ -1422,11 +1894,25 @@ class _FakeAdsRepository implements AdsRepository {
       nextNativeLoad = null;
       return load;
     }
+    if (placement.type == AdType.banner) {
+      _clearedBanners.remove(placement);
+      bannerLoadCount++;
+      final load = nextBannerLoad;
+      nextBannerLoad = null;
+      if (load != null) return load;
+    }
     return const AdResult.success(null);
   }
 
+  /// Banner đã bị xoá và chưa tải lại: [getStatus] trả idle như repository
+  /// thật.
+  final Set<AdPlacement> _clearedBanners = {};
+
   @override
-  AdLoadStatus getStatus(AdPlacement placement) => AdLoadStatus.ready;
+  AdLoadStatus getStatus(AdPlacement placement) =>
+      _clearedBanners.contains(placement)
+      ? AdLoadStatus.idle
+      : AdLoadStatus.ready;
 
   @override
   bool canAttemptShow(AdPlacement placement) => false;
@@ -1440,8 +1926,11 @@ class _FakeAdsRepository implements AdsRepository {
   @override
   void markFullscreenShown(AdPlacement placement) {}
 
+  /// Widget [banner] trả về (thay cho `AdWidget`).
+  Widget bannerAdWidget = const SizedBox.shrink();
+
   @override
-  Widget banner(AdPlacement placement) => const SizedBox.shrink();
+  Widget banner(AdPlacement placement) => bannerAdWidget;
 
   @override
   Widget nativeAd(AdPlacement placement) => GestureDetector(
@@ -1491,6 +1980,7 @@ class _FakeAdsRepository implements AdsRepository {
   @override
   Future<void> clear(AdPlacement placement) {
     clearedPlacements.add(placement);
+    if (placement.type == AdType.banner) _clearedBanners.add(placement);
     return Future.value();
   }
 

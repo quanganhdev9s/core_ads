@@ -7,7 +7,7 @@ let package = Package(
     products: [.library(name: "core-ads", targets: ["core_ads"])],
     dependencies: [
         .package(name: "FlutterFramework", path: "../FlutterFramework"),
-        .package(url: "https://github.com/googleads/swift-package-manager-google-mobile-ads", from: "13.3.0"),
+        .package(url: "https://github.com/googleads/swift-package-manager-google-mobile-ads", from: "13.13.0"),
     ],
     targets: [
         .target(

@@ -145,7 +145,49 @@ impression la duong du phong.
 
 ## Show Rewarded
 
-Ung dung goi:
+Voi script quang cao (`AdScenarioController`), app goi `showRewardAds` khi
+user bam xem (nhu `BaseActivity.showReward` cua base Android):
+
+```dart
+final result = await ads.showRewardAds(
+  context,
+  key,
+  onRewardEarned: () {
+    // Grant reward here.
+  },
+);
+```
+
+Luong (`lib/src/script/ad_scenario_controller_reward.dart`):
+
+- placement tat / chua co tren web / Premium: tra `unavailable`, `failure`
+  null, khong tai;
+- dang co luong toan man khac (`_flowActive`, Welcome Back dang mo): tra
+  `unavailable` voi `fullscreen_flow_active`; luong reward cung giu
+  `_flowActive` nen inter goi trong luc reward cho cung bi tu choi;
+- ad da `ready`: hien ngay, khong mo man cho;
+- chua co: goi `CoreAds.load` va phu man `loading` (mac dinh
+  `AdLoadingView`) qua `_FullscreenLoadingRoute`, Back khong dong; cho bang
+  `_ReadyWait` toi da `readyTimeout` (mac dinh 15 giay).
+  Chi man loading cua reward (`_openLoadingRoute(interactive: true)`, nhu
+  `showReward` cua base Android) co `AdLoadingScreen` bao quanh `loading` cua
+  app: nut dong (X) luon hien, `AdLoadingPrompt` giu trang thai; bam X thi
+  `_loadOnScreen` tra `user_cancelled` (reward tra `skipped`, luot tai van
+  chay tiep). Man loading cua inter / App Open / native khong co nut. Tai loi,
+  het gio (`not_ready`) hoac mang chua ra internet (`offline`, man van mo de
+  bao loi) thi man chuyen sang "Couldn't load ad" + Try again (`AdStrings.tryAgain`), Try again goi lai
+  `CoreAds.load` va tinh lai han cho (`_ReadyWait.restart`), dong thi nhu X.
+  Chi loi cau hinh (consent, ID test o production...) tra `unavailable` kem
+  `failure` ngay.
+  Luot tai khong bi huy, ad ve thi lan bam sau hien ngay;
+- man cho nam duoi ad toi khi ad phu app (app roi `resumed`, nhu
+  `FullscreenCoverWatch`) hoac lan hien ket thuc;
+- ket qua: `rewarded` neu `onRewardEarned` da chay, `skipped` neu show xong ma
+  chua nhan thuong, `unavailable` neu show loi;
+- khong bi `step` va khoang nghi chan, khong ghi moc khoang nghi (muc 10 cua
+  `UPDATE_1.0.1.md` chua chot), xem xong khong tai tiep.
+
+Goi thang `CoreAds` (chi hien ad da tai san):
 
 ```dart
 await CoreAds.showRewarded(
@@ -231,6 +273,32 @@ Flow resume:
 - neu ready nhung expired: set failed roi load lai.
 - neu ready va con han: show app open.
 
+`AdScenarioController` (resume theo script) khi mat mang:
+
+- chua co ad tai san va `AdsNetwork.isOnline` sai: khong mo man cho App Open,
+  khong mo Welcome Back;
+- con duong mang (`hasInternet` dung): van tai chay nen, ad ve nam cache cho
+  lan quay lai sau;
+- da co ad tai san: mo va hien nhu thuong;
+- Welcome Back mac dinh khong cho 3 giay khi `isOnline` sai.
+
+Han cho mac dinh (`readyTimeout`): `showFullscreenAds` va `showOnboardingAds`
+5 giay (`defaultFullscreenReadyTimeout`), resume 5 giay, `showRewardAds` 15
+giay, `showSplashAds` 0 (app truyen `splash_timeout_ms`). `Duration.zero` = cho
+toi khi tai xong hoac loi. Het han chi thoi cho, luot tai van chay.
+
+Moi luot cho ad cua `showFullscreenAds` / `showSplashAds` /
+`showOnboardingAds` / resume (`_ReadyWait`) khong mo man `loading` khi
+`isOnline` sai va dung ngay khi mang mat giua chung, tra `offline`. Luot tai
+van chay tiep neu con duong mang.
+
+## Man Ad Toan Man Nam Tren Cung
+
+Man loading va man native toan man mo tren Navigator goc
+(`Navigator.of(context, rootNavigator: true)`): app co Navigator long (tab,
+`ShellRoute`) thi van phu ca khung ngoai (thanh tab, banner). Welcome Back mo
+tren `navigatorKey` app truyen vao `startResumeAds`. Widget app dat ngoai
+Navigator goc (vd banner trong `MaterialApp.builder`) thi khong bi che.
 ## Fullscreen Lock
 
 Package dung mot fullscreen lock chung qua `FullscreenAdController`.
@@ -342,6 +410,8 @@ thuc te. Khong phai moi ad/show deu bat buoc co du tat ca event.
   rewarded interstitial 1 gio). Ad cu da duoc giai phong; goi load de lay ad moi.
 - `fullscreen_not_covered`: interstitial / App Open goi show xong 5 giay ma
   khong phu man (adapter loi). Ad da duoc giai phong.
+- `offline`: khong cho ad vi mang chua ra internet (luong `AdScenarioController`),
+  hoac lan tai truoc do bi chan vi mat mang.
 - `unknown`: SDK throw hoac loi show khong map duoc.
 
 ## Nguyen Tac Khi Sua Show Logic

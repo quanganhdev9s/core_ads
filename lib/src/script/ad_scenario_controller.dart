@@ -11,6 +11,8 @@ import 'package:google_mobile_ads/google_mobile_ads.dart'
 import '../ads/native/ads_full_screen_native.dart';
 import '../ads/native/full_screen_native_backdrop.dart';
 import '../ads/native/native_ad_type.dart';
+import '../widgets/ad_loading_screen.dart';
+import '../widgets/ad_loading_view.dart';
 import '../widgets/ad_welcome_back_screen.dart';
 import '../app_ads.dart';
 import '../core/config/ad_placement.dart';
@@ -21,6 +23,7 @@ import '../core/enums/ad_load_status.dart';
 import '../core/fullscreen/fullscreen_ad_cooldown_config.dart';
 import '../core/init/ads_init_retry.dart';
 import '../core/l10n/ad_strings.dart';
+import '../core/network/ads_network.dart';
 import '../core/results/ad_failure.dart';
 import '../core/results/ad_result.dart';
 import 'ad_config_enums.dart';
@@ -30,6 +33,7 @@ import 'ad_script_diagnostics.dart';
 
 part 'ad_scenario_controller_fullscreen.dart';
 part 'ad_scenario_controller_resume.dart';
+part 'ad_scenario_controller_reward.dart';
 
 /// App tạo [AdsConfig] từ danh sách ID mà script đang chọn.
 typedef ScenarioAdsConfigBuilder = AdsConfig Function(AdUnitIds ids);
@@ -116,6 +120,14 @@ final class AdScenarioController extends ChangeNotifier {
 
   /// Resume chờ tải ad tối đa từng này (mặc định của [startResumeAds]).
   static const defaultResumeReadyTimeout = Duration(seconds: 5);
+
+  /// Luồng toàn màn chờ tải ad tối đa từng này (mặc định của
+  /// [showFullscreenAds] và [showOnboardingAds]).
+  static const defaultFullscreenReadyTimeout = Duration(seconds: 5);
+
+  /// Reward chờ tải ad tối đa từng này (mặc định của [showRewardAds]), như
+  /// `REWARD_WAIT_MS` của base Android.
+  static const defaultRewardReadyTimeout = Duration(seconds: 15);
 
   late AdScenarioCoordinator _coordinator;
   bool _initialized = false;
@@ -206,8 +218,9 @@ final class AdScenarioController extends ChangeNotifier {
   /// [readyTimeout]: ad chưa tải sẵn thì hàm chờ tối đa từng này rồi trả về
   /// (bỏ qua ad đó); ad vẫn tải tiếp ở nền để dùng cho lần gọi sau. Các lần
   /// chờ liên tiếp khi chưa có ad nào hiện (vd inter lỗi rồi chờ native) dùng
-  /// chung hạn này; native sau 1 inter đã hiện được chờ hạn mới.
-  /// [Duration.zero] (mặc định) = chờ đến khi tải xong hoặc lỗi.
+  /// chung hạn này; native sau 1 inter đã hiện được chờ hạn mới. Mặc định
+  /// [defaultFullscreenReadyTimeout] (5 giây); [Duration.zero] = chờ đến khi
+  /// tải xong hoặc lỗi.
   /// [onAdReady] chạy 1 lần, ngay trước ad đầu tiên được hiện.
   Future<AdScenarioShowResult> showFullscreenAds(
     BuildContext context,
@@ -217,7 +230,7 @@ final class AdScenarioController extends ChangeNotifier {
     bool skipInterstitial = false,
     Future<void> Function(AdPlacement placement)? onBeforeInterstitialShow,
     Future<void> Function()? onAdReady,
-    Duration readyTimeout = Duration.zero,
+    Duration readyTimeout = defaultFullscreenReadyTimeout,
   }) {
     if (script[key]?.configType == AdConfigType.onboarding) {
       throw ArgumentError.value(
@@ -261,7 +274,7 @@ final class AdScenarioController extends ChangeNotifier {
     Widget? loading,
     AdTextBuilder? nextLabel,
     Future<void> Function()? onAdReady,
-    Duration readyTimeout = Duration.zero,
+    Duration readyTimeout = defaultFullscreenReadyTimeout,
   }) {
     final type = script[key]?.configType;
     if (type != null && type != AdConfigType.onboarding) {
@@ -421,6 +434,41 @@ final class AdScenarioController extends ChangeNotifier {
   /// gọi hàm này khi app quay lại; app tự bắt sự kiện lifecycle thì gọi trực
   /// tiếp. Trả null khi không có gì để hiện.
   Future<AdScenarioShowResult?> showResumeAds() => _showResumeAds();
+
+  /// Hiện quảng cáo thưởng của placement [key] (`type: reward` hoặc
+  /// `reward_inter`) khi user bấm xem, như `showReward` của base Android.
+  ///
+  /// - Ad đã tải sẵn thì hiện ngay.
+  /// - Chưa có thì tải và phủ [loading] lên toàn màn (mặc định
+  ///   [AdLoadingView], nền theo `scaffoldBackgroundColor`), Back không đóng
+  ///   được; nút đóng ở góc trên phải thôi chờ và trả [AdRewardStatus.skipped].
+  ///   Chờ tối đa [readyTimeout] ([Duration.zero] = chờ tới khi tải xong hoặc
+  ///   lỗi). Tải lỗi, hết giờ hoặc mạng chưa ra internet (màn mở lên báo lỗi
+  ///   ngay) thì màn đổi sang báo lỗi với nút Try again (tải lại, tính lại hạn
+  ///   chờ) hoặc đóng, như dialog "Tải thất bại" của base Android; chỉ lỗi
+  ///   cấu hình trả [AdRewardStatus.unavailable] ngay. Lượt tải chưa xong vẫn
+  ///   chạy tiếp, ad về thì lần bấm sau hiện ngay.
+  /// - Màn chờ nằm dưới quảng cáo tới khi quảng cáo phủ app, nên user không
+  ///   thấy lại màn cũ trước khi quảng cáo lên.
+  ///
+  /// [onRewardEarned] chạy khi SDK xác nhận user đã nhận thưởng; kết quả lúc
+  /// đó là [AdRewardStatus.rewarded]. Reward không bị `step` và khoảng nghỉ
+  /// giữa các quảng cáo toàn màn chặn (user tự bấm xem), xem xong không tải
+  /// tiếp (lần bấm sau tự tải). Đang có luồng toàn màn khác thì trả
+  /// `unavailable` với mã `fullscreen_flow_active`.
+  Future<AdRewardResult> showRewardAds(
+    BuildContext context,
+    String key, {
+    required VoidCallback onRewardEarned,
+    Widget loading = const AdLoadingView(),
+    Duration readyTimeout = defaultRewardReadyTimeout,
+  }) => _showRewardAds(
+    context,
+    key,
+    onRewardEarned: onRewardEarned,
+    loading: loading,
+    readyTimeout: readyTimeout,
+  );
 
   /// Hiện quảng cáo Splash của placement [key] như [showFullscreenAds]; placement
   /// đang bật mà không hiện được ad thì gọi [markSplashAdMissed] để bù ở

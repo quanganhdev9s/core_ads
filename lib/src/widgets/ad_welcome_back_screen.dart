@@ -8,6 +8,7 @@ import '../ads/native/native_ad_template.dart';
 import '../app_ads.dart';
 import '../core/config/ad_placement.dart';
 import '../core/l10n/ad_strings.dart';
+import '../core/network/ads_network.dart';
 import '../core/results/ad_failure.dart';
 import '../core/results/ad_result.dart';
 import '../script/ad_scenario_controller.dart';
@@ -146,7 +147,14 @@ class _AdWelcomeBackScreenState extends State<AdWelcomeBackScreen> {
     _native = plan != null && plan.isEnabled ? plan.native : null;
     _nativeSettled = _native == null;
     _loadContinueAd();
-    _adWaitTimer = Timer(AdWelcomeBackScreen.adWait, _settleAds);
+    // Mạng chưa ra internet thì không chờ quảng cáo: màn chỉ mở khi ad của
+    // Continue đã tải sẵn; native chân màn tải được thì vẫn hiện.
+    AdsNetwork.instance.addListener(_onNetworkChanged);
+    if (AdsNetwork.instance.isOnline) {
+      _adWaitTimer = Timer(AdWelcomeBackScreen.adWait, _settleAds);
+    } else {
+      _adsSettled = true;
+    }
     _countdown(
       _native == null ? Duration.zero : AdWelcomeBackScreen.continueWait,
       initial: true,
@@ -155,9 +163,14 @@ class _AdWelcomeBackScreenState extends State<AdWelcomeBackScreen> {
 
   @override
   void dispose() {
+    AdsNetwork.instance.removeListener(_onNetworkChanged);
     _adWaitTimer?.cancel();
     _countdownTimer?.cancel();
     super.dispose();
+  }
+
+  void _onNetworkChanged() {
+    if (!AdsNetwork.instance.isOnline) _settleAds();
   }
 
   /// Tải mọi bước của placement resume; chờ bước hiện đầu tiên (inter, hoặc

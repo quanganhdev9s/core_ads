@@ -118,6 +118,12 @@ if (result case AdFailed(:final failure)) {
 
 ## Platform Setup
 
+core_ads depends on `google_mobile_ads` 9.3.0: Google Mobile Ads SDK 25.5.0 on
+Android and 13.13 on iOS, UMP SDK 4.0.0 on Android and 3.1.0 on iOS. If the host
+app also lists `google_mobile_ads` in its own `pubspec.yaml`, use the same
+version. On iOS, Swift Package Manager picks up the new SDK on the next build;
+with CocoaPods, run `pod update Google-Mobile-Ads-SDK`.
+
 The host app must configure a Google Mobile Ads app ID before initializing ads.
 
 Android `android/app/src/main/AndroidManifest.xml`:
@@ -361,7 +367,11 @@ unclear which placement comes first, so nothing is preloaded for them.
 ### Showing ads
 
 `showFullscreenAds(context, key)` runs the placement's whole flow. The app
-chooses when to call it and where to navigate after it returns. Each check
+chooses when to call it and where to navigate after it returns. The loading
+screen and the native full screen open on the root navigator, so they also
+cover a shell around nested navigators (tab bar, a banner in a `ShellRoute`),
+like an Android Activity. Widgets the app places outside the root navigator
+(for example a banner in `MaterialApp.builder`) stay visible next to them. Each check
 below skips **the whole flow** (no interstitial and no native), and
 `result.fullscreenResult` carries the reason:
 
@@ -451,9 +461,10 @@ screen. It closes when the SDK
 reports the ad is shown, or when loading fails. While a full-screen native is
 loading the widget fills the native's backdrop instead (see above). An already
 ready ad shows without it. When an ad is not
-ready the flow loads it and waits; `readyTimeout` (default `Duration.zero` = no
-limit) makes the call return early, skipping that ad, while the ad keeps
-loading for the next call. It caps the total time the user looks at the
+ready the flow loads it and waits at most `readyTimeout` (default 5 seconds,
+`AdScenarioController.defaultFullscreenReadyTimeout`, for `showFullscreenAds`
+and `showOnboardingAds`; `Duration.zero` = until the load ends). Past it the
+call returns, skipping that ad, while the ad keeps loading for the next call. It caps the total time the user looks at the
 loading screen before an ad shows: when the interstitial is missing, waiting
 for the native shares the same limit; the native after a shown interstitial
 gets a new one. `preloadNextAd` (default true) loads the following native
@@ -589,6 +600,46 @@ its own) and the next return shows it right away.
 Apps with their own lifecycle handling can call `showResumeAds()` instead. The
 controller stops listening when disposed.
 
+### Rewarded ads
+
+`showRewardAds(context, key, onRewardEarned: ...)` runs a `type: reward` or
+`type: reward_inter` placement when the user taps "watch an ad", like
+`showReward` of the base Android app:
+
+```dart
+final result = await ads.showRewardAds(
+  context,
+  AdKeys.rewardUnlock,
+  onRewardEarned: () => unlockLesson(),
+  loading: const AdLoadingView(message: loadingAdText), // optional
+);
+switch (result.status) {
+  case AdRewardStatus.rewarded:    // the SDK confirmed the reward
+  case AdRewardStatus.skipped:     // closed before the reward
+  case AdRewardStatus.unavailable: // see result.failure; Premium users land here too
+}
+```
+
+- An ad already loaded shows at once.
+- Otherwise the ad starts loading and `loading` (default `AdLoadingView`)
+  covers the whole screen, like the interstitial flow. Back does not close it
+  and there is no cancel button. The wait lasts at most `readyTimeout`
+  (default 15 seconds, `Duration.zero` = until the load ends). A failed load,
+  the timeout, or a network that cannot reach the internet closes the loading
+  screen and returns `unavailable` with `failure` (`no_fill`, `not_ready`,
+  `offline`...). The loading screen is not opened while the network is not
+  online. A load still running is not cancelled: the ad waits for the next
+  tap.
+- The loading screen stays under the ad until the ad covers the app, so the
+  previous screen does not flash before the ad.
+- `unavailable` with no `failure` means the placement is off (`enable: false`,
+  missing from the script, Premium or `ads_profile` off). The app decides
+  whether to grant the reward anyway or ask the user to try later.
+- Reward is not blocked by `step` or the fullscreen gaps (the user asked for
+  it), loads only when tapped, and does not load the next ad after the show.
+  While another fullscreen flow runs, it returns `unavailable` with
+  `fullscreen_flow_active`.
+
 ### Changing the user group mid-session
 
 ```dart
@@ -631,7 +682,10 @@ skipped and its backdrop removed.
 ### Inline ads
 
 `CoreAdSlot` chooses the inline widget from `type` and `ad_type`: `banner` uses
-`AdsBanner`; `banner_collapsible` requests an AdMob collapsible banner (only
+`AdsBanner` with an anchored adaptive banner as wide as the slot (width in dp
+rounded down, at least 320), as the Android base app does for every AdMob
+banner; pass `bannerConfig` to use a fixed size instead. `banner_collapsible`
+requests an AdMob collapsible banner of the same adaptive size (only
 `ad_ids.banner`, no template); `native_as_banner` and `type: native` use
 `AdsNative`; `native_as_banner_collap` uses `AdsCollapsibleNative`, which
 collapses into the small layout of the same loaded native. The slot rebuilds
@@ -701,7 +755,14 @@ given a short slot (a Big native in landscape) drops the media instead of
 overflowing: below 160 it uses the Small shape, below 120 the Tiny one.
 
 `refresh_ms` (banner placements) reloads the ad that many milliseconds after
-each render while its route is current and the app is resumed. A refreshed
+it loads (`banner`, `banner_collapsible`) or after the native shows
+(`native_as_banner`, `native_as_banner_collap`). It only reloads while the
+slot's screen shows: the app is resumed, its route is on top and it is not in a
+hidden tab. A banner or a collapsed native that comes due while its screen is
+hidden (another screen, a dialog or a full-screen ad on top, the app in the
+background) reloads as soon as the screen shows again, so no request goes out
+for an ad nobody sees; a native slot that was hidden counts its interval again
+from when it shows. A refreshed
 collapsible ad starts expanded again, even if the user collapsed the previous
 one: `banner_collapsible` requests a new AdMob collapsible banner, and
 `native_as_banner_collap` (cycle counted from when the expanded native shows)
@@ -751,6 +812,7 @@ CoreAds.handleAppResume(placement);
 CoreAds.clear(placement);
 CoreAds.clearType(type);
 CoreAds.dispose();
+CoreAds.debugNetworkSimulation = AdsNetworkSimulation.offline; // debug only
 ```
 
 ## Banner
@@ -773,7 +835,13 @@ Supported sizes:
 - `BannerAdConfig.leaderboard()`
 - `BannerAdConfig.anchoredAdaptive()`
 
-Adaptive banner width is resolved from the widget layout:
+Adaptive banner width is resolved from the widget layout. The height is the
+standard anchored adaptive size (`AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize`,
+the size the Android base app uses, about 50 to 90 dp on phones). As in the base
+app, the width in dp is rounded down and never goes below 320, and the slot
+reserves 60 dp (the base shimmer height) while the ad loads. core_ads does not
+use the large anchored size: since `google_mobile_ads` 9.2.0 it makes the banner
+about twice as tall.
 
 ```dart
 const AdsBanner(
@@ -1026,6 +1094,10 @@ await CoreAds.showRewardedInterstitial(
 );
 ```
 
+With the Remote Config ad script, prefer `showRewardAds` (see Rewarded ads):
+it loads on tap and shows a loading screen. The calls above show only an ad
+that is already loaded.
+
 Fullscreen ads share a global lock, so interstitial, rewarded, rewarded
 interstitial, and app open ads cannot show on top of each other.
 
@@ -1104,6 +1176,100 @@ Manual resume handling:
 await CoreAds.handleAppResume(AppAdPlacements.appOpen);
 ```
 
+## Offline
+
+The package reads the network state at two levels, like the base Android app.
+Android reports both levels itself. iOS does not tell apps whether a network
+actually reaches the internet, so on iOS the package checks it with one small
+request (see below):
+
+| Level | Android | iOS | False when | Used for |
+|---|---|---|---|---|
+| has internet | default network has `NET_CAPABILITY_INTERNET` | `NWPath` satisfied (`connectivity_plus`) | airplane mode, Wi-Fi and data off | sending an ad request |
+| online | that network is `NET_CAPABILITY_VALIDATED` | `http://captive.apple.com/hotspot-detect.html` answers "Success" within 1 second | also Wi-Fi with no internet, captive portal | waiting for an ad, refreshing a slot |
+
+A state that cannot be read (missing permission, odd device) counts as online.
+The package declares `ACCESS_NETWORK_STATE` on Android.
+
+The iOS check (`AdsIosNetworkSource`) is a GET to Apple's captive check
+address, the one iOS itself uses, with a 1 second limit covering DNS, connect
+and the answer. A failed connection, a redirect or any other page (a Wi-Fi
+login page) means not online at once. A timeout while online is checked once
+more right away and only two timeouts in a row mean not online: the first check
+at app start can pass 1 second while the app is busy and DNS is cold, and must
+not cost Splash its ad. An error that is not a network error counts as online.
+It runs:
+
+- when the app starts listening and whenever the network path changes (Wi-Fi
+  or cellular on / off, another Wi-Fi);
+- after a failed check, again after 2, 4, 8, 16 and 30 seconds, then every 30
+  seconds, until one passes or the path changes (logging in to a Wi-Fi does not
+  change the path). Retries stop while the app is in the background;
+- when the app returns to the foreground if the last check failed or the last
+  passing check is older than 30 seconds.
+
+While a check runs the previous value stays: online when the app starts (so
+Splash does not drop its ad before the first answer), not online right after
+the network comes back. With debug logs on, each result is logged as
+`network check: ...`, and every change of the network state (both platforms)
+as `network: AdsNetworkStatus(...)`.
+
+- **No request without a network:** every load (banner, native, interstitial,
+  rewarded, rewarded interstitial, app open, preload after show) fails at once
+  with `offline` and the SDK is not called. A device whose internet works but
+  is not validated by the OS still loads ads. An ad already loaded still shows.
+- **No waiting without internet:** `showFullscreenAds`, `showSplashAds`,
+  `showOnboardingAds`, `showRewardAds` and the resume flow do not open the
+  `loading` screen while the network is not online, and stop waiting as soon
+  as it goes offline; the result is `offline`. The load itself goes on when
+  the device has a network, so a late ad is kept for the next call.
+- **Resume:** returning to the app with no ad already loaded opens neither the
+  App Open loading screen nor Welcome Back while the network is not online. If
+  the device still has a network, the resume ads load in the background for
+  the next return. The default Welcome Back does not wait 3 seconds for its
+  ads while not online.
+- **Banner and native slots:** when `refresh_ms` comes due while not online,
+  the slot keeps the ad it shows and tries again after `refresh_ms` (this also
+  applies to a collapsed native and a full-screen native). A slot left empty by
+  a failed load reloads as soon as the network is online again, without
+  waiting for `refresh_ms`. `CoreAds.clear` called by the app still clears.
+
+Debug builds can simulate the network without touching the device, like
+`ad_sim` of the base Android app:
+
+```dart
+CoreAds.debugNetworkSimulation = AdsNetworkSimulation.offline;    // airplane mode
+CoreAds.debugNetworkSimulation = AdsNetworkSimulation.noInternet; // Wi-Fi, no internet: loads hang 20 s, then fail
+CoreAds.debugNetworkSimulation = AdsNetworkSimulation.off;        // real network
+```
+
+Release builds ignore it. The example app has these switches on its overview
+screen.
+
+## Request Configuration
+
+`AdsConfig.request` is applied with `MobileAds.updateRequestConfiguration`
+before any ad is requested:
+
+```dart
+AdsRequestConfig(
+  testDeviceIds: ['TEST_DEVICE_ID'],
+  maxAdContentRating: AdsMaxAdContentRating.t,
+  ageRestrictedTreatment: AdsAgeRestrictedTreatment.child,
+);
+```
+
+`ageRestrictedTreatment` (`unspecified`, `teen`, `child`) replaces
+`tagForChildDirectedTreatment` and `tagForUnderAgeOfConsent`, which
+`google_mobile_ads` deprecated in 9.1.0. core_ads sends only
+`ageRestrictedTreatment` to the SDK. Code that still sets the old flags keeps
+working, mapped as in Google's migration table: `true` becomes `child`, `false`
+becomes `unspecified`. When several are set, the strictest wins (`child`, then
+`teen`, then `unspecified`), as Google does when both settings reach the SDK.
+Leave all of them unset to send nothing. Consult legal counsel to pick the
+treatment. `AdsConsentConfig.tagForUnderAgeOfConsent` is a separate UMP setting
+for the consent form and is unchanged.
+
 ## Consent And ATT
 
 Google UMP runs during initialization when consent is enabled. Ads are requested
@@ -1133,7 +1299,16 @@ AdsConsentConfig(
 );
 ```
 
-`resetOnInitialize` should only be used while testing consent flows.
+`resetOnInitialize` should only be used while testing consent flows. It resets
+consent on every initialization, including the re-initialization that
+`switchScenario` / `updateAudience` and `applyRemoteJson` run mid-session, so
+the form shows again each time. Without it, those re-initializations ask UMP
+again but show the form only when UMP requires it.
+
+To reopen the form later (AdMob requires an entry point when the GDPR message
+applies), check `CoreAds.isPrivacyOptionsRequired()` and call
+`CoreAds.showPrivacyOptionsForm()`, for example from a "Privacy options" item in
+Settings.
 
 On iOS, ATT is requested after UMP consent allows ads. The host app must add
 `NSUserTrackingUsageDescription` to `ios/Runner/Info.plist`:
@@ -1193,6 +1368,9 @@ Every operation returns `AdResult<void>`. Important failure codes:
   unit IDs.
 - `invalid_request`: the Google SDK rejected the ad request.
 - `network_error`: network failed while loading/showing an ad.
+- `offline`: the device has no network, so no request was sent; or a wait
+  stopped because the network cannot reach the internet (see Offline). Not a
+  no fill: the next load after the network is back goes out at once.
 - `no_fill`: the ad network returned no fill.
 - `expired`: the loaded ad was kept past its expiry (app open 60 minutes;
   interstitial, rewarded and rewarded interstitial 1 hour) and was released.

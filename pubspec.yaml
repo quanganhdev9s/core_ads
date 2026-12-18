@@ -11,7 +11,7 @@ dependencies:
   connectivity_plus: ^7.3.2
   flutter:
     sdk: flutter
-  google_mobile_ads: 9.0.0
+  google_mobile_ads: 9.3.0
   shimmer: ^3.0.0
 
 dev_dependencies:

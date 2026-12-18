@@ -9,11 +9,13 @@ import '../../app_ads.dart';
 
 import '../../ads/banner/ads_banner.dart';
 import '../../ads/banner/banner_ad_config.dart';
+import '../ad_host_showing.dart';
 import '../exclusive_ad_mount.dart'
     show AdMountAcquiredNotification, AdPlacementUsers, ExclusiveAdMount;
 import '../../core/config/ad_placement.dart';
 import '../../core/enums/ad_type.dart';
 import '../../core/results/ad_failure.dart';
+import '../../core/network/ads_network.dart';
 import 'ads_native.dart';
 import 'native_ad_collapse_button.dart';
 import 'native_ad_close_button.dart';
@@ -29,7 +31,9 @@ import 'native_ad_type.dart';
 /// Nếu không có cả hai, widget giữ nguyên native ad của [nativePlacement] và
 /// đổi layout native tại chỗ, không tải lại khi thu gọn hoặc mở rộng.
 /// Tới [nativeRefreshRate] (tính từ lúc native hiện), widget tải native mới và
-/// mở rộng lại, kể cả khi đang thu gọn. Với [bannerPlacement], native không
+/// mở rộng lại, kể cả khi đang thu gọn. Chỉ tải khi màn đang hiện (xem
+/// [isAdHostShowing]): tới hạn lúc màn bị che hay app ở nền thì chờ, màn hiện
+/// lại mới tải. Với [bannerPlacement], native không
 /// tải được thì widget hiện luôn banner và thử native lại ở lần refresh sau.
 /// Không có [bannerPlacement] (và không có [nativeError] / [nativeErrorBuilder]
 /// / [showRetryButton]) thì native lỗi hoặc bị tắt làm khung co về cao 0;
@@ -182,7 +186,8 @@ class AdsCollapsibleNative extends StatefulWidget {
   State<AdsCollapsibleNative> createState() => _AdsCollapsibleNativeState();
 }
 
-class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
+class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative>
+    with WidgetsBindingObserver {
   bool _expanded = true;
   bool _showCollapseButton = false;
   bool _nativeReady = false;
@@ -206,6 +211,9 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
   /// Hạn refresh khi đang thu gọn sang banner / native nhỏ (native lớn không
   /// còn trên màn nên không tự đếm).
   Timer? _collapsedRefreshTimer;
+
+  /// Hạn refresh lúc thu gọn tới khi màn không hiện: refresh khi màn hiện lại.
+  bool _collapsedRefreshDue = false;
 
   bool get _ignoreNextCollapseTap =>
       widget.collapseClickCounts.contains(_collapseTapCount + 1);
@@ -296,10 +304,28 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
     _expanded = widget.expanded ?? true;
     if (_reuseExpandedPlacement) _addSharedViewUser(widget.nativePlacement.key);
     _syncCollapseLayout();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Luôn gọi để nghe route / ticker: màn hiện lại thì hàm này chạy lại.
+    if (isAdHostShowing(context) && _collapsedRefreshDue) {
+      unawaited(_refresh());
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _collapsedRefreshDue) {
+      unawaited(_refresh());
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _collapsedRefreshTimer?.cancel();
     if (_reuseExpandedPlacement) {
       // AdsNative con đã bị huỷ trước widget này: ad chỉ rời cache khi
@@ -358,6 +384,7 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
       _loadedOnce = false;
       _nativeVisibleAt = null;
       _collapsedRefreshTimer?.cancel();
+      _collapsedRefreshDue = false;
       _syncCollapseLayout();
     }
   }
@@ -549,6 +576,7 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
   /// [AdsNative] vẫn trên màn và tự đếm.
   void _startCollapsedRefresh() {
     _collapsedRefreshTimer?.cancel();
+    _collapsedRefreshDue = false;
     final rate = widget.nativeRefreshRate;
     if (_reuseExpandedPlacement || rate == null || rate <= Duration.zero) {
       return;
@@ -567,6 +595,20 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative> {
   /// native nhỏ được tải mới ở lần thu gọn sau.
   Future<void> _refresh() async {
     if (!mounted || _expanded) return;
+    // Màn không hiện (bị che, tab ẩn, app ở nền): không tải native không ai
+    // xem; giữ khung thu gọn, màn hiện lại mới refresh.
+    if (!isAdHostShowing(context)) {
+      _collapsedRefreshDue = true;
+      return;
+    }
+    _collapsedRefreshDue = false;
+    // Mạng chưa ra internet: giữ khung thu gọn đang hiện, hẹn lại sau
+    // refreshRate (native mới chắc không về).
+    if (!AdsNetwork.instance.isOnline) {
+      _nativeVisibleAt = null;
+      _startCollapsedRefresh();
+      return;
+    }
     await CoreAds.clear(widget.nativePlacement);
     if (!mounted || _expanded) return;
     setState(() {

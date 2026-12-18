@@ -5,10 +5,12 @@ import 'package:flutter/widgets.dart';
 
 import '../../core/config/ad_placement.dart';
 import '../../core/enums/ad_type.dart';
+import '../../core/network/ads_network.dart';
 import '../../core/reload/ads_reload_notifier.dart';
 import '../../core/results/ad_failure.dart';
 import '../../core/results/ad_result.dart';
 import '../../app_ads.dart';
+import '../ad_host_showing.dart';
 import '../exclusive_ad_mount.dart';
 import 'native_ad_shimmer.dart';
 
@@ -26,6 +28,9 @@ import 'native_ad_shimmer.dart';
 ///   tải lại. Nếu lúc đó màn không hiện (route bị che, app ở nền) thì đợi màn
 ///   hiện lại mới tải. Trong lúc thử lại, widget vẫn hiện phần lỗi thay vì
 ///   [loading], để khung không nháy shimmer mỗi lần thử.
+/// - Mất mạng (mạng chưa ra internet): hết [refreshRate] thì không xoá ad, ô
+///   giữ ad đang hiện và hẹn lại sau [refreshRate]. Ô đang trống vì tải lỗi
+///   thì tải lại ngay khi có mạng lại, không chờ [refreshRate].
 /// - `open_ad_on_clicks` không thuộc widget này. [AdsCollapsibleNative] nhận các
 ///   lần bấm cần bỏ qua qua `collapseClickCounts` và quản lý nút thu gọn.
 class AdsNative extends StatefulWidget {
@@ -116,11 +121,19 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
   int _loadToken = 0;
   int _loadedToken = -1;
 
+  /// Lượt tải gần nhất đã lỗi: ô đang hiện phần lỗi (thường là trống).
+  bool _failed = false;
+
+  /// Lần đọc mạng trước, để biết lúc có mạng lại.
+  bool _wasOnline = true;
+
   @override
   void initState() {
     super.initState();
     AdPlacementUsers.add(widget.placement);
     WidgetsBinding.instance.addObserver(this);
+    _wasOnline = AdsNetwork.instance.isOnline;
+    AdsNetwork.instance.addListener(_onNetworkChanged);
     _appResumed =
         WidgetsBinding.instance.lifecycleState == null ||
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
@@ -132,6 +145,7 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    AdsNetwork.instance.removeListener(_onNetworkChanged);
     _refreshTimer?.cancel();
     _cancelFailureRetry();
     _scrollPosition?.removeListener(_scheduleVisibilityCheck);
@@ -242,6 +256,7 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
 
   Future<AdResult<void>> _load() {
     final token = ++_loadToken;
+    _failed = false;
     widget.onLoading?.call();
     return CoreAds.load(widget.placement).then((result) {
       if (!mounted || token != _loadToken) {
@@ -253,6 +268,7 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
           _loadedToken = token;
           widget.onLoaded?.call();
         case AdFailed<void>(failure: final failure):
+          _failed = true;
           _refreshTimer?.cancel();
           _lastVisibleAt = null;
           _startFailureRetryTimer();
@@ -298,10 +314,23 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
     _failureRetryDue = false;
   }
 
+  /// Ô đang trống vì tải lỗi mà có mạng lại: tải ngay (màn không hiện thì
+  /// đợi màn hiện lại), không chờ [AdsNative.refreshRate].
+  void _onNetworkChanged() {
+    final online = AdsNetwork.instance.isOnline;
+    final reconnected = online && !_wasOnline;
+    _wasOnline = online;
+    if (!reconnected || !_failed || !mounted) return;
+    _failureRetryTimer?.cancel();
+    _failureRetryTimer = null;
+    _failureRetryDue = true;
+    _retryAfterFailureIfShowing();
+  }
+
   /// Tới hạn thử lại sau lỗi: tải lại nếu màn đang hiện, nếu không thì đợi
   /// [_scheduleVisibilityCheck] (route hiện lại, app resume) gọi lại.
   void _retryAfterFailureIfShowing() {
-    if (!_failureRetryDue || !mounted || !_isHostShowing(context)) return;
+    if (!_failureRetryDue || !mounted || !isAdHostShowing(context)) return;
     _reload(afterFailure: true);
   }
 
@@ -334,7 +363,7 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
         renderObject is! RenderBox ||
         !renderObject.attached ||
         !renderObject.hasSize ||
-        !_isHostShowing(adContext)) {
+        !isAdHostShowing(adContext)) {
       return false;
     }
 
@@ -354,26 +383,6 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
     return true;
   }
 
-  /// Màn chứa [context] đang hiện: app ở foreground, route current, ticker bật
-  /// và không nằm trong [Offstage].
-  bool _isHostShowing(BuildContext context) {
-    if (!_appResumed ||
-        !TickerMode.valuesOf(context).enabled ||
-        ModalRoute.of(context)?.isCurrent == false) {
-      return false;
-    }
-
-    var offstage = false;
-    context.visitAncestorElements((element) {
-      if (element.widget case Offstage(offstage: true)) {
-        offstage = true;
-        return false;
-      }
-      return true;
-    });
-    return !offstage;
-  }
-
   void _startRefreshTimer() {
     _refreshTimer?.cancel();
     final delay = widget.refreshRate;
@@ -391,6 +400,13 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
         if (!mounted) return;
         if (!_isAdVisible()) {
           _lastVisibleAt = null;
+          return;
+        }
+        // Mạng chưa ra internet: ad mới chắc không về, xoá ad cũ chỉ làm ô
+        // biến mất. Giữ ad đang hiện, hẹn lại sau refreshRate.
+        if (!AdsNetwork.instance.isOnline) {
+          _lastVisibleAt = DateTime.now();
+          _startRefreshTimer();
           return;
         }
         await CoreAds.clear(widget.placement);

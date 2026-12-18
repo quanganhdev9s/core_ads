@@ -17,6 +17,7 @@ import 'language_screen.dart';
 import 'native_catalog_screen.dart';
 import 'native_fit_screen.dart';
 import 'native_ui_gallery_screen.dart';
+import 'network_simulation_chips.dart';
 import 'result_screen.dart';
 import 'settings_screen.dart';
 import 'shared_placement_screen.dart';
@@ -118,10 +119,17 @@ class OverviewScreen extends StatelessWidget {
                         DemoAdKeys.interTestNativeFull,
                       ),
               ),
+              // UMP: chỉ có form khi chạy với `--dart-define=DEMO_CONSENT=true`.
+              ActionChip(
+                label: const Text('Privacy options'),
+                onPressed: ads.showPrivacyOptions,
+              ),
             ],
           ),
           // Máy giả lập (chỉ bản debug): Welcome Back sáng / tối, màn ngắn.
           DevicePreviewChips(onWelcomeBack: ads.showWelcomeBackNow),
+          // Giả lập mạng (chỉ bản debug): mất mạng / Wi-Fi không ra internet.
+          const NetworkSimulationChips(),
           const SizedBox(height: 12),
           Text('Screens', style: Theme.of(context).textTheme.titleLarge),
           Wrap(

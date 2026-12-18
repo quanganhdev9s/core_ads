@@ -16,6 +16,16 @@ extension _ResumeFlow on AdScenarioController {
     unawaited(showResumeAds());
   }
 
+  /// Quảng cáo resume của [plan] đã tải sẵn, hiện được ngay: inter / App Open
+  /// sẵn sàng, hoặc native (`native_as_inter`, native thay inter) đã tải.
+  bool _resumeAdReady(AdScenarioPlan plan) {
+    for (final step in [plan.interstitial, plan.appOpen]) {
+      if (step != null && CoreAds.canShow(step.placement)) return true;
+    }
+    final native = plan.native;
+    return native != null && _isLoaded(native.placement);
+  }
+
   Future<AdScenarioShowResult?> _showResumeAds() async {
     if (!_initialized || _flowActive || _welcomeBackOpen) return null;
     final key = script.resumeKey;
@@ -27,6 +37,14 @@ extension _ResumeFlow on AdScenarioController {
     }
     final navigator = _resumeNavigatorKey?.currentState;
     if (navigator == null || !navigator.mounted) return null;
+    // Mạng chưa ra internet mà chưa có ad tải sẵn: không mở màn chờ / Welcome
+    // Back, vì không có gì để chờ. Còn đường mạng (máy chưa xác nhận được
+    // internet) thì vẫn tải chạy nền: ad về nằm cache cho lần quay lại sau.
+    final network = AdsNetwork.instance;
+    if (!network.isOnline && !_resumeAdReady(plan)) {
+      if (network.hasInternet) unawaited(preloadScenario(key));
+      return null;
+    }
     // `aoa`: không có màn Welcome Back, App Open hiện ngay.
     if (plan.format == AdConfigFormat.aoa) {
       return showFullscreenAds(

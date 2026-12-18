@@ -16,6 +16,7 @@ import '../core/fullscreen/fullscreen_cover_watch.dart';
 import '../core/logging/ads_logger.dart';
 import '../core/results/ad_failure.dart';
 import '../core/results/ad_result.dart';
+import '../ads/banner/anchored_adaptive_size.dart';
 import '../ads/banner/banner_ad_config.dart';
 import '../ads/native/native_ad_style.dart';
 import 'ads_service.dart';
@@ -70,42 +71,37 @@ class GoogleAdsService implements AdsService {
 
   Future<void> _updateRequestConfiguration(AdsRequestConfig config) {
     return MobileAds.instance.updateRequestConfiguration(
-      RequestConfiguration(
-        testDeviceIds: config.testDeviceIds.isEmpty
-            ? null
-            : config.testDeviceIds,
-        maxAdContentRating: _maxAdContentRating(config.maxAdContentRating),
-        tagForChildDirectedTreatment: _childDirectedTag(
-          config.tagForChildDirectedTreatment,
-        ),
-        tagForUnderAgeOfConsent: _underAgeTag(config.tagForUnderAgeOfConsent),
-      ),
+      requestConfigurationFor(config),
     );
   }
 
-  String? _maxAdContentRating(AdsMaxAdContentRating? rating) {
+  /// Cấu hình request gửi cho SDK.
+  ///
+  /// Tuổi chỉ gửi qua `ageRestrictedTreatment` (google_mobile_ads 9.1.0 bỏ 2 cờ
+  /// cũ); 2 cờ cũ của [AdsRequestConfig] được quy đổi trong
+  /// [AdsRequestConfig.resolvedAgeRestrictedTreatment].
+  @visibleForTesting
+  static RequestConfiguration requestConfigurationFor(AdsRequestConfig config) {
+    return RequestConfiguration(
+      testDeviceIds: config.testDeviceIds.isEmpty ? null : config.testDeviceIds,
+      maxAdContentRating: _maxAdContentRating(config.maxAdContentRating),
+      ageRestrictedTreatment: switch (config.resolvedAgeRestrictedTreatment) {
+        null => null,
+        AdsAgeRestrictedTreatment.unspecified =>
+          AgeRestrictedTreatment.unspecified,
+        AdsAgeRestrictedTreatment.teen => AgeRestrictedTreatment.teen,
+        AdsAgeRestrictedTreatment.child => AgeRestrictedTreatment.child,
+      },
+    );
+  }
+
+  static String? _maxAdContentRating(AdsMaxAdContentRating? rating) {
     return switch (rating) {
       null => null,
       AdsMaxAdContentRating.g => MaxAdContentRating.g,
       AdsMaxAdContentRating.pg => MaxAdContentRating.pg,
       AdsMaxAdContentRating.t => MaxAdContentRating.t,
       AdsMaxAdContentRating.ma => MaxAdContentRating.ma,
-    };
-  }
-
-  int? _childDirectedTag(bool? value) {
-    return switch (value) {
-      null => null,
-      true => TagForChildDirectedTreatment.yes,
-      false => TagForChildDirectedTreatment.no,
-    };
-  }
-
-  int? _underAgeTag(bool? value) {
-    return switch (value) {
-      null => null,
-      true => TagForUnderAgeOfConsent.yes,
-      false => TagForUnderAgeOfConsent.no,
     };
   }
 
@@ -416,10 +412,9 @@ class GoogleAdsService implements AdsService {
       BannerAdSize.mediumRectangle => AdSize.mediumRectangle,
       BannerAdSize.fullBanner => AdSize.fullBanner,
       BannerAdSize.leaderboard => AdSize.leaderboard,
-      BannerAdSize.anchoredAdaptive =>
-        AdSize.getLargeAnchoredAdaptiveBannerAdSize(
-          config.resolvedWidth.round(),
-        ),
+      BannerAdSize.anchoredAdaptive => anchoredAdaptiveBannerAdSize(
+        config.resolvedWidth,
+      ),
     };
   }
 

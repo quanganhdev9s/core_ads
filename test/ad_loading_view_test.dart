@@ -73,6 +73,8 @@ void main() {
         AdStrings.welcomeBack(context),
         AdStrings.continueLabel(context),
         AdStrings.next(context),
+        AdStrings.loadFailed(context),
+        AdStrings.tryAgain(context),
       ]) {
         expect(text.trim(), isNotEmpty, reason: language);
       }
@@ -80,6 +82,8 @@ void main() {
         expect(AdStrings.welcomeBack(context), isNot('Welcome Back'));
         expect(AdStrings.continueLabel(context), isNot('Continue'));
         expect(AdStrings.next(context), isNot('Next'));
+        expect(AdStrings.loadFailed(context), isNot("Couldn't load ad"));
+        expect(AdStrings.tryAgain(context), isNot('Try again'));
       }
       loading.add(AdStrings.loadingAd(context));
     }
