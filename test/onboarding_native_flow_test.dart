@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:core_ads/core_ads.dart';
 import 'package:core_ads/src/consent/consent_manager.dart';
+import 'package:core_ads/src/core/network/ads_network.dart';
 import 'package:core_ads/src/data/repositories/ads_repository_impl.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -226,6 +227,144 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     ads.dispose();
     await CoreAds.dispose();
+  });
+
+  group('ads not usable yet (still initializing)', () {
+    tearDown(AdsNetwork.instance.debugReset);
+
+    /// Controller mà lần khởi tạo chờ [gate], như lúc SDK còn đang khởi tạo
+    /// (hoặc khởi tạo lỗi, đang chờ thử lại) khi user tới trang native.
+    AdScenarioController slowController(
+      _CountingService service,
+      Completer<void> gate,
+    ) => AdScenarioController(
+      initialScript: AdScript.parse(
+        adConfigJson(
+          full: {
+            key: {
+              'type': 'onboarding',
+              'ad_type': 'native',
+              'template': 'Full1',
+              'pages': [1, 2],
+            },
+          },
+        ),
+      ),
+      resolveAdUnitIds: (name, type) => [name],
+      buildAdsConfig: (ids) =>
+          AdsConfig(environment: AdsEnvironment.test, adUnitIds: ids),
+      initializeAds: (config) async {
+        await gate.future;
+        return CoreAds.initialize(
+          config,
+          repository: AdsRepositoryImpl(
+            config: config,
+            service: service,
+            consentManager: ConsentManager(),
+          ),
+        );
+      },
+    );
+
+    Future<AdScenarioShowResult? Function()> tapGo(
+      WidgetTester tester,
+      AdScenarioController ads,
+    ) async {
+      AdScenarioShowResult? result;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => FilledButton(
+                onPressed: () async => result = await ads.showOnboardingAds(
+                  context,
+                  key,
+                  page: 1,
+                  loading: const Text('Ad is loading'),
+                ),
+                child: const Text('Go'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Go'));
+      await tester.pump();
+      return () => result;
+    }
+
+    testWidgets('the native page waits for init on the loading screen, then '
+        'loads and shows the native', (tester) async {
+      final service = _CountingService();
+      final gate = Completer<void>();
+      final ads = slowController(service, gate);
+      unawaited(ads.initialize());
+      final result = await tapGo(tester, ads);
+
+      // Chưa khởi tạo xong: chưa tính là không có ad, chờ trên màn loading.
+      await tester.pump(const Duration(seconds: 2));
+      expect(result(), isNull);
+      expect(find.text('Ad is loading'), findsOneWidget);
+      expect(service.loads, 0);
+
+      gate.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(service.loads, 1);
+      expect(find.byType(AdsFullScreenNative), findsOneWidget);
+
+      await closeNative(tester);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(result()?.nativeAdShown, isTrue);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      ads.dispose();
+      await CoreAds.dispose();
+    });
+
+    testWidgets('still not usable after 3 s: the page is skipped', (
+      tester,
+    ) async {
+      final service = _CountingService();
+      final ads = slowController(service, Completer<void>());
+      unawaited(ads.initialize());
+      final result = await tapGo(tester, ads);
+
+      await tester.pump(const Duration(milliseconds: 2900));
+      expect(result(), isNull);
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump();
+      expect(result()?.nativeAdShown, isFalse);
+      expect(result()?.nativeLoadFailure?.code, 'not_ready');
+      expect(find.text('Ad is loading'), findsNothing);
+      expect(find.text('Go'), findsOneWidget);
+      expect(service.loads, 0);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      ads.dispose();
+    });
+
+    testWidgets('offline: no wait for init, the page is skipped right away', (
+      tester,
+    ) async {
+      AdsNetwork.instance.debugOverride(AdsNetworkStatus.noInternet);
+      final service = _CountingService();
+      final ads = slowController(service, Completer<void>());
+      unawaited(ads.initialize());
+      final result = await tapGo(tester, ads);
+
+      await tester.pump();
+      expect(result()?.nativeAdShown, isFalse);
+      expect(result()?.nativeLoadFailure?.code, 'offline');
+      expect(find.text('Ad is loading'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      ads.dispose();
+      // Lượt chờ khởi tạo của lượt tải (không ai chờ kết quả) hết giờ.
+      await tester.pump(const Duration(seconds: 3));
+    });
   });
 }
 

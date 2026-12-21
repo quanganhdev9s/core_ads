@@ -11,12 +11,16 @@ class DemoScreenScaffold extends StatelessWidget {
     required this.body,
     super.key,
     this.actions = const [],
+    this.scrollable = true,
   });
 
   final DemoAdsController ads;
   final String title;
   final Widget Function(BuildContext context) body;
   final List<Widget> actions;
+
+  /// false: thân màn chiếm đúng phần còn lại, không cuộn (vd `PageView`).
+  final bool scrollable;
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
@@ -33,10 +37,12 @@ class DemoScreenScaffold extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: body(context),
-            ),
+            child: scrollable
+                ? SingleChildScrollView(
+                    padding: const EdgeInsets.all(16),
+                    child: body(context),
+                  )
+                : body(context),
           ),
           _DemoEventLog(ads: ads),
         ],

@@ -23,7 +23,7 @@ dùng quyết).
 | 5 | Lên `google_mobile_ads` 9.3.0 | 6 | 3 | xong |
 | 6 | Log debug thời gian chờ ad | 6 | 3 | chưa làm |
 | 7 | Native co giãn theo khung | 4 | 4 | chưa làm |
-| 8 | Onboarding trong example | 5 | 5 | chưa làm |
+| 8 | Onboarding trong example | 5 | 5 | xong |
 | 9 | Tài liệu: Splash chờ cấu hình | 1 | 5 | xong |
 | 10 | Reward tính vào khoảng nghỉ inter | (có từ trước) | - | xong |
 | 11 | Màn chờ khi bấm xem reward | (có từ trước) | - | xong |
@@ -674,10 +674,12 @@ màn xem mẫu của example ở máy dọc, máy ngang và tablet; không còn 
 
 ## 8. Onboarding trong example
 
-Trạng thái: **chưa làm**
+Trạng thái: **xong** (21/12/2026)
 
-Package chỉ đọc setting Onboarding, giao diện là của app, nên chỉ sửa example
-(`example/lib/pages/scripted/intro_screen.dart`).
+Giao diện Onboarding là của app. Logic nút Next cũng để app làm (quyết định
+21/12/2026): app biết placement có bật không (`resolve(key).isEnabled`) rồi
+nghe trạng thái native của ô. Package chỉ thêm những gì app không tự biết
+được.
 
 **Android** (`ff16d30`, `13708bf`, `33ce4f6`, `d9a2bb1`, `14c42c5`, `4a2c0ac`):
 
@@ -691,10 +693,90 @@ Package chỉ đọc setting Onboarding, giao diện là của app, nên chỉ s
     trang. Mất mạng thì không chờ native.
 - SDK chưa sẵn sàng không tính là "không có quảng cáo": chờ tối đa 3 giây.
 
-**Cần làm:**
+**Đã làm:**
 
-- [ ] Example làm theo các điểm trên; nút Next không nhảy khi native tải xong
-      hoặc bị ẩn.
+- [x] Package: `CoreAdSlot(onStatusChanged:)` báo `AdSlotStatus`:
+      - `pending`: chưa dùng được, như `onPending`;
+      - `loading`;
+      - `loaded`;
+      - `shown`: native vào vùng nhìn thấy;
+      - `unavailable`: tắt / thiếu / Premium / tải lỗi / mất mạng / đang nghỉ.
+
+      Báo ngoài lượt build nên app `setState` được
+      (`lib/src/widgets/core_ad_slot.dart`).
+- [x] Package: `showOnboardingAds` lúc quảng cáo chưa dùng được (đang khởi tạo,
+      hoặc khởi tạo lỗi và đang chờ thử lại) thì chờ khởi tạo tối đa 3 giây
+      rồi mới tải, như `SDK_WAIT_MS` của `OnboardingAdFragment`:
+      - lần chờ này nằm trong `readyTimeout`, trên màn `loading` của app;
+      - hết giờ vẫn chưa dùng được thì bỏ qua trang;
+      - mất mạng thì không chờ.
+
+      Code ở `_loadOnceInitialized`, `ad_scenario_controller_fullscreen.dart`.
+- [x] Example (`example/lib/pages/scripted/intro_screen.dart`) làm lại theo
+      Android:
+      - `PageView`; chấm và Next nằm trong từng trang. Kiểu `icon` là nút dài ở
+        cuối trang, xếp theo `indicator_position`. Kiểu `text` là một hàng
+        trên native, chấm trái, Next phải.
+      - Next giữ chỗ khi chưa hiện; chờ native thì có vòng xoay ở chỗ nút.
+      - Next hiện ở max(`next_delay_ms`, min(native có kết quả, 3 giây)).
+      - Mạng chỉ tính qua trạng thái ô (quyết định 21/12/2026: native đang tải
+        thì Next phải chờ). Mất mạng hẳn: không gửi request, ô báo
+        `unavailable` ngay, Next chỉ chờ `next_delay_ms`. Wi-Fi không ra
+        internet: request vẫn gửi, Next chờ native như thường. **Khác Android**:
+        `awaitReveal` không chờ native khi mạng chưa `VALIDATED`, dù request
+        vẫn gửi. Vì vậy không thêm API mạng cho app; hai mức `hasInternet` /
+        `isOnline` vẫn nằm trong package (mục 1).
+      - Trang đã hiện Next thì quay lại hiện ngay. Chỉ vuốt được khi Next của
+        trang đang xem đã hiện. Vuốt tới cũng chèn native toàn màn như bấm
+        Next.
+      - Native trang N có ad thì tải trước native trang N + 1. Ô native giữ
+        tối thiểu 120 khi trang có native.
+- [x] Tài liệu: `README.md` (CoreAdSlot, `showOnboardingAds`, Settings),
+      `APP_INTEGRATION.md` (mục 5: quy tắc Next; mục 7: trạng thái ô; mục 10).
+
+**Kiểm tra:**
+
+- `test/core_ad_slot_status_test.dart` (5 test):
+  - pending → loading → loaded → shown, có `setState` trong callback;
+  - tải lỗi → unavailable;
+  - placement tắt → unavailable, không tải;
+  - Wi-Fi không ra internet → vẫn gửi request, ở loading;
+  - mất mạng hẳn → unavailable, không gửi request.
+- `test/onboarding_native_flow_test.dart` (3 test):
+  - khởi tạo xong trong 3 giây thì native hiện;
+  - quá 3 giây thì bỏ trang, `not_ready`, không tải;
+  - mất mạng thì không chờ.
+- `flutter test`: 394 test qua; `flutter analyze` (package và example) sạch.
+- Chạy example trên emulator `Pixel_10` (emulator-5554, Android 17):
+  - trang không có native hiện Next ngay;
+  - trang có native: vòng xoay ở chỗ nút, Next hiện khi native về (~1 giây),
+    chấm không nhảy;
+  - vuốt từ trang 2 mở native toàn màn, đóng thì vào trang 3;
+  - trang 4 kiểu chữ đúng bố cục;
+  - vuốt lùi hiện Next ngay;
+  - giả lập Offline (bản đầu, còn dùng `isOnline`): Next hiện sau 5 ms.
+- Sau khi bỏ `isOnline` (Next theo trạng thái ô), chạy lại trên emulator
+  `Pixel_10_Pro` (emulator-5556, Android 17), nạp lại cấu hình trước mỗi lần để
+  lượt tải là request thật:
+  - mạng thường: vòng xoay, Next sau 1395 ms khi native về (`loaded`);
+  - giả lập Wi-Fi không ra internet: request vẫn gửi, ô ở `loading`, Next sau
+    3026 ms (hết 3 giây, native vẫn đang tải);
+  - giả lập Offline: không gửi request, ô báo `unavailable`, Next sau 236 ms
+    (lúc trang trượt vào, ô được dựng và lượt tải bị chặn).
+- Thử `next_delay_ms` khác 0 trên emulator-5556 (đặt tạm `next_delay_ms` của
+  trang 2 qua `onboarding_pages`, chụp liên tục, rồi trả config về như cũ):
+  - delay 2000, mạng thường: native về trước, không có vòng xoay, Next sau 2004 ms;
+  - delay 500, mạng thường: vòng xoay từ 0,5 giây, Next sau 1772 ms khi native về;
+  - delay 2000, Wi-Fi không ra internet: vòng xoay từ 2 giây, Next sau 3006 ms,
+    native vẫn đang tải;
+  - delay 5000, Wi-Fi không ra internet: không có vòng xoay, Next sau 5046 ms.
+- Còn hai điểm, chưa sửa:
+  - Lệch base Android: example coi native xong ở `loaded`, Android chờ
+    `onShown`. Ở lần delay 500, Next hiện lúc `loaded` (1772 ms), native được
+    vẽ ở khoảng giây 2,6.
+  - Khi native về, khung chờ biến mất trước khi native được vẽ, ô trống khoảng
+    0,3–0,6 giây. Có lần ô đã báo `shown` mà vẫn còn trống.
+- Chưa chạy trên iOS.
 
 ## 9. Tài liệu: Splash chờ cấu hình
 

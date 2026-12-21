@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../ads/banner/ads_banner.dart';
 import '../ads/banner/banner_ad_config.dart';
@@ -8,9 +9,39 @@ import '../ads/native/ads_collapsible_native.dart';
 import '../ads/native/ads_native.dart';
 import '../ads/native/native_ad_template.dart';
 import '../core/enums/ad_type.dart';
+import '../core/results/ad_failure.dart';
 import '../script/ad_scenario_controller.dart';
 import '../script/ad_scenario_coordinator.dart';
 import '../script/ad_script_diagnostics.dart';
+
+/// Trạng thái quảng cáo của một [CoreAdSlot], báo qua
+/// [CoreAdSlot.onStatusChanged].
+///
+/// App dùng để biết ô đã có kết quả chưa, vd nút Next của trang Onboarding chờ
+/// native: [loaded], [shown], [unavailable] là đã có kết quả; [pending] chưa
+/// tính là không có quảng cáo (như `onPending` của base Android).
+enum AdSlotStatus {
+  /// Quảng cáo chưa dùng được: package đang khởi tạo (hoặc khởi tạo lỗi, đang
+  /// chờ thử lại), hoặc ô đang chờ màn chứa nó hiện mới tải. Dùng được thì ô
+  /// tự tải và báo [loading].
+  pending,
+
+  /// Đang tải (lần đầu, thử lại sau lỗi hoặc refresh).
+  loading,
+
+  /// Tải xong, ad đang được vẽ vào ô.
+  loaded,
+
+  /// Native đã vào vùng nhìn thấy (`AdsNative.onVisible`). Banner và native
+  /// collapsible chỉ báo tới [loaded].
+  shown,
+
+  /// Ô không có quảng cáo: placement tắt / thiếu trong JSON, Premium, plan
+  /// không vẽ inline được, tải lỗi, mất mạng hoặc chuỗi ID đang nghỉ sau
+  /// no-fill. Ô tự thử lại sau lỗi (theo `refresh_rate`, hoặc khi có mạng lại)
+  /// thì báo [loading] lần nữa.
+  unavailable,
+}
 
 /// Renders one inline ad location according to the active Remote Config script.
 ///
@@ -39,6 +70,7 @@ class CoreAdSlot extends StatefulWidget {
     this.expanded,
     this.closeButton,
     this.onCollapsed,
+    this.onStatusChanged,
     this.safeAreaTop = false,
     this.safeAreaBottom = true,
   });
@@ -72,6 +104,12 @@ class CoreAdSlot extends StatefulWidget {
   final Widget? closeButton;
   final VoidCallback? onCollapsed;
 
+  /// Báo mỗi khi [AdSlotStatus] của ô đổi, kể cả trạng thái đầu tiên. Gọi
+  /// ngoài lượt build (sau khung hình nếu đổi trong lúc dựng), nên app gọi
+  /// `setState` trong này được. Nhiều lần đổi trong một khung hình chỉ báo
+  /// trạng thái cuối.
+  final ValueChanged<AdSlotStatus>? onStatusChanged;
+
   /// Whether to avoid the top system inset around the inline ad.
   final bool safeAreaTop;
 
@@ -90,6 +128,15 @@ class _CoreAdSlotState extends State<CoreAdSlot> with WidgetsBindingObserver {
   /// hiện; màn nằm dưới trong stack, tab bị ẩn, app ở nền thì chờ tới khi hiện.
   bool _waitUntilShowing = false;
 
+  /// Trạng thái mới nhất và trạng thái đã báo cho app.
+  AdSlotStatus? _status;
+  AdSlotStatus? _reportedStatus;
+  bool _statusReportScheduled = false;
+
+  /// Ad đang dựng trong ô (revision, placement, kiểu). Đổi thì ô bắt đầu
+  /// một lượt tải mới: báo [AdSlotStatus.loading].
+  Object? _adIdentity;
+
   @override
   void initState() {
     super.initState();
@@ -106,6 +153,11 @@ class _CoreAdSlotState extends State<CoreAdSlot> with WidgetsBindingObserver {
       widget.controller.addListener(_onScenarioChanged);
       if (!widget.controller.isInitialized) _waitUntilShowing = true;
     }
+    // App vừa gắn callback: báo trạng thái hiện tại.
+    final status = _status;
+    if (oldWidget.onStatusChanged == null && status != null) {
+      _setStatus(status);
+    }
   }
 
   @override
@@ -117,6 +169,42 @@ class _CoreAdSlotState extends State<CoreAdSlot> with WidgetsBindingObserver {
 
   void _onScenarioChanged() => setState(() {});
 
+  /// Ghi trạng thái; đang trong lượt build thì báo sau khung hình.
+  void _setStatus(AdSlotStatus status) {
+    _status = status;
+    if (widget.onStatusChanged == null || status == _reportedStatus) return;
+    if (SchedulerBinding.instance.schedulerPhase !=
+        SchedulerPhase.persistentCallbacks) {
+      _reportStatus();
+      return;
+    }
+    if (_statusReportScheduled) return;
+    _statusReportScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _statusReportScheduled = false;
+      _reportStatus();
+    });
+  }
+
+  void _reportStatus() {
+    final status = _status;
+    if (!mounted || status == null || status == _reportedStatus) return;
+    _reportedStatus = status;
+    widget.onStatusChanged?.call(status);
+  }
+
+  /// Ô không dựng ad: lần dựng ad sau là một lượt tải mới.
+  Widget _noAd(AdSlotStatus status) {
+    _adIdentity = null;
+    _setStatus(status);
+    return const SizedBox.shrink();
+  }
+
+  void _onAdLoading() => _setStatus(AdSlotStatus.loading);
+  void _onAdLoaded() => _setStatus(AdSlotStatus.loaded);
+  void _onAdVisible() => _setStatus(AdSlotStatus.shown);
+  void _onAdFailed(AdFailure _) => _setStatus(AdSlotStatus.unavailable);
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (_waitUntilShowing && state == AppLifecycleState.resumed) {
@@ -126,18 +214,29 @@ class _CoreAdSlotState extends State<CoreAdSlot> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.controller.isInitialized) return const SizedBox.shrink();
+    if (!widget.controller.isInitialized) return _noAd(AdSlotStatus.pending);
     if (_waitUntilShowing) {
-      if (!_isHostShowing(context)) return const SizedBox.shrink();
+      if (!_isHostShowing(context)) return _noAd(AdSlotStatus.pending);
       _waitUntilShowing = false;
     }
     final plan = widget.controller.resolve(
       widget.placementKey,
       template: widget.template,
     );
-    if (!plan.isEnabled) return const SizedBox.shrink();
+    if (!plan.isEnabled) return _noAd(AdSlotStatus.unavailable);
     if (!_canRenderInline(plan)) {
-      return _hideInvalidPlan(plan);
+      _hideInvalidPlan(plan);
+      return _noAd(AdSlotStatus.unavailable);
+    }
+    final identity = (
+      widget.controller.revision,
+      plan.key,
+      plan.inlineMode,
+      plan.steps.map((step) => step.placement.key).join(','),
+    );
+    if (identity != _adIdentity) {
+      _adIdentity = identity;
+      _setStatus(AdSlotStatus.loading);
     }
     final screenSize = MediaQuery.sizeOf(context);
     return _withSafeArea(
@@ -163,6 +262,8 @@ class _CoreAdSlotState extends State<CoreAdSlot> with WidgetsBindingObserver {
         placement: plan.banner!.placement,
         config: widget.bannerConfig,
         refreshRate: plan.banner!.refreshRate,
+        onLoaded: _onAdLoaded,
+        onFailed: _onAdFailed,
       ),
       AdInlineMode.adMobCollapsibleBanner => AdsBanner(
         placement: plan.banner!.placement,
@@ -173,11 +274,17 @@ class _CoreAdSlotState extends State<CoreAdSlot> with WidgetsBindingObserver {
           position: plan.banner!.collapsiblePosition,
         ),
         refreshRate: plan.banner!.refreshRate,
+        onLoaded: _onAdLoaded,
+        onFailed: _onAdFailed,
       ),
       AdInlineMode.native => AdsNative(
         placement: plan.native!.placement,
         height: nativeHeight!,
         refreshRate: plan.native!.refreshRate,
+        onLoading: _onAdLoading,
+        onLoaded: _onAdLoaded,
+        onVisible: _onAdVisible,
+        onFailed: _onAdFailed,
       ),
       AdInlineMode.collapsibleNative => AdsCollapsibleNative(
         nativePlacement: plan.native!.placement,
@@ -190,6 +297,8 @@ class _CoreAdSlotState extends State<CoreAdSlot> with WidgetsBindingObserver {
         expanded: widget.expanded,
         closeButton: widget.closeButton,
         onCollapsed: widget.onCollapsed,
+        onNativeLoaded: _onAdLoaded,
+        onNativeFailed: _onAdFailed,
         nativeClearOnDispose: false,
         bannerClearOnDispose: false,
       ),
@@ -243,11 +352,17 @@ class _CoreAdSlotState extends State<CoreAdSlot> with WidgetsBindingObserver {
       AdType.banner => AdsBanner(
         placement: step.placement,
         config: widget.bannerConfig,
+        onLoaded: _onAdLoaded,
+        onFailed: _onAdFailed,
       ),
       AdType.native => AdsNative(
         placement: step.placement,
         height: nativeHeight!,
         refreshRate: step.refreshRate,
+        onLoading: _onAdLoading,
+        onLoaded: _onAdLoaded,
+        onVisible: _onAdVisible,
+        onFailed: _onAdFailed,
       ),
       _ => const SizedBox.shrink(),
     };
@@ -279,7 +394,7 @@ class _CoreAdSlotState extends State<CoreAdSlot> with WidgetsBindingObserver {
       ).skeletonKind !=
       NativeAdSkeletonKind.full;
 
-  Widget _hideInvalidPlan(AdScenarioPlan plan) {
+  void _hideInvalidPlan(AdScenarioPlan plan) {
     final reportKey = '${widget.controller.revision}:${plan.key}';
     if (_reportedInvalidPlans.add(reportKey)) {
       logAdScriptError(
@@ -289,7 +404,6 @@ class _CoreAdSlotState extends State<CoreAdSlot> with WidgetsBindingObserver {
         action: 'inline ad hidden',
       );
     }
-    return const SizedBox.shrink();
   }
 
   /// Chiều cao native: ưu tiên [CoreAdSlot.nativeHeight] rồi chiều cao

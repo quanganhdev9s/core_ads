@@ -156,6 +156,8 @@ extension _FullscreenFlow on AdScenarioController {
     Future<AdResult<void>> startNativeLoad() => nativeLoading ??=
         (_isLoaded(native!.placement)
                 ? Future.value(const AdResult<void>.success(null))
+                : isOnboarding
+                ? _loadOnceInitialized(native.placement)
                 : _startLoad(native.placement))
             .then((result) {
               nativeLoadResult = result;
@@ -479,6 +481,31 @@ extension _FullscreenFlow on AdScenarioController {
     }
   }
 
+  /// Trang native toàn màn hình của Onboarding gọi lúc quảng cáo chưa dùng
+  /// được (đang khởi tạo, hoặc khởi tạo lỗi và đang chờ thử lại): chưa tính là
+  /// không có ad. Chờ khởi tạo xong tối đa [_onboardingInitWait] rồi tải, như
+  /// `OnboardingAdFragment` của base Android (`SDK_WAIT_MS`); hết giờ vẫn chưa
+  /// dùng được thì trả `not_ready` (trang bị bỏ qua). Lần chờ này nằm trong
+  /// `readyTimeout` của [showOnboardingAds], màn loading của app hiện trong lúc
+  /// chờ; mạng chưa ra internet thì luồng không chờ.
+  Future<AdResult<void>> _loadOnceInitialized(AdPlacement placement) async {
+    if (!isInitialized) {
+      final ready = Completer<void>();
+      void onChanged() {
+        if (isInitialized && !ready.isCompleted) ready.complete();
+      }
+
+      addListener(onChanged);
+      try {
+        await ready.future.timeout(_onboardingInitWait, onTimeout: () {});
+      } finally {
+        if (!_disposed) removeListener(onChanged);
+      }
+      if (!isInitialized) return const AdResult.failure(AdFailure.notReady());
+    }
+    return _startLoad(placement);
+  }
+
   /// Mở màn loading của app trong lúc chờ ad. Không mở khi mạng chưa ra
   /// internet: lượt chờ dừng ngay ([_ReadyWait.forLoad]). [interactive]: màn
   /// có nút đóng và Try again (chỉ reward, như base Android), mở cả khi chưa
@@ -510,6 +537,11 @@ extension _FullscreenFlow on AdScenarioController {
 /// ([AdsNetwork.isOnline] sai, như `AdWait` của base Android): Wi-Fi không ra
 /// internet làm SDK treo tới hết giờ chứ không báo lỗi ngay. Lượt tải vẫn chạy
 /// tiếp như khi hết hạn.
+/// Trang native toàn màn hình của Onboarding chờ quảng cáo khởi tạo xong tối
+/// đa bao lâu ([_FullscreenFlow._loadOnceInitialized]), bằng `SDK_WAIT_MS` của
+/// base Android.
+const _onboardingInitWait = Duration(seconds: 3);
+
 final class _ReadyWait {
   _ReadyWait(this.timeout) : _alwaysExpired = false;
 

@@ -293,12 +293,49 @@ gộp ghi đè `onboarding_pages`):
 
 | Trường | App làm |
 |---|---|
-| `nextStyle` | `icon`: nút icon; `text`: chữ "Next" |
-| `nextDelay` | Ẩn nút Next trong khoảng này mỗi khi vào trang |
+| `nextStyle` | `icon`: nút dài ở cuối trang (design "Button dài"); `text`: chữ "Next" một hàng ngay trên native, sát phải, chấm bên trái (design "Button text"), không theo `indicatorPosition` |
+| `nextDelay` | Thời gian tối thiểu trước khi hiện nút Next mỗi lần vào trang lần đầu (xem quy tắc Next bên dưới) |
 | `showDots` | Có hiện dãy chấm chỉ trang không |
-| `indicatorPosition` | `above`: chấm trên nút Next; `below`: chấm dưới nút Next; `left`: cùng hàng, chấm bên trái nút Next; `right`: cùng hàng, chấm bên phải nút Next |
+| `indicatorPosition` | Chỉ cho nút dài: `above`: chấm trên nút; `below`: chấm dưới nút; `left`: cùng hàng, chấm bên trái nút; `right`: cùng hàng, chấm bên phải nút |
 
-Và `settings.onboardingSwipe`: cho vuốt ngang chuyển trang hay chỉ bằng nút.
+Chấm và nút Next nằm trong từng trang (trượt cùng trang), mỗi trang xếp theo
+thiết lập của chính nó. Nút Next chưa hiện thì vẫn giữ chỗ (như `INVISIBLE`
+bên Android), để lúc hiện không đẩy minh hoạ, tiêu đề, chấm.
+
+`settings.onboardingSwipe`: cho vuốt ngang chuyển trang hay chỉ bằng nút. Vuốt
+chỉ được khi nút Next của trang đang xem đã hiện.
+
+**Quy tắc hiện nút Next** (app tự làm, theo `awaitReveal` của base Android,
+khác ở phần mạng bên dưới; code mẫu ở
+`example/lib/pages/scripted/intro_screen.dart`). Next của trang N hiện khi
+xong cả hai:
+
+- hết `nextDelay`, tính từ lúc vào trang;
+- native của trang có kết quả, hoặc đã 3 giây tính từ lúc vào trang (chạy song
+  song với `nextDelay`).
+
+Tức là Next hiện ở max(`nextDelay`, min(native có kết quả, 3 giây)):
+
+- Trang chờ native khi `ads.resolve(AdKeys.nativeOnboarding(N)).isEnabled`
+  (không Premium, placement bật). Không thì chỉ chờ `nextDelay`.
+- Nghe native qua `CoreAdSlot(onStatusChanged: ...)` (mục 7): `loaded`,
+  `shown`, `unavailable` là có kết quả. `pending` (quảng cáo chưa dùng được)
+  và `loading` thì chưa.
+- Mạng chỉ tính qua trạng thái ô, app không tự kiểm mạng. Native đang tải
+  thì Next chờ:
+  - mất mạng hẳn (chế độ máy bay, tắt Wi-Fi và dữ liệu): package không gửi
+    request, ô báo `unavailable` ngay, Next chỉ chờ `nextDelay`;
+  - Wi-Fi không ra internet / bắt đăng nhập: request vẫn gửi, ô ở `loading`,
+    Next chờ native như thường (tối đa 3 giây).
+
+  Base Android (`awaitReveal`) không chờ native khi mạng chưa được hệ thống
+  xác nhận (`VALIDATED`), dù request vẫn gửi; core_ads chờ cho khớp với lượt
+  tải.
+- Hết `nextDelay` mà native chưa có kết quả: hiện vòng xoay ở chỗ nút tới khi
+  native có kết quả hoặc đủ 3 giây.
+- Trang đã hiện Next một lần thì quay lại (vuốt lùi) hiện ngay.
+- Native trang N có kết quả (có ad) thì gọi `ads.preloadNative(nativeOnboarding(N + 1))`
+  để trang sau có sẵn, như base Android.
 
 Quảng cáo:
 
@@ -316,7 +353,13 @@ Quảng cáo:
   `pages` xong (native đã hiện và gỡ hẳn, hoặc không hiện được) mà `pages` còn
   trang sau thì base tải sẵn native cho trang đó, nếu placement đang bật. App
   không cần gọi tải sẵn sau mỗi trang; lỡ gọi thì dùng chung lượt tải, không
-  tải đôi. Nút rời trang native
+  tải đôi.
+- Quảng cáo chưa dùng được lúc gọi `showOnboardingAds` (package đang khởi tạo,
+  hoặc khởi tạo lỗi và đang chờ thử lại): chưa tính là không có ad. Trang
+  native chờ khởi tạo tối đa 3 giây trên màn `loading` của app (nằm trong
+  `readyTimeout`), như `SDK_WAIT_MS` của base Android; hết giờ vẫn chưa dùng
+  được thì bỏ qua trang. Không có mạng thì không chờ. App không cần làm gì.
+- Nút rời trang native
   (`Next` / `X`) theo `onboarding_full_close_button`. Nút chữ dùng chữ "Next"
   có sẵn của package theo ngôn ngữ app (xem `AdLoadingView` ở mục 6); app dùng
   localization riêng thì truyền `nextLabel: (context) => S.of(context).next`.
@@ -570,6 +613,22 @@ ListenableBuilder(
   Màn mẫu: `example/lib/pages/scripted/anchored_banner_screen.dart`.
 
 - **1 placement dùng ở nhiều màn:** app cứ đặt slot bình thường. Hai màn cùng
+- Trạng thái của ô: `CoreAdSlot(onStatusChanged: (status) { ... })` báo
+  `AdSlotStatus` mỗi khi đổi, kể cả trạng thái đầu. Dùng khi màn cần chờ ad,
+  vd nút Next của Onboarding (mục 5):
+  - `pending`: quảng cáo chưa dùng được (đang khởi tạo / chờ thử lại khởi
+    tạo), hoặc ô đang chờ màn hiện mới tải. Chưa phải "không có ad": dùng được
+    thì ô tự tải.
+  - `loading`: đang tải (lần đầu, thử lại sau lỗi, refresh).
+  - `loaded`: tải xong, đang vẽ.
+  - `shown`: native đã vào vùng nhìn thấy. Banner và native thu gọn chỉ báo
+    tới `loaded`.
+  - `unavailable`: không có ad: placement tắt / thiếu, Premium, tải lỗi, mất
+    mạng, đang nghỉ sau no-fill. Ô tự thử lại thì báo `loading` lần nữa.
+
+  Callback chạy ngoài lượt build nên gọi `setState` trong đó được. Trạng thái
+  đã tính mạng: mất mạng hẳn thì không gửi request, báo `unavailable` ngay;
+  Wi-Fi không ra internet thì request vẫn gửi, ô ở `loading`.
   nằm trong stack (vd My theme → Preview, cả 2 dùng `native_inapp`), các tab,
   hay dialog dùng chung placement: base tự giao ad cho chỗ ở route đang current
   (tab đang chọn), chỗ còn lại để trống đúng kích thước; quay lại thì ad trở về,
@@ -709,7 +768,9 @@ App phải:
       Onboarding.
 - [ ] Language, Onboarding dựng UI theo setting; gọi đủ các placement;
       `AdKeys.nativeFullOnboarding` gọi `showOnboardingAds` với `page`; tải
-      sẵn native full 1 lần lúc vào Onboarding.
+      sẵn native full 1 lần lúc vào Onboarding; nút Next theo quy tắc ở mục 5
+      (chờ native qua `onStatusChanged`, tối đa 3 giây; mất mạng hẳn thì ô báo
+      `unavailable` ngay nên không chờ).
 - [ ] Mọi chỗ chuyển màn có quảng cáo đều `await showFullscreenAds` rồi điều hướng.
 - [ ] Đặt đủ slot theo bảng vị trí; không còn cảnh báo `is shown in … places at once`.
 - [ ] Slot native thu gọn / collapsible banner đặt đúng đầu / chân theo

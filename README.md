@@ -382,7 +382,9 @@ between 1 and 29999 becomes 30000).
 `languageShowLoading`, `onboardingSwipe`, `onboardingFullCloseButton`, and
 `onboardingPage(page)` which merges `onboarding_pages` overrides over the common
 onboarding settings. The package only parses these values; the app renders the
-Splash, Language and Onboarding screens.
+Splash, Language and Onboarding screens. The example's Onboarding
+(`example/lib/pages/scripted/intro_screen.dart`) shows the Next rule built on
+`CoreAdSlot.onStatusChanged`.
 
 `AdProfileSettings` (`script.profileSettings`) holds the selected profile's
 gaps, applied to `CoreAds` on initialize/update: `inter_gap_ms` (default
@@ -543,7 +545,12 @@ opens, for the first page in `pages`. After that the package takes over: once a
 call for a page in `pages` returns (the native shown and gone, or not shown),
 it preloads the native for the next page in `pages`, if there is one and the
 placement is on. An extra `preloadScenario` / `preloadNative` from the app
-right after the call joins that same load. Its close button follows
+right after the call joins that same load. If ads are not usable yet when
+the call starts (the package is initializing, or retrying a failed
+initialization), the native page waits up to 3 seconds for them, inside
+`readyTimeout` and on the app's `loading` widget, like `SDK_WAIT_MS` in the
+Android base; still not usable, the page is skipped. Offline, it does not wait.
+Its close button follows
 `settings.onboarding_full_close_button`. The text button reads "Next" in the
 app's language (see `AdLoadingView` below); an
 app with its own localization passes `nextLabel: (context) =>
@@ -889,6 +896,28 @@ saved.
 
 `applyRemoteJson` parses a new script and, after initialization, reinitializes
 `CoreAds` with its new ID map before notifying slots. Call it at a safe point
+`onStatusChanged` reports the slot's `AdSlotStatus` whenever it changes,
+starting with the first one, so a screen can wait for its ad (for example an
+Onboarding Next button that waits for the page's native):
+
+- `pending`: ads are not usable yet (the package is initializing, or its
+  initialization failed and is waiting to retry), or the slot is waiting for
+  its screen to show. This is not "no ad": the slot loads by itself once it
+  can.
+- `loading`: a load started (first load, retry after a failure, refresh).
+- `loaded`: the ad loaded and is being drawn.
+- `shown`: the native entered the visible area. Banners and collapsible
+  natives stop at `loaded`.
+- `unavailable`: no ad for now (placement off or missing, Premium, a plan that
+  cannot render inline, a failed load, no network, no-fill backoff). A later
+  retry reports `loading` again.
+
+The callback runs outside build (after the frame when the change happens
+during build), so it may call `setState`. The status already reflects the
+network: with no network at all the package sends no request and the slot
+reports `unavailable` at once; on Wi-Fi without internet the request still goes
+out and the slot stays `loading`, so a screen waiting on it keeps waiting.
+
 when no ad is on screen. The app should dispose the controller and `CoreAds` at
 its chosen lifetime boundary. `AdScriptStore` is available for manual
 integration.
