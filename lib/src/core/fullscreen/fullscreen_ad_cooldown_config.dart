@@ -13,7 +13,9 @@ class FullscreenAdCooldownConfig {
   final Duration interstitialInterval;
 
   /// Concrete interstitial placement keys outside every fullscreen gap: they
-  /// are never blocked by a gap and their shows do not start one.
+  /// are never blocked by a gap and their shows do not start one. Also holds
+  /// rewarded / rewarded interstitial keys whose shows must not start the
+  /// interstitial gap.
   final Set<String> ignoredInterstitialPlacementKeys;
 
   /// Concrete app open placement keys outside every fullscreen gap, like

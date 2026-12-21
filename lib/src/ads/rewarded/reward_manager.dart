@@ -126,8 +126,13 @@ class RewardManager implements AdManager {
     _status = result.isSuccess ? AdLoadStatus.idle : AdLoadStatus.failed;
     _expiry.reset();
 
-    if (result.isSuccess && preloadAfterShow) {
-      unawaited(load());
+    if (result.isSuccess) {
+      // Tính vào khoảng cách như Interstitial, từ lúc user đóng reward; hiện
+      // lỗi thì không ghi (như base Android).
+      fullscreenAdController.markShown(placement);
+      if (preloadAfterShow) {
+        unawaited(load());
+      }
     }
 
     return result;

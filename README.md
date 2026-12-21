@@ -441,7 +441,8 @@ below skips **the whole flow** (no interstitial and no native), and
    `native_as_inter`, `inter_then_native`), including one of the `type:
    resume` placement, counts as an interstitial: it checks `inter_gap_ms` and
    `open_inter_gap_ms`. An `aoa` flow (Splash or resume) checks `open_gap_ms`
-   and `open_inter_gap_ms`. Placements in `inter_gap_ignore` are
+   and `open_inter_gap_ms`. A reward that showed also counts as an
+   interstitial (see Rewarded ads). Placements in `inter_gap_ignore` are
    outside every gap whatever their `ad_type` (an `aoa` splash or the resume
    placement included): never blocked, and their ads do not start a gap.
 3. `inter_then_native` with `fallback: skip` loads both ads first and skips the
@@ -693,6 +694,11 @@ switch (result.status) {
   whether to grant the reward anyway or ask the user to try later.
 - Reward is not blocked by `step` or the fullscreen gaps (the user asked for
   it), loads only when tapped, and does not load the next ad after the show.
+- A reward (or rewarded interstitial) that showed without an error, rewarded
+  or skipped, counts as one interstitial for the gaps, from the moment it
+  closes (like the Android base): the next inter waits `inter_gap_ms` and App
+  Open waits `open_inter_gap_ms`. A reward placement listed in
+  `inter_gap_ignore` does not start the gap. A failed show records nothing.
   While another fullscreen flow runs, it returns `unavailable` with
   `fullscreen_flow_active`.
 

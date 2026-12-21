@@ -6,6 +6,7 @@ import 'package:core_ads/src/ads/banner/banner_manager.dart';
 import 'package:core_ads/src/ads/interstitial/interstitial_manager.dart';
 import 'package:core_ads/src/ads/native/native_manager.dart';
 import 'package:core_ads/src/ads/rewarded/reward_manager.dart';
+import 'package:core_ads/src/ads/rewarded_interstitial/rewarded_interstitial_manager.dart';
 import 'package:core_ads/src/consent/consent_manager.dart';
 import 'package:core_ads/src/core/fullscreen/fullscreen_ad_controller.dart';
 import 'package:core_ads/src/data/repositories/ads_repository_impl.dart';
@@ -445,6 +446,123 @@ void main() {
 
     preloadCompleter.complete(const AdResult.success(null));
   });
+
+  test(
+    'a rewarded ad that showed starts the interstitial gap, like Android',
+    () async {
+      var now = _now;
+      final controller = FullscreenAdController(
+        cooldown: const FullscreenAdCooldownConfig(
+          interstitialInterval: Duration(seconds: 10),
+          interstitialAppOpenInterval: Duration(seconds: 5),
+        ),
+        now: () => now,
+      );
+      final manager = RewardManager(
+        service: _FakeAdsService(),
+        consentManager: ConsentManager(),
+        placement: _rewarded,
+        fullscreenAdController: controller,
+        preloadAfterShow: false,
+      );
+
+      await manager.load();
+      expect(await manager.show(onRewardEarned: () {}), isA<AdSuccess<void>>());
+
+      // Inter và App Open sau đó tính khoảng cách từ lúc đóng reward.
+      expect(
+        (controller.canShow(_interstitial) as AdFailed<void>).failure.code,
+        'interstitial_cooldown_active',
+      );
+      expect(
+        (controller.canShow(_appOpen) as AdFailed<void>).failure.code,
+        'interstitial_app_open_cooldown_active',
+      );
+      // Bản thân reward không bị khoảng cách chặn: user tự bấm xem.
+      await manager.load();
+      expect(manager.canShow, isTrue);
+
+      now = now.add(const Duration(seconds: 5));
+      expect(controller.canShow(_appOpen).isSuccess, isTrue);
+      expect(controller.canShow(_interstitial).isFailure, isTrue);
+      now = now.add(const Duration(seconds: 5));
+      expect(controller.canShow(_interstitial).isSuccess, isTrue);
+    },
+  );
+
+  test(
+    'a rewarded interstitial that showed starts the interstitial gap',
+    () async {
+      final controller = FullscreenAdController(
+        cooldown: const FullscreenAdCooldownConfig(
+          interstitialInterval: Duration(seconds: 10),
+        ),
+        now: () => _now,
+      );
+      final manager = RewardedInterstitialManager(
+        service: _FakeAdsService(),
+        consentManager: ConsentManager(),
+        placement: _rewardedInterstitial,
+        fullscreenAdController: controller,
+        preloadAfterShow: false,
+      );
+
+      await manager.load();
+      expect(await manager.show(onRewardEarned: () {}), isA<AdSuccess<void>>());
+      expect(controller.canShow(_interstitial).isFailure, isTrue);
+    },
+  );
+
+  test('a reward that failed to show does not start any gap', () async {
+    final controller = FullscreenAdController(
+      cooldown: const FullscreenAdCooldownConfig(
+        interstitialInterval: Duration(seconds: 10),
+        interstitialAppOpenInterval: Duration(seconds: 5),
+      ),
+      now: () => _now,
+    );
+    final service = _FakeAdsService(
+      rewardShowResult: const AdResult.failure(
+        AdFailure(code: 'show_failed', message: 'Failed to show.'),
+      ),
+    );
+    final reward = RewardManager(
+      service: service,
+      consentManager: ConsentManager(),
+      placement: _rewarded,
+      fullscreenAdController: controller,
+      preloadAfterShow: false,
+    );
+    final rewardInter = RewardedInterstitialManager(
+      service: service,
+      consentManager: ConsentManager(),
+      placement: _rewardedInterstitial,
+      fullscreenAdController: controller,
+      preloadAfterShow: false,
+    );
+
+    await reward.load();
+    await rewardInter.load();
+    expect((await reward.show(onRewardEarned: () {})).isFailure, isTrue);
+    expect((await rewardInter.show(onRewardEarned: () {})).isFailure, isTrue);
+    expect(controller.canShow(_interstitial).isSuccess, isTrue);
+    expect(controller.canShow(_appOpen).isSuccess, isTrue);
+  });
+
+  test('a reward listed in inter_gap_ignore does not start the gap', () {
+    final controller = FullscreenAdController(
+      cooldown: const FullscreenAdCooldownConfig(
+        interstitialInterval: Duration(seconds: 10),
+        interstitialAppOpenInterval: Duration(seconds: 5),
+        ignoredInterstitialPlacementKeys: {'rewarded'},
+      ),
+      now: () => _now,
+    );
+
+    controller.markShown(_rewarded);
+    expect(controller.canShow(_interstitial).isSuccess, isTrue);
+    expect(controller.canShow(_appOpen).isSuccess, isTrue);
+  });
 }
 
 final _now = DateTime(2026, 1, 1);
@@ -460,6 +578,10 @@ const _interstitial = AdPlacement(
   type: AdType.interstitial,
 );
 const _rewarded = AdPlacement(key: 'rewarded', type: AdType.rewarded);
+const _rewardedInterstitial = AdPlacement(
+  key: 'rewarded_interstitial',
+  type: AdType.rewardedInterstitial,
+);
 const _appOpen = AdPlacement(key: 'app_open', type: AdType.appOpen);
 
 AdsConfig _config({FullscreenAdCooldownConfig? fullscreenCooldown}) {
@@ -475,9 +597,15 @@ AdsConfig _config({FullscreenAdCooldownConfig? fullscreenCooldown}) {
 }
 
 class _FakeAdsService implements AdsService {
-  _FakeAdsService({this.loadResults = const []});
+  _FakeAdsService({
+    this.loadResults = const [],
+    this.rewardShowResult = const AdResult.success(null),
+  });
 
   final List<Future<AdResult<void>>> loadResults;
+
+  /// Kết quả của showRewarded / showRewardedInterstitial.
+  final AdResult<void> rewardShowResult;
   int loadCount = 0;
 
   @override
@@ -511,7 +639,7 @@ class _FakeAdsService implements AdsService {
     required AdPlacement placement,
     required void Function() onRewardEarned,
   }) async {
-    return const AdResult.success(null);
+    return rewardShowResult;
   }
 
   @override
@@ -519,7 +647,7 @@ class _FakeAdsService implements AdsService {
     required AdPlacement placement,
     required void Function() onRewardEarned,
   }) async {
-    return const AdResult.success(null);
+    return rewardShowResult;
   }
 
   @override

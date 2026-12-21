@@ -25,7 +25,7 @@ dùng quyết).
 | 7 | Native co giãn theo khung | 4 | 4 | chưa làm |
 | 8 | Onboarding trong example | 5 | 5 | chưa làm |
 | 9 | Tài liệu: Splash chờ cấu hình | 1 | 5 | xong |
-| 10 | Reward tính vào khoảng nghỉ inter | (có từ trước) | - | chưa chốt |
+| 10 | Reward tính vào khoảng nghỉ inter | (có từ trước) | - | xong |
 | 11 | Màn chờ khi bấm xem reward | (có từ trước) | - | xong |
 | 12 | Hạn chờ mặc định 5 giây cho luồng toàn màn | (có từ trước) | - | xong |
 | 13 | iOS tự kiểm internet (Wi-Fi không ra internet) | (không có) | - | xong |
@@ -745,12 +745,46 @@ CoreAds và bỏ ad đã tải (mục 3d).
 
 ## 10. Reward tính vào khoảng nghỉ inter
 
-Trạng thái: **chưa chốt**
+Trạng thái: **xong** (21/12/2026; đã chốt làm theo Android)
 
 Khác biệt có từ trước, không thuộc bản update này: Android ghi mốc khoảng nghỉ
-inter khi reward hiện xong không lỗi (`RewardAds`), còn core_ads không ghi
-(`lib/src/ads/rewarded/reward_manager.dart`). Cần chốt có làm theo Android hay
-không.
+inter khi reward hiện xong không lỗi (`RewardAds`: `if (recordsGap(error))
+AdGapGate.recordInterstitialShown()` trong `onClosed`), còn core_ads không ghi.
+
+**Android:** reward là quảng cáo toàn màn nên tính vào khoảng cách như inter:
+xem xong sang màn sau không bị inter chèn ngay. Ghi lúc đóng, kể cả user đóng
+sớm không nhận thưởng; hiện lỗi thì không ghi. Mốc Interstitial cũng chặn App
+Open theo `open_inter_gap_ms`. Bản thân reward không bị khoảng cách chặn.
+
+**Đã đổi:**
+
+- `FullscreenAdController.markShown`: `rewarded` và `rewardedInterstitial` ghi
+  cùng mốc với Interstitial.
+- `RewardManager.show`, `RewardedInterstitialManager.show`: hiện xong không lỗi
+  (service trả kết quả lúc ad đóng) thì gọi `markShown`. Ghi ở tầng manager nên
+  cả `CoreAds.showRewarded` gọi thẳng cũng tính, như `RewardAds` của Android.
+- `inter_gap_ignore`: core_ads đã có quy tắc "đứng ngoài mọi khoảng cách, bất kể
+  ad type, không làm mốc cho ad khác", nên áp luôn cho reward:
+  `_configForScript` thêm `<key>.reward`, `<key>.reward_inter` vào
+  `ignoredInterstitialPlacementKeys`. Android không xét `inter_gap_ignore` khi
+  ghi mốc (kể cả với inter); thực tế danh sách này chỉ có Splash / Language /
+  Onboarding nên không khác kết quả.
+- Tài liệu: `README.md` (Rewarded ads, mục khoảng cách), `APP_INTEGRATION.md`
+  mục 6 (Reward), `ADS_SHOW.md` (Cooldown), doc của `showRewardAds`.
+
+**Test:**
+
+- `test/can_show_test.dart`, 4 test mới: reward hiện xong chặn inter theo
+  `inter_gap_ms` và App Open theo `open_inter_gap_ms`, reward tiếp theo vẫn hiện
+  được; rewarded interstitial cũng ghi; hiện lỗi không ghi; reward nằm trong
+  danh sách bỏ qua không ghi.
+- `test/ad_scenario_controller_test.dart`: 3 chỗ kiểm
+  `ignoredInterstitialPlacementKeys` thêm `<key>.reward`, `<key>.reward_inter`.
+- Chạy trên đúng bản commit (`094ba97` cộng riêng thay đổi của mục này, xuất
+  ra thư mục tạm vì cây làm việc đang có thay đổi dở của mục 19, lúc đó
+  `ad_scenario_controller_test.dart` chưa biên dịch được): `flutter test` 360
+  pass, `flutter analyze` sạch, `dart format` không đổi file nào.
+- Chưa chạy trên máy.
 
 ## 11. Màn chờ khi bấm xem reward
 

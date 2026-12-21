@@ -446,6 +446,11 @@ if (context.mounted) navigateNext();
     `unavailable` (không hiện được; `failure` null nghĩa là placement tắt hoặc
     user Premium).
   - Reward chỉ tải khi bấm, không cần tải sẵn khi mở màn.
+  - Reward không bị `step` hay khoảng cách chặn, nhưng hiện xong không lỗi
+    (nhận thưởng hay đóng sớm) thì tính như 1 lần Inter, từ lúc đóng (như base
+    Android): Inter sau đó chờ `inter_gap_ms`, App Open khi quay lại app chờ
+    `open_inter_gap_ms`. Placement reward có tên trong `inter_gap_ignore` thì
+    không tính. App không cần làm gì.
 
 ## 7. Banner và native trong màn hình
 

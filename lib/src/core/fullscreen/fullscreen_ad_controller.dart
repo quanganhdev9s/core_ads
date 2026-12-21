@@ -76,9 +76,16 @@ class FullscreenAdController {
   }
 
   /// Records a successful fullscreen ad show.
+  ///
+  /// Reward và rewarded interstitial ghi cùng mốc với Interstitial (như base
+  /// Android): xem xong sang màn sau không bị inter chèn ngay, App Open cũng
+  /// tính `open_inter_gap_ms` từ đó. Bản thân reward không bị khoảng cách chặn
+  /// ([canShow]).
   void markShown(AdPlacement placement) {
     switch (placement.type) {
       case AdType.interstitial:
+      case AdType.rewarded:
+      case AdType.rewardedInterstitial:
         if (!cooldown.ignoredInterstitialPlacementKeys.contains(
           placement.key,
         )) {
@@ -89,8 +96,6 @@ class FullscreenAdController {
           _lastAppOpenShownAt = _now();
         }
       case AdType.banner:
-      case AdType.rewarded:
-      case AdType.rewardedInterstitial:
       case AdType.native:
         break;
     }

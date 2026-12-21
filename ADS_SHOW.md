@@ -415,8 +415,11 @@ Cooldown hien ap dung cho:
 - app open -> app open
 - interstitial <-> app open
 
-Rewarded va rewarded interstitial khong dung cooldown mac dinh trong
-`FullscreenAdController`, nhung van dung fullscreen lock.
+Rewarded va rewarded interstitial khong bi cooldown chan (user tu bam xem),
+nhung van dung fullscreen lock. Hien xong khong loi thi `markShown` ghi moc
+interstitial (nhu base Android): interstitial sau do cho
+`interstitialInterval`, app open cho `interstitialAppOpenInterval`. Key nam
+trong `ignoredInterstitialPlacementKeys` thi khong ghi.
 
 Config:
 

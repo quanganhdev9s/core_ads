@@ -454,8 +454,12 @@ final class AdScenarioController extends ChangeNotifier {
   /// [onRewardEarned] chạy khi SDK xác nhận user đã nhận thưởng; kết quả lúc
   /// đó là [AdRewardStatus.rewarded]. Reward không bị `step` và khoảng nghỉ
   /// giữa các quảng cáo toàn màn chặn (user tự bấm xem), xem xong không tải
-  /// tiếp (lần bấm sau tự tải). Đang có luồng toàn màn khác thì trả
-  /// `unavailable` với mã `fullscreen_flow_active`.
+  /// tiếp (lần bấm sau tự tải). Hiện xong không lỗi (kể cả user đóng sớm,
+  /// không nhận thưởng) thì ghi mốc như 1 lần Inter, tính từ lúc đóng (như
+  /// base Android): Inter sau đó chờ `inter_gap_ms`, App Open chờ
+  /// `open_inter_gap_ms`; placement reward nằm trong `inter_gap_ignore` thì
+  /// không ghi. Đang có luồng toàn màn khác thì trả `unavailable` với mã
+  /// `fullscreen_flow_active`.
   Future<AdRewardResult> showRewardAds(
     BuildContext context,
     String key, {
@@ -641,9 +645,14 @@ final class AdScenarioController extends ChangeNotifier {
       FullscreenAdCooldownConfig(
         interstitialInterval: gaps.interGap,
         // inter_gap_ignore: đứng ngoài mọi khoảng cách, bất kể ad type
-        // (bước inter, native thay inter, hay App Open).
+        // (bước inter, native thay inter, App Open, hay reward: reward trong
+        // danh sách này xem xong không ghi mốc Interstitial).
         ignoredInterstitialPlacementKeys: {
-          for (final key in gaps.interGapIgnore) '$key.inter',
+          for (final key in gaps.interGapIgnore) ...[
+            '$key.inter',
+            '$key.reward',
+            '$key.reward_inter',
+          ],
         },
         ignoredAppOpenPlacementKeys: {
           for (final key in gaps.interGapIgnore) '$key.app_open',
