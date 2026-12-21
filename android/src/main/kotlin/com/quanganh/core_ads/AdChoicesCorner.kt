@@ -76,6 +76,8 @@ internal object AdChoicesCorner {
      * Expanded) giữ padding dưới, media co lại.
      */
     fun reserve(card: View, fixedHeight: Boolean) {
+        // TemplateScaler thu nhỏ mẫu thì padding trên vẫn giữ tối thiểu TOP_DP.
+        card.setTag(R.id.core_ads_choices_top, true)
         val top = NativeAdDesign.dp(card.context, TOP_DP)
         val extra = top - card.paddingTop
         if (extra <= 0) return

@@ -1,9 +1,17 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
+
+import 'template_scale.dart';
 
 /// Các native factory và quy tắc tính chiều cao mặc định trong Flutter.
 ///
 /// Big, Collap dạng mở rộng và Card trên iOS lấy tỷ lệ chiều cao màn hình.
 /// Các loại `Full*` dùng toàn bộ vùng hiển thị do màn hình chứa ad quyết định.
+///
+/// Số đo của mẫu là cỡ ở ô rộng 360; mẫu vẽ ở Kotlin / Swift co giãn theo
+/// chiều rộng ô ([TemplateScale]). Truyền `slotWidth` thì chiều cao cố định
+/// (Tiny, Small, Card) và phần cố định quanh media nhân theo cùng tỉ lệ.
 enum NativeAdType {
   tiny1('Tiny1', 80),
   tiny2('Tiny2', 74),
@@ -76,19 +84,40 @@ enum NativeAdType {
   /// Chiều cao cố định riêng trên iOS cho các layout Small.
   final double? iosHeight;
 
-  /// Chiều cao cố định trên iPad khi layout có kích thước khác iPhone.
+  /// Chiều cao cố định trên iPad khi không biết chiều rộng ô (gọi
+  /// [resolveHeight] không có `slotWidth`). Biết chiều rộng ô thì mẫu iPad
+  /// là mẫu iPhone nhân theo [TemplateScale] (tối đa 1,5), như tablet Android.
   final double? iosPadHeight;
 
   /// Tỷ lệ riêng trên iOS; nếu không khai báo sẽ dùng chiều cao Android.
   final double? iosScreenHeightFraction;
 
   /// Chiều cao mặc định theo chiều cao màn hình; Full trả về `null`.
+  ///
+  /// [slotWidth]: chiều rộng ô sẽ chứa native. Có thì chiều cao cố định
+  /// (Tiny, Small, Card) nhân theo [TemplateScale.of] của ô (ô hẹp thấp đi,
+  /// tablet cao lên) cho khít mẫu đã co giãn; chiều cao theo tỷ lệ màn hình
+  /// giữ nguyên.
   double? resolveHeight(
     double screenHeight, {
     TargetPlatform? platform,
     double? screenWidth,
+    double? slotWidth,
   }) {
-    if ((platform ?? defaultTargetPlatform) == TargetPlatform.iOS) {
+    final ios = (platform ?? defaultTargetPlatform) == TargetPlatform.iOS;
+    if (slotWidth != null) {
+      final fixed = ios ? iosHeight ?? height : height;
+      if (fixed != null) {
+        final scale = TemplateScale.of(
+          slotWidth,
+          screenShortestSide: screenWidth == null
+              ? double.infinity
+              : math.min(screenWidth, screenHeight),
+        );
+        return (fixed * scale).ceilToDouble();
+      }
+    }
+    if (ios) {
       if (screenWidth != null && screenWidth >= 600 && iosPadHeight != null) {
         return iosPadHeight;
       }
@@ -106,15 +135,41 @@ enum NativeAdType {
   /// Media nhỏ nhất AdMob chấp nhận (logical pixel).
   static const double minMediaHeight = 120;
 
-  /// Chiều cao nhỏ nhất của layout có media co giãn (Big, LanguageStart,
-  /// Collap mở rộng): phần cố định + [minMediaHeight]. Ô thấp hơn số này thì
-  /// media bị bóp dưới 120. Null với layout không có media co giãn.
-  double? minHeight({TargetPlatform? platform}) {
-    final fixed = (platform ?? defaultTargetPlatform) == TargetPlatform.iOS
-        ? _iosFixedHeight
-        : _androidFixedHeight;
-    return fixed == null ? null : fixed + minMediaHeight;
+  /// Media nhỏ nhất khi mẫu đã thu hết mức ([TemplateScale.minScale]) mà vẫn
+  /// không vừa ô, như `LAST_RESORT_MEDIA_DP` của base Android.
+  static const double lastResortMediaHeight = 40;
+
+  /// Chiều cao nhỏ nhất để layout có media co giãn (Big, LanguageStart,
+  /// Collap mở rộng) giữ media 120: phần cố định nhân [scale] (tỉ lệ của ô,
+  /// [TemplateScale.of]) + [minMediaHeight]. Null với layout không có media
+  /// co giãn.
+  double? minHeight({TargetPlatform? platform, double scale = 1}) {
+    final fixed = _fixedHeight(platform);
+    return fixed == null ? null : fixed * scale + minMediaHeight;
   }
+
+  /// Chiều cao nhỏ nhất mẫu có media co giãn còn vừa: phần cố định thu tới
+  /// [TemplateScale.minScale] (cộng chỗ chừa góc AdChoices không co) + media
+  /// [lastResortMediaHeight]. Ô thấp hơn số này thì đáy ad bị cắt. Null với
+  /// layout không có media co giãn.
+  double? fitMinHeight({TargetPlatform? platform}) {
+    final fixed = _fixedHeight(platform);
+    return fixed == null
+        ? null
+        : (fixed * TemplateScale.minScale +
+                  _unscaledReserve +
+                  lastResortMediaHeight)
+              .ceilToDouble();
+  }
+
+  /// Phần không thu theo tỉ lệ khi mẫu nhỏ hết mức: lề trên tối thiểu 16 của
+  /// thẻ chừa góc AdChoices, chữ tối thiểu, làm tròn.
+  static const double _unscaledReserve = 8;
+
+  double? _fixedHeight(TargetPlatform? platform) =>
+      (platform ?? defaultTargetPlatform) == TargetPlatform.iOS
+      ? _iosFixedHeight
+      : _androidFixedHeight;
 
   /// Tổng phần không co (lề thẻ 13 × 2, tiêu đề, hàng thông tin, CTA, khoảng
   /// cách 8) quanh media co giãn, theo `NativeAdLayouts.kt`. Sửa layout native

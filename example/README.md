@@ -93,8 +93,14 @@ shows the interstitial placement key.
 which placements are enabled by the selected JSON. Tap a layout to inspect it
 on a separate screen with a Google test native ad. Full1–Full5 open through
 `AdsFullScreenNative`; the other layouts keep their designed heights inside a
-full-screen preview route. Card2 is omitted because its native factory is not
-registered yet.
+full-screen preview route. The chips at the top pick the slot width (full,
+320, 280, 240) to check how a layout scales with its slot. Card2 is omitted
+because its native factory is not registered yet.
+
+**Native fit** puts a Big1 native under two buttons in a `Flexible` slot. The
+chips at the top pick the free space (360 down to 120) to check how the layout
+shrinks: media first, then the whole layout, and the bottom is clipped only
+below the fit floor shown on screen.
 
 The screen flow covers `CoreAdSlot`, `showFullscreenAds`, native page selection,
 collapse, `step`, native refresh, full-screen native wait time, app open,

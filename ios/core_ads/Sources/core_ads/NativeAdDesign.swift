@@ -103,7 +103,7 @@ enum NativeAdDesign {
   }
 
   static func badgeLabel() -> UILabel {
-    let label = InsetLabel(insets: UIEdgeInsets(top: 2, left: 4, bottom: 2, right: 4))
+    let label = NativeAdInsetLabel(insets: UIEdgeInsets(top: 2, left: 4, bottom: 2, right: 4))
     label.font = font(10, medium: true)
     label.text = "Ad"
     label.textColor = background
@@ -154,8 +154,11 @@ private extension UIColor {
   }
 }
 
-private final class InsetLabel: UILabel {
-  private let insets: UIEdgeInsets
+/// Nhãn có lề trong (nhãn "Ad"); `TemplateScaler` nhân [insets] theo tỉ lệ.
+final class NativeAdInsetLabel: UILabel {
+  var insets: UIEdgeInsets {
+    didSet { invalidateIntrinsicContentSize() }
+  }
 
   init(insets: UIEdgeInsets) {
     self.insets = insets
@@ -217,12 +220,11 @@ final class NativeAdElements {
   }
 
   func media() -> MediaView {
-    let view = MediaView()
+    let view = NativeAdMediaView()
     view.mediaContent = ad.mediaContent
     // Match Android FIT_CENTER so the full ad image stays visible in every slot.
     view.contentMode = .scaleAspectFit
     view.isOpaque = false
-    view.layer.cornerRadius = NativeAdDesign.mediaRadius
     view.clipsToBounds = true
     mediaView = view
     return view
@@ -414,5 +416,40 @@ final class NativeAdCtaButton: UIButton {
     gradientLayer.startPoint = CGPoint(x: 0.5 - dx * half / width, y: 0.5 - dy * half / height)
     gradientLayer.endPoint = CGPoint(x: 0.5 + dx * half / width, y: 0.5 + dy * half / height)
     CATransaction.commit()
+  }
+}
+
+/// MediaView bo góc đúng phần ảnh / video đang hiện. Media vừa khung
+/// (`scaleAspectFit`) nên ảnh thường nhỏ hơn khung: bo góc khung thì góc ảnh
+/// vẫn vuông. Bán kính `NativeAdDesign.mediaRadius` (8), giữ nguyên dù mẫu co
+/// giãn theo ô (`TemplateScaler` chỉ nhân `layer.cornerRadius`).
+final class NativeAdMediaView: MediaView {
+  private let corners = CAShapeLayer()
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let size = bounds.size
+    guard size.width > 0, size.height > 0 else { return }
+    // Phần ảnh hiện trong khung: theo tỉ lệ của media, căn giữa.
+    let ratio = mediaContent?.aspectRatio ?? 0
+    var shown = CGRect(origin: .zero, size: size)
+    if ratio > 0 {
+      if size.width / size.height > ratio {
+        shown.size.width = size.height * ratio
+      } else {
+        shown.size.height = size.width / ratio
+      }
+      shown.origin = CGPoint(
+        x: (size.width - shown.width) / 2, y: (size.height - shown.height) / 2
+      )
+    }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    corners.frame = CGRect(origin: .zero, size: size)
+    corners.path = UIBezierPath(
+      roundedRect: shown, cornerRadius: NativeAdDesign.mediaRadius
+    ).cgPath
+    CATransaction.commit()
+    layer.mask = corners
   }
 }

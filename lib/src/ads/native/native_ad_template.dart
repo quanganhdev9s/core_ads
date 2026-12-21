@@ -1,6 +1,10 @@
+import 'dart:math' as math;
+import 'dart:ui' show Size;
+
 import 'package:flutter/foundation.dart';
 
 import 'native_ad_type.dart';
+import 'template_scale.dart';
 
 /// The layout shape shared by native factories and their loading placeholders.
 enum NativeAdSkeletonKind {
@@ -42,22 +46,76 @@ final class NativeAdTemplate {
       _type == null ? NativeAdType.small1.height : _type.height;
 
   /// Resolves the default height against the current screen height.
+  ///
+  /// [slotWidth]: chiều rộng ô; có thì chiều cao cố định nhân theo
+  /// [TemplateScale] (xem [NativeAdType.resolveHeight]). Factory riêng của
+  /// app không co giãn.
   double? heightForScreen(
     double screenHeight, {
     TargetPlatform? platform,
     double? screenWidth,
+    double? slotWidth,
   }) => _type == null
       ? NativeAdType.small1.height
       : _type.resolveHeight(
           screenHeight,
           platform: platform,
           screenWidth: screenWidth,
+          slotWidth: slotWidth,
         );
 
-  /// Chiều cao nhỏ nhất để media không xuống dưới 120; null nếu layout
-  /// không có media co giãn. Xem [NativeAdType.minHeight].
-  double? minHeight({TargetPlatform? platform}) =>
-      _type?.minHeight(platform: platform);
+  /// Chiều cao nhỏ nhất để media không xuống dưới 120 ở tỉ lệ [scale]; null
+  /// nếu layout không có media co giãn. Xem [NativeAdType.minHeight].
+  double? minHeight({TargetPlatform? platform, double scale = 1}) =>
+      _type?.minHeight(platform: platform, scale: scale);
+
+  /// Chiều cao nhỏ nhất mẫu có media co giãn còn vừa (mẫu thu nhỏ hết mức,
+  /// media 40); null nếu layout không có media co giãn. Xem
+  /// [NativeAdType.fitMinHeight].
+  double? fitMinHeight({TargetPlatform? platform}) =>
+      _type?.fitMinHeight(platform: platform);
+
+  /// Chiều cao ô native rộng [slotWidth] trên màn [screen].
+  ///
+  /// Lấy [preferred] (chiều cao app đặt) hoặc chiều cao của template (đã nhân
+  /// theo [TemplateScale] của ô), rồi với layout có media co giãn (Big,
+  /// LanguageStart, Collap mở rộng):
+  /// - không thấp hơn phần cố định + media 120 ([minHeight]);
+  /// - không cao hơn [maxHeight] (chỗ trống): mẫu Kotlin / Swift co media
+  ///   tới 120, rồi thu nhỏ cả mẫu tới 70%, rồi co media tiếp tới 40;
+  /// - không thấp hơn [fitMinHeight] dù [maxHeight] nhỏ hơn: ô giữ mức này và
+  ///   app cắt phần tràn.
+  ///
+  /// Layout khác (Tiny, Small, Card) giữ chiều cao của template. Full trả về
+  /// null.
+  double? slotHeight({
+    required Size screen,
+    required double slotWidth,
+    double? preferred,
+    double maxHeight = double.infinity,
+    TargetPlatform? platform,
+  }) {
+    final height =
+        preferred ??
+        heightForScreen(
+          screen.height,
+          platform: platform,
+          screenWidth: screen.width,
+          slotWidth: slotWidth,
+        );
+    if (height == null) return null;
+    final scale = TemplateScale.of(
+      slotWidth,
+      screenShortestSide: screen.shortestSide,
+    );
+    final comfortable = minHeight(platform: platform, scale: scale);
+    final floor = fitMinHeight(platform: platform);
+    if (comfortable == null || floor == null) return height;
+    return math.max(
+      math.min(math.max(height, comfortable.ceilToDouble()), maxHeight),
+      floor,
+    );
+  }
 
   final NativeAdSkeletonKind skeletonKind;
   final bool dark;

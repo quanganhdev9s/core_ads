@@ -285,6 +285,7 @@ class _AdWelcomeBackScreenState extends State<AdWelcomeBackScreen> {
                   if (_native case final native?)
                     _bottomNative(
                       native,
+                      width: constraints.maxWidth,
                       maxHeight:
                           constraints.maxHeight *
                           AdWelcomeBackScreen.nativeMaxShare,
@@ -434,12 +435,23 @@ class _AdWelcomeBackScreenState extends State<AdWelcomeBackScreen> {
     );
   }
 
-  Widget _bottomNative(AdScenarioStep native, {required double maxHeight}) {
+  /// Native chân màn: chiều cao theo template, nhân theo chiều rộng ô như
+  /// `CoreAdSlot` (mẫu có media co giãn thu nhỏ cho vừa [maxHeight]), không
+  /// quá [maxHeight].
+  Widget _bottomNative(
+    AdScenarioStep native, {
+    required double width,
+    required double maxHeight,
+  }) {
     final screen = MediaQuery.sizeOf(context);
     final height =
         NativeAdTemplate.forFactory(
           native.placement.nativeFactoryId,
-        ).heightForScreen(screen.height, screenWidth: screen.width) ??
+        ).slotHeight(
+          screen: screen,
+          slotWidth: width.isFinite ? width : screen.width,
+          maxHeight: maxHeight,
+        ) ??
         360;
     return SizedBox(
       width: double.infinity,

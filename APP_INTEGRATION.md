@@ -622,9 +622,19 @@ liệu cấu hình. Ví dụ v111:
   adaptive rộng bằng ô (dp làm tròn xuống, tối thiểu 320), cao khoảng 50–90 dp
   tuỳ máy, như `BannerAds.kt` của base; khung chờ cao 60 dp như shimmer của
   base. Muốn cỡ cố định thì truyền `bannerConfig`.
+- Mẫu native co giãn theo ô như `TemplateScale` của base Android: số đo của
+  mẫu (lề, chữ, icon, nút CTA, media, cả `cta_height_dp` / `media_height_dp`
+  của style) là cỡ ở ô rộng 360. Ô rộng / hẹp hơn thì cả mẫu to / nhỏ theo
+  (0.7–1.5 lần, không quá tỉ lệ cạnh ngắn màn: máy ngang giữ cỡ máy dọc, máy
+  tính bảng to hơn); Tiny / Small / Card / dải thu gọn cao theo cùng tỉ lệ. Mẫu
+  Full nhỏ theo cả chiều cao màn. Khung chờ (shimmer) nhân cùng tỉ lệ.
 - Native ở chân màn, bên trên có nút (Tiếp tục, Đóng…): bọc slot trong
   `Flexible` để native Big / Collap co lại vừa chỗ trống, không đẩy nút ra
-  ngoài màn. Media không xuống dưới 120; chỗ trống ít hơn thì đáy ad bị cắt.
+  ngoài màn. Thiếu chỗ thì media co tới 120, rồi cả mẫu thu nhỏ tới 70%, rồi
+  media co tiếp tới 40. Chỉ khi chỗ trống ít hơn cả mức đó
+  (`NativeAdTemplate.fitMinHeight`) thì đáy ad mới bị cắt.
+- Collap mở rộng cao tối đa 75% màn, native Language / Get Start tối đa 40%
+  màn: mẫu tự thu nhỏ cho vừa.
 - Biểu tượng AdChoices ("i") nằm góc trên trái mọi mẫu native, như base
   Android; góc trên phải để cho nút X / Next / thu gọn. Mẫu có phần tử đầu thẻ
   không phải media thì lề trên tối thiểu 16 dp (mẫu cao cố định lấy bớt lề
@@ -823,8 +833,8 @@ Màn Welcome Back mặc định (thiết kế WaveZ, sáng / tối theo
   sao + mô tả, nút cài đặt rộng hết ở dưới). Muốn native hợp nền tối thì khai
   template riêng có màu tối trong `templates` cho `native_welcome_back`.
 - Chiều cao ô native lấy theo template gốc (`Big1`: 36% màn Android, 42% iOS,
-  tối đa 60%): style trong `templates` đặt cứng `media_height_dp` /
-  `cta_height_dp` có thể vượt chiều cao đó và bị cắt mất phần dưới.
+  tối đa 60%). Style trong `templates` đặt `media_height_dp` / `cta_height_dp`
+  cao hơn chỗ đó thì mẫu tự thu nhỏ cho vừa ô (media co trước), không bị cắt.
 
 Ad chưa tải sẵn lúc quay lại app với `aoa` (hoặc lúc bấm Continue ở màn của
 app) thì base phủ màn `loading` và chờ tối đa `readyTimeout` (mặc định 5 giây).

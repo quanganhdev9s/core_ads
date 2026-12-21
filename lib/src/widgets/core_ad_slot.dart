@@ -49,16 +49,23 @@ enum AdSlotStatus {
 /// The app places this widget only where an ad belongs. The package chooses
 /// the format and returns an empty widget when that placement is disabled.
 ///
-/// Chiều cao native: lấy [nativeHeight] hoặc chiều cao của template, rồi
+/// Mẫu native co giãn theo chiều rộng ô như `TemplateScaler` của base
+/// Android: số đo của mẫu là cỡ ở ô rộng 360, ô hẹp thì cả mẫu nhỏ đi, tablet
+/// to lên (tối đa 1,5 lần), máy ngang giữ cỡ như máy dọc. Chiều cao native:
+/// lấy [nativeHeight] hoặc chiều cao của template (Tiny, Small, Card nhân theo
+/// cùng tỉ lệ), rồi với layout có media co giãn (Big, LanguageStart, Collap
+/// mở rộng):
 /// - không cao hơn chỗ trống khi ô bị giới hạn chiều cao, vd
 ///   `Column(children: [nội dung, nút, Flexible(child: CoreAdSlot(...))])`,
-///   để native không đẩy nút ra ngoài màn; phần bị bớt nằm ở media;
-/// - không thấp hơn phần cố định + media 120 (layout có media co giãn). Chỗ
-///   trống nhỏ hơn mức này thì native giữ mức này và phần đáy bị cắt, như
-///   `AdFitFrame` của base Android.
+///   để native không đẩy nút ra ngoài màn: media co tới 120, rồi cả mẫu thu
+///   nhỏ tới 70%, rồi media co tiếp tới 40, như `AdFitFrame` của base;
+/// - Collap mở rộng không cao quá 75% màn;
+/// - không thấp hơn phần cố định + media 120 khi còn chỗ.
 ///
+/// Chỗ trống nhỏ hơn cả mức mẫu thu nhỏ hết cỡ
+/// (`NativeAdTemplate.fitMinHeight`) thì native giữ mức đó, phần đáy bị cắt.
 /// Đặt trong `Column` không bọc `Flexible` (hoặc trong danh sách cuộn) thì ô
-/// không bị giới hạn và giữ chiều cao của template như trước.
+/// không bị giới hạn và giữ chiều cao của template.
 class CoreAdSlot extends StatefulWidget {
   const CoreAdSlot({
     required this.controller,
@@ -242,13 +249,24 @@ class _CoreAdSlotState extends State<CoreAdSlot> with WidgetsBindingObserver {
     final screenSize = MediaQuery.sizeOf(context);
     return _withSafeArea(
       LayoutBuilder(
-        builder: (context, constraints) =>
-            _inlineAd(plan, screenSize, constraints.maxHeight),
+        builder: (context, constraints) => _inlineAd(
+          plan,
+          screenSize,
+          constraints.maxWidth.isFinite
+              ? constraints.maxWidth
+              : screenSize.width,
+          constraints.maxHeight,
+        ),
       ),
     );
   }
 
-  Widget _inlineAd(AdScenarioPlan plan, Size screenSize, double maxHeight) {
+  Widget _inlineAd(
+    AdScenarioPlan plan,
+    Size screenSize,
+    double slotWidth,
+    double maxHeight,
+  ) {
     final nativeStep = switch (plan.inlineMode) {
       AdInlineMode.native || AdInlineMode.collapsibleNative => plan.native,
       null when plan.steps.single.placement.type == AdType.native =>
@@ -257,7 +275,13 @@ class _CoreAdSlotState extends State<CoreAdSlot> with WidgetsBindingObserver {
     };
     final nativeHeight = nativeStep == null
         ? null
-        : _nativeHeight(nativeStep, screenSize, maxHeight);
+        : _nativeHeight(
+            nativeStep,
+            screenSize,
+            slotWidth,
+            maxHeight,
+            collapsible: plan.inlineMode == AdInlineMode.collapsibleNative,
+          );
     final Widget ad = switch (plan.inlineMode) {
       AdInlineMode.banner => AdsBanner(
         placement: plan.banner!.placement,
@@ -306,7 +330,8 @@ class _CoreAdSlotState extends State<CoreAdSlot> with WidgetsBindingObserver {
       null => _singleFormatAd(plan.steps.single, nativeHeight),
     };
     if (nativeHeight == null || nativeHeight <= maxHeight) return ad;
-    // Chỗ trống nhỏ hơn mức tối thiểu: giữ native ở mức đó, cắt phần đáy.
+    // Chỗ trống nhỏ hơn cả mức mẫu thu nhỏ hết cỡ: giữ native ở mức đó, cắt
+    // phần đáy.
     // Ô vẫn chỉ cao bằng chỗ trống (thu gọn thì thấp hơn); phần tràn bị cắt.
     return UnconstrainedBox(
       constrainedAxis: Axis.horizontal,
@@ -407,24 +432,30 @@ class _CoreAdSlotState extends State<CoreAdSlot> with WidgetsBindingObserver {
     }
   }
 
-  /// Chiều cao native: ưu tiên [CoreAdSlot.nativeHeight] rồi chiều cao
-  /// template. Layout có media co giãn thì không cao hơn [maxHeight] (chỗ
-  /// trống) và không thấp hơn mức tối thiểu; mức tối thiểu thắng khi hai giới
-  /// hạn chồng nhau. Layout khác (Small, Tiny, Card, factory riêng) có nội
-  /// dung cố định nên giữ nguyên chiều cao.
-  double _nativeHeight(AdScenarioStep step, Size screenSize, double maxHeight) {
+  /// Chiều cao native, xem [CoreAdSlot] và `NativeAdTemplate.slotHeight`.
+  /// [collapsible]: Collap mở rộng không cao quá
+  /// [AdsCollapsibleNative.maxScreenShare] màn.
+  double _nativeHeight(
+    AdScenarioStep step,
+    Size screenSize,
+    double slotWidth,
+    double maxHeight, {
+    required bool collapsible,
+  }) {
     final template = NativeAdTemplate.forFactory(
       step.placement.nativeFactoryId,
     );
-    final preferred =
-        widget.nativeHeight ??
-        template.heightForScreen(
-          screenSize.height,
-          screenWidth: screenSize.width,
+    return template.slotHeight(
+          screen: screenSize,
+          slotWidth: slotWidth,
+          preferred: widget.nativeHeight,
+          maxHeight: collapsible
+              ? math.min(
+                  maxHeight,
+                  screenSize.height * AdsCollapsibleNative.maxScreenShare,
+                )
+              : maxHeight,
         ) ??
         360;
-    final floor = template.minHeight();
-    if (floor == null) return preferred;
-    return math.max(math.min(preferred, maxHeight), floor);
   }
 }

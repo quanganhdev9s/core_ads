@@ -1,7 +1,7 @@
 # core_ads 1.0.1: những gì được cập nhật
 
 Theo base Android 1.0.2 và một số yêu cầu thêm. Mục 1–14 cùng số với bản kế
-hoạch (code và tài liệu có chỗ trỏ tới "mục N"); mục 6 chưa làm. Mục 14
+hoạch (code và tài liệu có chỗ trỏ tới "mục N"). Mục 14
 gộp cả mục 15 của bản kế hoạch nên các mục sau lùi một số. Cách dùng chi tiết ở
 `README.md` và `APP_INTEGRATION.md`.
 
@@ -47,6 +47,15 @@ gộp cả mục 15 của bản kế hoạch nên các mục sau lùi một số
     `CoreAds.hasInterstitialAd`.
 - **4. `google_mobile_ads` 9.3.0** (iOS SDK 13.13): banner adaptive giữ bản
   thường như base; `CoreAdSlot` của banner mặc định là adaptive.
+- **6. Mẫu native co giãn theo ô** (Android, iOS), như `TemplateScale` /
+  `TemplateScaler` của base: cả mẫu nhân theo chiều rộng ô / 360 (0.7–1.5,
+  không quá tỉ lệ cạnh ngắn màn), Tiny / Small / Card cao theo cùng tỉ lệ, Full
+  nhỏ theo cả chiều cao màn. Thiếu chỗ thì media co tới 120, rồi mẫu thu nhỏ
+  tới 70%, rồi media tới 40; chỉ dưới `NativeAdTemplate.fitMinHeight` mới cắt
+  đáy. Media không cao hơn khung, ảnh co vừa bên trong. Collap mở rộng tối đa
+  75% màn, Language / Get Start tối đa 40%, shimmer nhân cùng tỉ lệ. iPad dùng
+  tỉ lệ thay cho cỡ iPad riêng. Ngoài `CoreAdSlot`: truyền `slotWidth` cho
+  `heightForScreen` hoặc dùng `NativeAdTemplate.slotHeight`.
 - **7. Onboarding:** `CoreAdSlot(onStatusChanged:)` báo trạng thái ô; example
   làm lại nút Next theo Android.
 - **8. Splash chờ cấu hình:** chỉ sửa tài liệu.

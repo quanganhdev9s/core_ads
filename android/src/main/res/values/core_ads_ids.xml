@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tag của TemplateScaler: cách mẫu chiếm ô, tỉ lệ đang áp, kích thước gốc của từng view. -->
+    <item name="core_ads_scale" type="id" />
+    <item name="core_ads_spacing" type="id" />
+    <item name="core_ads_scale_fit" type="id" />
+    <item name="core_ads_scale_origin" type="id" />
+    <item name="core_ads_scale_checked" type="id" />
+    <item name="core_ads_scale_listener" type="id" />
+    <!-- Thẻ chừa góc AdChoices (AdChoicesCorner.reserve). -->
+    <item name="core_ads_choices_top" type="id" />
+    <!-- Phần padding trên đã hạ về phía padding dưới (0..1) vì góc AdChoices còn trống. -->
+    <item name="core_ads_choices_free" type="id" />
+</resources>

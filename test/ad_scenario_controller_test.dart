@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:core_ads/core_ads.dart';
 import 'package:core_ads/src/ads/native/full_screen_native_backdrop.dart';
+import 'package:core_ads/src/ads/native/template_scale.dart';
 import 'package:core_ads/src/core/network/ads_network.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -414,15 +415,19 @@ void main() {
     final screenHeight = MediaQuery.sizeOf(
       tester.element(find.byType(AdsCollapsibleNative)),
     ).height;
-    // Màn thử cao 600: 40% = 240 thấp hơn mức tối thiểu (phần cố định + media
-    // 120) nên slot nâng lên mức đó.
+    // Màn thử 800×600 (cạnh ngắn 600: mẫu nhân 1,5): 40% = 240 thấp hơn
+    // phần cố định đã nhân + media 120 nên slot nâng lên mức đó, vẫn dưới
+    // trần 75% màn của Collap mở rộng.
+    final scale = TemplateScale.of(800, screenShortestSide: screenHeight);
+    expect(scale, TemplateScale.maxScale);
     expect(
       collapse.nativeHeight,
       math.max(
         NativeAdType.collap2Expanded.resolveHeight(screenHeight)!,
-        NativeAdType.collap2Expanded.minHeight()!,
+        NativeAdType.collap2Expanded.minHeight(scale: scale)!.ceilToDouble(),
       ),
     );
+    expect(collapse.nativeHeight, lessThanOrEqualTo(screenHeight * 0.75));
     expect(collapse.collapsedNativeHeight, isNull);
     expect(collapse.collapseClickCounts, {24, 26});
     expect(collapse.collapsedNativePlacement, isNull);
@@ -443,9 +448,10 @@ void main() {
         ),
       ),
     );
+    // Dải thu gọn cũng nhân theo tỉ lệ của ô.
     expect(
       tester.getSize(find.byType(AdsCollapsibleNative)).height,
-      NativeAdType.collap2Collapsed.height,
+      (NativeAdType.collap2Collapsed.height! * scale).ceilToDouble(),
     );
     await tester.pumpWidget(const SizedBox.shrink());
     ads.dispose();

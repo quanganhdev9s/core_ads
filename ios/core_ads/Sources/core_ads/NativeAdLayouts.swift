@@ -16,13 +16,13 @@ enum NativeAdTemplate: String, CaseIterable {
   case card1 = "Card1"
 }
 
-/// Composes one set of SDK asset views into an iPhone or iPad native layout.
+/// Composes one set of SDK asset views into a native layout. Số đo là cỡ ở ô
+/// rộng 360; iPad và ô hẹp do `TemplateScaler` nhân theo chiều rộng ô (thay
+/// cho cỡ iPad riêng trước đây).
 final class NativeAdLayouts {
-  private let isPad: Bool
-
-  init(isPad: Bool = UIDevice.current.userInterfaceIdiom == .pad) {
-    self.isPad = isPad
-  }
+  /// Media co giãn không co dưới mức này trước khi thu nhỏ cả mẫu: cỡ tối
+  /// thiểu AdMob đòi cho video.
+  static let minMediaHeight: CGFloat = 120
 
   func build(
     _ template: NativeAdTemplate, ad: NativeAd, placementKey: String? = nil,
@@ -111,6 +111,13 @@ final class NativeAdLayouts {
         content, in: root, fixedHeight: template.rawValue.hasPrefix("Small")
       )
     }
+    // Cuối cùng: cả mẫu (kể cả cỡ của style) co giãn theo ô. Mỗi lần dựng là
+    // cây view mới ở tỉ lệ 1.
+    (root as? CoreAdsNativeAdView)?.scaler = TemplateScaler(
+      fit: TemplateFit(template),
+      reservedContent: spot == .cornerReserve ? content : nil
+    )
+    root.setNeedsLayout()
   }
 
   private func column(in root: NativeAdView) -> UIStackView {
@@ -141,7 +148,7 @@ final class NativeAdLayouts {
     if !circle {
       // Dải Tiny1 (cả dải thu gọn của Collap): ô AdChoices cạnh nút CTA, sát
       // mép trên như base Android.
-      let slot = UIView()
+      let slot = AdChoicesSlot()
       slot.translatesAutoresizingMaskIntoConstraints = false
       let adChoices = elements.adChoices()
       slot.addSubview(adChoices)
@@ -179,16 +186,16 @@ final class NativeAdLayouts {
       details.addArrangedSubview(UIView())
       details.addArrangedSubview(elements.button())
       row.addArrangedSubview(details)
-      let imageSize: CGFloat = isPad ? 140 : 120
+      let imageSize: CGFloat = 120
       let image = media(elements, height: imageSize)
       image.widthAnchor.constraint(equalToConstant: imageSize).isActive = true
       row.addArrangedSubview(image)
-      NativeAdDesign.height(row, isPad ? 140 : 120)
+      NativeAdDesign.height(row, imageSize)
       stack.addArrangedSubview(row)
     case 3:
       let row = NativeAdDesign.stack(.horizontal, spacing: NativeAdDesign.gap)
       row.alignment = .top
-      let imageSize: CGFloat = isPad ? 140 : 120
+      let imageSize: CGFloat = 120
       let image = media(elements, height: imageSize)
       image.widthAnchor.constraint(equalToConstant: imageSize).isActive = true
       row.addArrangedSubview(image)
@@ -361,11 +368,16 @@ final class NativeAdLayouts {
       ])
     } else {
       let mediaHeight: CGFloat = variant == 1 ? 412 : 232
+      // Media cao 412 / 232 căn giữa vùng media nhưng không cao hơn vùng đó
+      // (máy ngang, màn thấp): không tràn ra ngoài NativeAdView.
+      let preferred = adMedia.heightAnchor.constraint(equalToConstant: mediaHeight)
+      preferred.priority = .defaultHigh
       NSLayoutConstraint.activate([
         adMedia.leadingAnchor.constraint(equalTo: mediaArea.leadingAnchor),
         adMedia.trailingAnchor.constraint(equalTo: mediaArea.trailingAnchor),
         adMedia.centerYAnchor.constraint(equalTo: mediaArea.centerYAnchor),
-        adMedia.heightAnchor.constraint(equalToConstant: mediaHeight),
+        adMedia.heightAnchor.constraint(lessThanOrEqualTo: mediaArea.heightAnchor),
+        preferred,
       ])
     }
     if variant != 2 {

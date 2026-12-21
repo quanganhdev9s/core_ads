@@ -3,11 +3,15 @@ import 'package:shimmer/shimmer.dart';
 
 import 'native_ad_style.dart';
 import 'native_ad_template.dart';
+import 'template_scale.dart';
 
 /// A loading layout shaped like the selected native factory.
 ///
 /// [style]: màu nền và viền thẻ (`card_bg`, `card_stroke`) của style native,
 /// để khung chờ cùng màu với thẻ sẽ hiện; nền tối thì khối chờ cũng tối.
+///
+/// Khung chờ co giãn theo chiều rộng ô cùng tỉ lệ với mẫu native
+/// ([TemplateScale]), nên ad về không làm khối nút, icon, lề nhảy cỡ.
 class NativeAdShimmer extends StatelessWidget {
   const NativeAdShimmer({
     required this.factoryId,
@@ -23,7 +27,37 @@ class NativeAdShimmer extends StatelessWidget {
   final NativeAdStyle? style;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final screen = MediaQuery.maybeSizeOf(context);
+      final slotWidth = width.isFinite
+          ? width
+          : constraints.maxWidth.isFinite
+          ? constraints.maxWidth
+          : screen?.width ?? TemplateScale.refWidth;
+      final full =
+          NativeAdTemplate.forFactory(factoryId).skeletonKind ==
+          NativeAdSkeletonKind.full;
+      final scale = TemplateScale.of(
+        slotWidth,
+        screenShortestSide: screen?.shortestSide ?? double.infinity,
+        height: full ? height : null,
+        full: full,
+      );
+      // Dựng ở cỡ thiết kế (chia tỉ lệ) rồi phóng đều cả khối về đúng ô.
+      return SizedBox(
+        width: width.isFinite ? width : slotWidth,
+        height: height,
+        child: FittedBox(
+          fit: BoxFit.fill,
+          alignment: Alignment.topLeft,
+          child: _skeleton(slotWidth / scale, height / scale),
+        ),
+      );
+    },
+  );
+
+  Widget _skeleton(double width, double height) {
     final template = NativeAdTemplate.forFactory(factoryId);
     final card = style?.color(NativeAdStyleKeys.cardBackground);
     final dark = card == null

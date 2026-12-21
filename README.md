@@ -979,20 +979,45 @@ The slot takes its default native height from the selected factory. Pass
 `nativeHeight` or `collapsedNativeHeight` only when the screen needs an
 override.
 
-Layouts with flexible media (`Big*`, `LanguageStart*`, expanded `Collap*`)
-fit the free space, like `AdFitFrame` in the Android base:
+Native layouts scale with their slot, like `TemplateScale` in the Android base.
+Every size in a layout (padding, text, icon, CTA, media, and style values such
+as `cta_height_dp`) is the size in a 360-wide slot:
 
-- When the slot has a bounded height, the native shrinks to fit it and only the
-  media gets smaller. For example, a native at the bottom of a screen with
-  buttons above it:
-  `Column(children: [content, buttons, Flexible(child: CoreAdSlot(...))])`.
-- The native never goes below its fixed parts plus 120 of media, the AdMob
-  minimum (`NativeAdTemplate.minHeight`), even when `nativeHeight` asks for
-  less. If the free space is smaller, the slot keeps that height and the bottom
-  of the ad is clipped.
+- A wider or narrower slot scales the whole layout by `slotWidth / 360`,
+  between 0.7 and 1.5. The ratio never goes beyond the screen's short side, so
+  a phone in landscape keeps its portrait size and a tablet gets bigger.
+  Fixed-height layouts (Tiny, Small, Card, the collapsed strip) get a slot
+  height scaled by the same ratio. Text never goes below 9.
+- Full layouts also scale by the screen height (640 is the reference), so the
+  CTA stays inside the ad in landscape.
+- Layouts with flexible media (`Big*`, `LanguageStart*`, expanded `Collap*`)
+  fit the free space, like `AdFitFrame` in the Android base. When the slot has
+  a bounded height, for example a native at the bottom of a screen with buttons
+  above it
+  (`Column(children: [content, buttons, Flexible(child: CoreAdSlot(...))])`):
+  1. the media shrinks down to 120, the AdMob minimum
+     (`NativeAdTemplate.minHeight`);
+  2. then the whole layout shrinks down to 70%;
+  3. then the media shrinks again, down to 40.
+
+  Only when the free space is smaller than that
+  (`NativeAdTemplate.fitMinHeight`) does the slot keep that height and clip the
+  bottom of the ad.
+- An expanded collapsible native is never taller than 75% of the screen
+  (`AdsCollapsibleNative.maxScreenShare`), and a language/start native never
+  taller than 40% (`AdsLanguageStartNative.maxScreenShare`). The layout shrinks
+  to fit.
 - In a plain `Column` or a scroll view the slot is not bounded and keeps the
-  template height. Small, Tiny and Card layouts have fixed content and always
-  keep their height.
+  template height.
+- The media keeps its aspect ratio inside its box and is never taller than the
+  box.
+- The loading shimmer scales by the same ratio, so the shimmer and the ad line
+  up.
+
+Outside `CoreAdSlot`, pass the slot width to
+`NativeAdTemplate.heightForScreen(..., slotWidth: width)` or use
+`NativeAdTemplate.slotHeight(screen: ..., slotWidth: ...)`, so a fixed-height
+layout gets the scaled height.
 
 The slot uses a `LayoutBuilder`, so do not place it inside `IntrinsicHeight`.
 
@@ -1256,8 +1281,10 @@ widths, the iPhone/iPad heights are:
 factory is not registered yet.
 On iOS, the legacy `Big6`–`Big9` and `Collap3Expanded` IDs inherit the height
 of the layouts they map to (`Big2`–`Big5` and `Collap2Expanded`).
-Pass `screenWidth` to `heightForScreen` when calculating an iPad height outside
-`CoreAdSlot`; the slot supplies it from `MediaQuery` automatically.
+Outside `CoreAdSlot`, pass `slotWidth` to `heightForScreen` (the slot supplies
+it automatically): an iPad slot then scales the layout by its width instead of
+using the iPad heights above. Without `slotWidth`, `screenWidth` still selects
+the iPad heights.
 
 The iOS registry also accepts the Android-only IDs so a shared placement can
 resolve on both platforms. `Big6`–`Big9` map to

@@ -132,8 +132,13 @@ class AdsCollapsibleNative extends StatefulWidget {
   /// Expanded widget width.
   final double width;
 
-  /// Expanded native ad height.
+  /// Expanded native ad height; không cao quá [maxScreenShare] chiều cao màn.
   final double nativeHeight;
+
+  /// Native mở rộng cao tối đa chừng này chiều cao màn, như
+  /// `NativeCollapseAd.LARGE_MAX_SHARE` của base Android: máy ngang không bị
+  /// native che gần hết màn (mẫu tự thu nhỏ cho vừa).
+  static const maxScreenShare = 0.75;
 
   /// Chu kỳ tải lại native, tính từ lúc native hiện; tới hạn thì tải native
   /// mới và mở rộng lại, kể cả khi đang thu gọn.
@@ -248,6 +253,10 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative>
           key: _closeButtonKey,
           onPressed: _collapse,
           dimension: 40,
+          // iOS Collap1: nút X cùng cỡ nút thu gọn của Collap2.
+          circleDimension: _isIosCollap1
+              ? NativeAdCollapseButton.circleDimension
+              : 28,
           child: widget.closeButton,
         )
       : NativeAdCollapseButton(
@@ -273,12 +282,18 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative>
         );
   }
 
-  double _collapsedHeight(BuildContext context) {
+  /// Chiều cao dải thu gọn; dải nhân theo chiều rộng ô [slotWidth] như mẫu
+  /// native (xem `NativeAdType.resolveHeight`).
+  double _collapsedHeight(BuildContext context, double slotWidth) {
     if (widget.collapsedNativeHeight case final height?) return height;
     final size = MediaQuery.maybeSizeOf(context);
     return NativeAdTemplate.forFactory(
           _collapsedNativePlacement.nativeFactoryId,
-        ).heightForScreen(size?.height ?? 0, screenWidth: size?.width) ??
+        ).heightForScreen(
+          size?.height ?? 0,
+          screenWidth: size?.width,
+          slotWidth: slotWidth.isFinite ? slotWidth : size?.width,
+        ) ??
         60;
   }
 
@@ -390,27 +405,45 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative>
   }
 
   @override
-  Widget build(BuildContext context) {
-    final collapsedHeight = _collapsedHeight(context);
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => _build(
+      _expandedHeight(context),
+      _collapsedHeight(
+        context,
+        widget.width.isFinite ? widget.width : constraints.maxWidth,
+      ),
+    ),
+  );
+
+  /// [AdsCollapsibleNative.nativeHeight], không quá
+  /// [AdsCollapsibleNative.maxScreenShare] chiều cao màn.
+  double _expandedHeight(BuildContext context) {
+    final screen = MediaQuery.maybeSizeOf(context)?.height ?? 0;
+    if (screen <= 0) return widget.nativeHeight;
+    final cap = (screen * AdsCollapsibleNative.maxScreenShare).floorToDouble();
+    return widget.nativeHeight < cap ? widget.nativeHeight : cap;
+  }
+
+  Widget _build(double expandedHeight, double collapsedHeight) {
     return SizedBox(
       width: widget.width,
       height: _hideFailedNative
           ? 0
           : _expanded
-          ? widget.nativeHeight
+          ? expandedHeight
           : widget.bannerPlacement != null
           ? widget.bannerConfig.resolvedHeight
           : collapsedHeight,
       child: _reuseExpandedPlacement
-          ? _buildSharedNative(collapsedHeight)
+          ? _buildSharedNative(expandedHeight, collapsedHeight)
           : _expanded
-          ? _buildExpanded()
+          ? _buildExpanded(expandedHeight)
           : _buildCollapsed(collapsedHeight),
     );
   }
 
-  Widget _buildSharedNative(double collapsedHeight) {
-    final height = _expanded ? widget.nativeHeight : collapsedHeight;
+  Widget _buildSharedNative(double expandedHeight, double collapsedHeight) {
+    final height = _expanded ? expandedHeight : collapsedHeight;
     final content = Container(
       color: _expanded ? null : widget.bannerBackgroundColor,
       alignment: widget.collapsedAlignment,
@@ -466,7 +499,7 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative>
     );
   }
 
-  Widget _buildExpanded() {
+  Widget _buildExpanded(double nativeHeight) {
     return Listener(
       onPointerDown: _trackIgnoredPointerDown,
       onPointerUp: _trackIgnoredPointerUp,
@@ -482,12 +515,12 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative>
                       NativeAdShimmer(
                         factoryId: widget.nativePlacement.nativeFactoryId,
                         width: widget.width,
-                        height: widget.nativeHeight,
+                        height: nativeHeight,
                       ),
             error: widget.nativeError,
             errorBuilder: widget.nativeErrorBuilder,
             width: widget.width,
-            height: widget.nativeHeight,
+            height: nativeHeight,
             refreshRate: widget.nativeRefreshRate,
             showRetryButton: widget.showRetryButton,
             onLoading: _onExpandedLoading,

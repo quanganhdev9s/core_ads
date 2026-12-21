@@ -102,6 +102,9 @@ enum AdChoicesCorner {
 ///   bo như base Android, phần nằm ngoài thẻ vẫn bị cắt như trước;
 /// - viền vẽ ở lớp dưới cùng, nên biểu tượng nằm trên viền như Android.
 final class CoreAdsNativeAdView: NativeAdView {
+  /// Co giãn mẫu theo ô (`NativeAdLayouts.render` gán mỗi lần dựng mẫu).
+  var scaler: TemplateScaler?
+
   /// Ô AdChoices đặt ở góc thẻ (`AdChoicesCorner.addToCorner`); nil khi mẫu
   /// không có ô ở góc (Tiny1: ô nằm cạnh nút CTA). Gán ở mỗi lần dựng mẫu,
   /// sau `NativeAdDesign.card`: viền lấy lại từ `layer.border` của lần dựng này.
@@ -118,7 +121,12 @@ final class CoreAdsNativeAdView: NativeAdView {
   private var outlineColor: CGColor?
 
   override func layoutSubviews() {
+    // Nhân cỡ mẫu theo ô trước lượt dựng: lượt dựng đầu đã đúng cỡ.
+    scaler?.update(self)
     super.layoutSubviews()
+    if scaler?.balanceChoicesTop(self) == true {
+      setNeedsLayout()
+    }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }

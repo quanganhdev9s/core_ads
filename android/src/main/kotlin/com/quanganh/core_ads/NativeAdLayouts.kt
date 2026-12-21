@@ -22,6 +22,15 @@ internal enum class NativeAdTemplate(val factoryId: String) {
     Collap2Expanded("Collap2Expanded"), Collap2Collapsed("Collap2Collapsed"),
     Collap3Expanded("Collap3Expanded"), Collap3Collapsed("Collap3Collapsed"),
     Card1("Card1"),
+    ;
+
+    /** Cách mẫu chiếm ô Flutter (xem [TemplateFit]). */
+    val fit: TemplateFit
+        get() = when {
+            name.startsWith("Full") -> TemplateFit.FULL
+            name.startsWith("Big") || name.startsWith("LanguageStart") || name.endsWith("Expanded") -> TemplateFit.FILL
+            else -> TemplateFit.FIXED
+        }
 }
 
 /** Composes the same ad assets into the Android Figma variants. */
@@ -75,12 +84,13 @@ internal class NativeAdLayouts(private val context: Context) {
             NativeAdTemplate.Collap3Expanded -> collapsible(elements, 3)
             NativeAdTemplate.Card1 -> card(elements)
         }
-        val fillsSlot = template.name.startsWith("Full") ||
-            template.name.startsWith("Big") ||
-            template.name.endsWith("Expanded")
+        val fit = template.fit
+        // Thẻ luôn kín ô: mẫu cao cố định mà ô cao hơn nội dung (ô do app đặt, hoặc mẫu vừa nhỏ thêm cho vừa ô) thì
+        // nội dung nằm giữa, viền thẻ vẫn trùng ô.
+        if (fit == TemplateFit.FIXED) content.gravity = Gravity.CENTER_VERTICAL
         root.addView(content, ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            if (fillsSlot) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
         ))
         // AdChoices ở góc trên trái (xem AdChoicesCorner); dải Tiny1 đã có ô riêng cạnh CTA (tiny()). Ô phải gán cho
         // NativeAdView trước khi gắn ad (bind).
@@ -89,11 +99,17 @@ internal class NativeAdLayouts(private val context: Context) {
         elements.bind(root)
         style?.apply(context, root, template)
         // Sau style: card_padding_dp đã vào padding của thẻ, chừa góc không bị style ghi đè.
-        if (spot == AdChoicesSpot.CORNER_RESERVE) AdChoicesCorner.reserve(content, fixedHeight = !fillsSlot)
+        if (spot == AdChoicesSpot.CORNER_RESERVE) {
+            AdChoicesCorner.reserve(content, fixedHeight = fit == TemplateFit.FIXED)
+        }
+        // Cuối cùng: cả mẫu (kể cả cỡ của style) co giãn theo ô.
+        TemplateScaler.attach(root, fit)
     }
 
-    private fun media(elements: NativeAdElements): View =
-        RatioMedia(context).apply {
+    /** Media trong [AdMediaFrame]: 16:9 theo chiều rộng, hoặc cao [fixedHeight] dp. */
+    private fun media(elements: NativeAdElements, fixedHeight: Int = 0): AdMediaFrame =
+        AdMediaFrame(context).apply {
+            if (fixedHeight > 0) this.fixedHeight = dp(fixedHeight)
             addView(elements.media(), FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -316,28 +332,25 @@ internal class NativeAdLayouts(private val context: Context) {
             fullScreen = true,
         ).apply {
             val mediaArea = FrameLayout(context)
-            val media = elements.media()
+            // Media cao 412 / 232dp căn giữa vùng media, nhưng không cao hơn vùng đó (máy ngang, màn thấp): không tràn
+            // ra ngoài NativeAdView (xem AdMediaFrame).
+            val media = media(elements, fixedHeight = when (variant) {
+                1, 5 -> 412
+                2 -> 0
+                else -> 232
+            })
             if (variant == 2 || variant == 4) {
                 // FIT_CENTER leaves unused space inside MediaView around the ad image.
                 // Keep that space the same color as the dark full-screen panel.
-                media.background = NativeAdDesign.background(
+                media.getChildAt(0).background = NativeAdDesign.background(
                     context, NativeAdDesign.darkBackground, NativeAdDesign.mediaRadius,
                 )
             }
-            when (variant) {
-                1, 5 -> mediaArea.addView(media, FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    dp(412), Gravity.CENTER,
-                ))
-                2 -> mediaArea.addView(media, FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                ))
-                else -> mediaArea.addView(media, FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    dp(232), Gravity.CENTER,
-                ))
-            }
+            mediaArea.addView(media, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                if (variant == 2) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER,
+            ))
             if (variant in 2..4) mediaArea.addView(
                 NativeAdDesign.badge(context), FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -366,7 +379,7 @@ internal class NativeAdLayouts(private val context: Context) {
 
     private fun card(elements: NativeAdElements) =
         NativeAdDesign.card(context).apply {
-            addView(elements.media(), match(dp(NativeAdDesign.cardMediaHeight)))
+            addView(media(elements), match(dp(NativeAdDesign.cardMediaHeight)))
             addView(gap())
             addView(titleAndButton(elements), match(dp(NativeAdDesign.buttonHeight)))
         }
@@ -405,20 +418,5 @@ private class CtaWidthRow(context: Context) : LinearLayout(context) {
             constrainedCta?.maxWidth = MeasureSpec.getSize(widthMeasureSpec) / 3
         }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-    }
-}
-
-private class RatioMedia(context: Context) : FrameLayout(context) {
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY) {
-            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-            return
-        }
-        val width = MeasureSpec.getSize(widthMeasureSpec)
-        val height = kotlin.math.ceil(width * 9.0 / 16.0).toInt()
-        super.onMeasure(
-            widthMeasureSpec,
-            MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
-        )
     }
 }

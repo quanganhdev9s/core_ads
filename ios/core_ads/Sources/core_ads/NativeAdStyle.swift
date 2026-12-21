@@ -190,7 +190,9 @@ final class NativeAdStyle {
       for constraint in media.constraints where constraint.secondItem == nil &&
         constraint.firstAttribute == .height {
         constraint.constant = height
-        constraint.priority = .required
+        // Dưới required: ô thiếu chỗ (mẫu đã thu nhỏ hết mức) thì media co thay
+        // vì đẩy nút ra ngoài ô; ô thừa chỗ thì media giãn thay vì vỡ ràng buộc.
+        constraint.priority = .defaultHigh
       }
       if let parent = media.superview, let previousHeight {
         for constraint in parent.constraints where

@@ -4,7 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../../core/l10n/ad_strings.dart';
 
-/// Nút đóng native ad. [dimension] là vùng chạm, biểu tượng tròn rộng 28 px.
+/// Nút đóng native ad. [dimension] là vùng chạm, biểu tượng tròn rộng
+/// [circleDimension] px (mặc định 28).
 ///
 /// [textButton]: nút chữ (native toàn màn giữa các trang Onboarding, theo
 /// `settings.onboarding_full_close_button`), chữ là [label]; null = chữ "Next"
@@ -16,6 +17,7 @@ class NativeAdCloseButton extends StatelessWidget {
     this.textButton = false,
     this.label,
     this.dimension = 48,
+    this.circleDimension = 28,
     super.key,
   });
 
@@ -24,6 +26,9 @@ class NativeAdCloseButton extends StatelessWidget {
   final bool textButton;
   final AdTextBuilder? label;
   final double dimension;
+
+  /// Đường kính nền tròn của biểu tượng X (không dùng cho nút chữ).
+  final double circleDimension;
 
   @override
   Widget build(BuildContext context) {
@@ -73,14 +78,18 @@ class NativeAdCloseButton extends StatelessWidget {
                         ),
                       ),
                     )
-                  : const DecoratedBox(
-                      decoration: BoxDecoration(
+                  : DecoratedBox(
+                      decoration: const BoxDecoration(
                         color: Color(0x66000000),
                         shape: BoxShape.circle,
                       ),
                       child: SizedBox.square(
-                        dimension: 28,
-                        child: Icon(Icons.close, size: 16, color: Colors.white),
+                        dimension: circleDimension,
+                        child: const Icon(
+                          Icons.close,
+                          size: 16,
+                          color: Colors.white,
+                        ),
                       ),
                     )),
         ),

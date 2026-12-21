@@ -5,8 +5,9 @@ import '../../ads/demo_ad_keys.dart';
 import '../../ads/demo_ads_controller.dart';
 
 /// Thử native Big ở chân màn, bên trên có nút: slot bọc trong `Flexible` nên
-/// native co theo chỗ trống, media không dưới 120; chỗ trống ít hơn mức tối
-/// thiểu thì đáy ad bị cắt. Chọn chỗ trống ở thanh trên.
+/// native co theo chỗ trống: media co tới 120, rồi cả mẫu thu nhỏ tới 70%,
+/// rồi media co tiếp tới 40. Chỗ trống ít hơn cả mức đó thì đáy ad bị cắt.
+/// Chọn chỗ trống ở thanh trên.
 class NativeFitScreen extends StatefulWidget {
   const NativeFitScreen({required this.ads, super.key});
 
@@ -20,7 +21,7 @@ class _NativeFitScreenState extends State<NativeFitScreen> {
   static const _buttonsHeight = 64.0;
 
   /// Chỗ trống dành cho ad; null là không bọc `Flexible` (chiều cao template).
-  static const _choices = <double?>[null, 360, 280, 200, 120];
+  static const _choices = <double?>[null, 360, 280, 200, 160, 120];
 
   double? _free = 280;
 
@@ -28,6 +29,7 @@ class _NativeFitScreenState extends State<NativeFitScreen> {
   Widget build(BuildContext context) {
     // native_get_start dùng Big1.
     final floor = NativeAdType.big1.minHeight()!;
+    final fitFloor = NativeAdType.big1.fitMinHeight()!;
     final slot = CoreAdSlot(
       controller: widget.ads.ads,
       placementKey: DemoAdKeys.nativeGetStart,
@@ -89,8 +91,8 @@ class _NativeFitScreenState extends State<NativeFitScreen> {
                               : free == null
                               ? 'Slot không bọc Flexible: giữ chiều cao template.'
                               : 'Chỗ trống cho ad: ${free.round()} · '
-                                    'Big1 tối thiểu ${floor.round()} '
-                                    '(phần cố định + media 120)',
+                                    'Big1 giữ media 120 từ ${floor.round()}, '
+                                    'thu nhỏ hết cỡ ở ${fitFloor.round()}',
                           textAlign: TextAlign.center,
                         ),
                       ),

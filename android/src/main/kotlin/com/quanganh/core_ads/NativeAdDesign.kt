@@ -1,14 +1,12 @@
 package com.quanganh.core_ads
 
 import android.content.Context
-import android.graphics.Outline
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
-import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -68,11 +66,7 @@ internal object NativeAdDesign {
             if (stroke != null) setStroke(dp(context, borderWidth), stroke)
         }
 
-    private fun roundedOutline(context: Context, radius: Int) = object : ViewOutlineProvider() {
-        override fun getOutline(view: View, outline: Outline) {
-            outline.setRoundRect(0, 0, view.width, view.height, dp(context, radius).toFloat())
-        }
-    }
+    private fun roundedOutline(context: Context, radius: Int) = RoundedOutline(dp(context, radius).toFloat())
 
     fun card(
         context: Context,
