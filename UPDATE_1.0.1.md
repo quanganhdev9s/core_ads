@@ -30,6 +30,8 @@ dùng quyết).
 | 12 | Hạn chờ mặc định 5 giây cho luồng toàn màn | (có từ trước) | - | xong |
 | 13 | iOS tự kiểm internet (Wi-Fi không ra internet) | (không có) | - | xong |
 | 14 | `refresh_ms` chỉ tải lại khi màn đang hiện | (có từ trước) | - | xong |
+| 15 | Màn ad toàn màn nằm trên cùng (phần bung ra của banner collapsible, Navigator lồng); Back thì đóng phần bung ra | (không có) | - | xong (gộp vào mục 16) |
+| 16 | Phần bung ra của banner collapsible nằm trên dialog / màn app tự mở | (không có) | - | xong (huỷ banner + hit test) |
 | 17 | Android chỉ chạy Next-Gen SDK 1.7.0 | 6 | - | xong |
 | 18 | Biểu tượng AdChoices ở góc trên trái (Android, iOS) | 4 | - | xong |
 
@@ -783,6 +785,713 @@ Ghi nhận thêm (không sửa ở mục này):
 
 ---
 
+## 15. Màn ad toàn màn nằm trên phần bung ra của banner collapsible
+
+Trạng thái: **xong** (gộp vào mục 16, 18/12/2026)
+
+> **Cập nhật 18/12/2026:** cách ẩn ở native mô tả bên dưới đã gỡ (lý do ở
+> mục 16). Nay màn ad toàn màn của package mở lên thì route của banner bị đè,
+> `AdsBanner` huỷ banner collapsible, đóng màn thì tải banner mới (mục 16).
+> Phần còn lại của mục này là lịch sử.
+
+Yêu cầu: màn ad toàn màn của package (native toàn màn, Welcome Back) phải nằm
+trên cùng như inter / App Open / reward của AdMob. Tìm thấy ở mục 14: trên
+Android, phần bung ra của banner AdMob collapsible là một `PopupWindow` (cửa sổ
+con `APPLICATION_PANEL`) nằm trên cửa sổ của `MainActivity`; mọi route Flutter
+vẽ trong cửa sổ `MainActivity` nên popup đè lên Welcome Back (che native và nút
+Continue) và native toàn màn (che media, tiêu đề, phần lớn nút INSTALL). Inter /
+App Open / reward là `AdActivity` riêng nên che được popup. Base Android không
+bị vì Welcome Back và native toàn màn là Activity riêng (`WelcomeBackActivity`,
+`NativeBreakActivity`).
+
+Cách đã thử rồi bỏ: gỡ `AdWidget` của banner collapsible khi route của nó bị
+che. Trên emulator `AdView` rời cây view nhưng popup vẫn còn: SDK không tự đóng
+popup khi `AdView` rời cửa sổ.
+
+- [x] Android `AdPopupWindows.kt`: ẩn các cửa sổ con của cửa sổ Activity chạy
+      Flutter có view của SDK Google Mobile Ads (view gốc `INVISIBLE`: không vẽ,
+      không nhận chạm, banner giữ trạng thái bung / thu gọn), hiện lại khi được
+      gọi. Trong lúc ẩn quét lại mỗi 300 ms để ẩn cả popup bung ra sau. Không
+      đụng popup của Activity khác (so token cửa sổ cha). Android 10+ dùng
+      `WindowInspector`; 7–9 đọc `WindowManagerGlobal.mViews` (reflection, lỗi
+      thì không ẩn gì).
+- [x] `CoreAdsPlugin`: channel `core_ads/fullscreen_layer` (`hideAdPopups` /
+      `showAdPopups`), `ActivityAware` để biết Activity chạy Flutter.
+- [x] Dart `lib/src/ads/fullscreen_ad_layer.dart`: `FullscreenAdLayer` đếm số
+      màn ad toàn màn đang mở; màn đầu tiên mở thì ẩn, màn cuối cùng đóng thì
+      hiện. iOS không gọi gì. Bọc trang của `_FullscreenLoadingRoute`,
+      `_NativeBreakRoute` và route Welcome Back (cả màn riêng của app qua
+      `welcomeBack:`).
+- [x] Test: `test/fullscreen_ad_layer_test.dart` (4 test: ẩn / hiện, mở chồng
+      chỉ ẩn 1 lần, iOS không gọi, thiếu phía nền tảng không lỗi); thêm kiểm
+      tra vào 3 test của `test/ad_scenario_controller_test.dart` (native toàn
+      màn `native_as_inter`, Welcome Back mặc định, màn loading khi quay lại
+      app). Tạm bỏ lệnh ẩn thì 5 test trượt (2 test iOS / thiếu nền tảng vẫn
+      qua, đúng như mong đợi).
+- [x] Back rời màn có banner collapsible đang bung: phần bung ra từng nổi
+      trên màn trước (emulator, màn Collapsible cases), vì `AdsBanner` mặc định
+      giữ banner trong cache khi rời màn và SDK chỉ đóng phần bung ra khi banner
+      bị huỷ (refresh thì popup cũ mất, popup mới thay vào). Sửa: banner
+      collapsible (`config.collapsible`) luôn xoá khỏi cache khi widget cuối
+      cùng dùng placement rời đi (`ads_banner.dart`, `_clearsOnDispose`), như
+      base Android huỷ `AdView` khi đóng Activity. Quay lại màn thì tải banner
+      mới.
+- [x] Test: `test/ad_widgets_test.dart`, nhóm `banner collapsible rời màn` (3
+      test: pop thì xoá, màn dưới còn dùng placement thì chờ, banner thường
+      vẫn giữ). Tạm bỏ điều kiện collapsible thì 2 test đầu trượt.
+- [x] Navigator lồng (tab có Navigator riêng, `ShellRoute`): màn loading và
+      native toàn màn mở bằng `Navigator.of(context)` (navigator gần nhất), nên
+      gọi `showFullscreenAds` từ màn trong tab thì chỉ phủ vùng của tab, thanh
+      tab và banner ở khung ngoài vẫn hiện (đọc code). Sửa: mở trên Navigator
+      gốc (`rootNavigator: true`), như Activity của base luôn phủ hết. Welcome
+      Back vẫn mở trên `navigatorKey` app truyền vào. Test:
+      `test/ad_scenario_controller_test.dart`, nhóm `Navigator lồng nhau` (2
+      test: native toàn màn, màn loading phủ thanh của khung ngoài, đóng thì
+      khung và màn trong tab còn nguyên). Đổi lại navigator gần nhất thì cả 2
+      trượt. Example chỉ có 1 Navigator nên trên máy không đổi gì, không chạy
+      lại.
+- [x] Tài liệu: `README.md` (Inline ads, cache của `AdsBanner`,
+      `showFullscreenAds`), `APP_INTEGRATION.md` (Thu gọn, mục 6), `ADS_SHOW.md`
+      (Man Ad Toan Man Nam Tren Cung), `ADS_LOAD_AND_CACHE.md` (Banner; sửa luôn dòng cũ ghi sai mặc
+      định `clearOnDispose: true` của `AdsBanner` / `AdsNative`, code là
+      `false`).
+
+**Chạy trên máy** (emulator Android API 37, example bản debug, bộ cấu hình
+full, `banner_test_collapsible` đang bung): app vào nền 25 giây rồi mở lại,
+Welcome Back mở, popup ẩn (`mViewVisibility=0x4`, log `hid 1 ad popup
+window(s)`). Bấm Continue (nằm trong vùng popup cũ) mở inter, không bấm nhầm
+banner. Lúc inter (`AdActivity`) đè lên và lúc native toàn màn hiện, popup vẫn
+ẩn. Đóng native toàn màn: popup hiện lại (banner tới hạn refresh lúc bị che nên
+tải mới và bung lại, theo mục 14). Back khi banner đang bung: phần bung ra mất
+cùng màn (không còn `PopupWindow`); mở lại màn thì tải banner mới, Back lần nữa
+cũng mất. Chưa thử: Android 7–9 (đường reflection), popup bung ra sau khi màn
+toàn màn đã mở (đường quét lại), màn loading trên máy (có test), iOS.
+
+Ghi nhận thêm (chưa sửa):
+
+- Màn / dialog app tự mở đè lên màn có banner collapsible đang bung: phần bung
+  ra vẫn nằm trên (base Android: Activity mới và dialog che được). Đã chụp
+  (17/12/2026, example có thêm 2 dòng demo "Mở dialog của app", "Mở màn khác
+  của app" ở `anchored_banner_screen.dart`):
+  - Android (emulator API 37): dialog bị che gần hết (cả nút Đóng, phải bấm
+    ra ngoài hoặc Back để đóng); màn khác bị che nửa dưới.
+  - iOS (simulator iPhone 17 Pro): dialog cũng bị che. Màn che kín thì không:
+    Welcome Back (vào nền rồi mở lại) và màn khác của app đều sạch, quay lại
+    màn banner thì banner đã tự thu gọn (SDK iOS thu gọn khi banner rời màn
+    hình). Vì vậy `FullscreenAdLayer` không làm gì trên iOS là đủ. Native toàn
+    màn và màn loading cũng là route che kín như Welcome Back, chưa chạy riêng
+    trên iOS.
+- Banner app đặt ngoài Navigator gốc (vd `MaterialApp.builder`) luôn hiện cạnh
+  màn ad toàn màn; package không che được, tài liệu dặn app không đặt ở đó.
+
+
+## 16. Phần bung ra của banner collapsible nằm trên dialog / màn app tự mở
+
+Trạng thái: **xong** (huỷ banner + hit test, 18/12/2026; hướng 1 đã gỡ; bước
+ẩn Android gỡ 18/12, khôi phục để đo lại rồi gỡ lại 21/12/2026)
+
+> **Cập nhật 18/12/2026: bỏ hướng 1 (ẩn ở native), làm lại theo hướng huỷ
+> banner + hit test.** Hướng 1 phải tự tìm view của SDK (Android: cửa sổ con
+> có class `com.google.android.gms.ads…`; iOS: view `GAD…` gắn thẳng vào
+> `UIWindow`). Google không công bố cấu trúc này nên có thể âm thầm mất tác
+> dụng khi nâng SDK. Đã gỡ `AdPopupWindows.kt`, `AdPopupViews.swift`, channel
+> `core_ads/fullscreen_layer` và `core_ads/ad_popups`, `FullscreenAdLayer`,
+> `BannerPopupCover` cùng test của chúng. Bản sao code cũ: thư mục
+> `native_popup_hide_backup_2026-12-18` trong thư mục ghi chú chung của các
+> phiên. Các phần "hướng 1" bên dưới là lịch sử.
+
+**Hiện tượng** (đã chụp ở mục 15): banner collapsible đang bung, app mở dialog,
+bottom sheet hay màn khác đè lên thì phần bung ra vẫn nằm trên.
+
+- Android: phần bung ra là `PopupWindow` (cửa sổ con của cửa sổ Activity). Mọi
+  route Flutter vẽ trong cửa sổ Activity, nên popup luôn ở trên. Base Android
+  không gặp vì dialog là cửa sổ riêng nằm trên Activity, màn mới là Activity
+  mới, cả hai đều che popup.
+- iOS (đã in cây view bằng lldb): SDK gắn phần bung ra (`GADUnclickableView`,
+  bên trong là `GADWebAdView`) thẳng vào `UIWindow`, cạnh view chứa
+  `FlutterView`. Màn che kín thì Flutter đưa banner ra khỏi màn hình và SDK tự
+  thu gọn, gỡ view đó; dialog / sheet là route trong suốt nên phần bung ra vẫn
+  nằm trên.
+- Rủi ro: popup nằm trên dialog nhận cả chạm dành cho dialog (đã thấy nút Đóng
+  bị che), dễ thành click nhầm vào quảng cáo, trái chính sách AdMob.
+
+### Hướng đang dùng: huỷ banner + hit test (18/12/2026)
+
+Chỉ dùng API công khai của Flutter và plugin. SDK chỉ đóng phần bung ra khi
+banner bị huỷ (hoặc user thu gọn), nên bị UI Flutter che thì huỷ, hết che thì
+tải banner mới.
+
+**Đã làm:**
+
+- `lib/src/ads/banner/banner_cover_check.dart` (mới):
+  - `BannerCoverProbe`: bọc ô banner, `RenderProxyBoxWithHitTestBehavior`
+    translucent. Luôn có trong kết quả hit test khi không có gì phía trên chặn,
+    kể cả lúc ô chỉ là khoảng trống không nhận chạm. Trả về cho cha đúng kết
+    quả của con nên chạm vẫn đi như cũ.
+  - `readBannerCovered`: hit test 3 điểm (1/4, 1/2, 3/4 bề rộng, giữa chiều
+    cao) bằng `WidgetsBinding.hitTestInView`. Điểm bị che khi thứ trúng trên
+    cùng không thuộc banner và không phải cha của banner; bị che khi cả 3 điểm
+    trong màn bị che. Trả null (chưa đọc được) khi đang vuốt back hoặc chưa
+    layout; ô rỗng hay nằm hẳn ngoài màn thì không bị che.
+- `AdsBanner` (chỉ khi `config.collapsible`):
+  - Route bị đè (`isAdRouteCovered`) trong `didChangeDependencies`: bỏ
+    `AdWidget` ngay frame đó. Sau mỗi frame kiểm lại route (bắt lúc route của
+    ô bắt đầu pop) rồi hit test; hit test đổi trạng thái sau 2 lần đọc liên
+    tiếp giống nhau (lần đầu khác thì `scheduleFrame` để có lần thứ 2).
+  - Bị che: giữ khoảng trống đúng kích thước ad, sau frame gọi `CoreAds.clear`
+    nếu đã gắn ad, trừ khi còn `AdsBanner` khác cùng placement đang không bị
+    che (ad chuyển sang đó).
+  - Đang bị che thì hoãn lệnh tải lại (do xoá cache báo về, refresh tới hạn,
+    có mạng lại); hết che tải 1 lần. Ad tải xong lúc bị che thì hết che gắn
+    luôn, không tải lại.
+  - Mỗi lần tải xong chỉ gắn ad sau khi hit test xác nhận không bị che: app ở
+    nền không có frame nên ad chờ tới khi app mở lại.
+  - `dispose`: đã huỷ lúc bắt đầu pop mà chưa ai tải lại (`getStatus` là
+    `idle`) thì không xoá lần nữa.
+- `ad_host_showing.dart`: sửa chú thích `isAdRouteCovered`.
+- Example (`anchored_banner_screen.dart`): thêm ô "Mở màn có banner trong
+  Navigator lồng" (dialog / sheet / màn mở ở Navigator gốc), ô "Native toàn
+  màn", ô "Welcome Back".
+- Tài liệu: `README.md`, `APP_INTEGRATION.md` (mục `banner_collapsible`,
+  checklist), `ADS_SHOW.md` (mục "Man Ad Toan Man Nam Tren Cung" viết lại, mục
+  mới "Banner Collapsible Bi UI Flutter De Len"), `ADS_LOAD_AND_CACHE.md`.
+
+**Test** (`test/ad_widgets_test.dart`, nhóm "banner collapsible bị UI khác đè
+lên", 11 test; ad giả có kích thước 320×50):
+
+- dialog cùng Navigator: bỏ `AdWidget` ngay frame mở, huỷ ad, chưa tải lại
+  lúc còn che, đóng thì tải banner mới;
+- dialog và bottom sheet ở Navigator gốc che banner trong Navigator lồng: hit
+  test bắt được (frame đầu chưa đổi);
+- banner thường: không bị huỷ;
+- lớp phủ `IgnorePointer` phủ kín, nút chỉ đè 1 góc: không tính; lớp phủ nhận
+  chạm phủ kín: tính;
+- banner trong `Stack` trên vùng nhận chạm: vẫn gắn ad, chạm vẫn đi xuống
+  dưới;
+- ad tải xong lúc đang bị che: không gắn, không huỷ; hết che gắn, không tải
+  lại;
+- dialog ở Navigator gốc mở đúng frame ad tải xong: không gắn nên không phải
+  huỷ;
+- màn mới dùng chung placement: ad chuyển sang, không huỷ;
+- pop màn có banner: huỷ ngay lúc bắt đầu pop;
+- refresh tới hạn lúc bị che: hết che tải lại đúng 1 lần.
+
+Test có sẵn "pop màn thì xoá banner…" đỏ khi chưa có bước "không xoá lần nữa"
+(xoá 2 lần), xanh sau khi thêm.
+
+Kiểm ngược, rồi trả lại code và test pass lại:
+
+| Bỏ khỏi code | Test đỏ |
+|---|---|
+| hit test (luôn trả không che) | 4 |
+| lớp đo translucent | 1 |
+| kiểm route trong `didChangeDependencies` | 1 |
+| kiểm placement dùng chung | 2 |
+| chờ xác nhận trước khi gắn | 1 |
+| hoãn tải lại lúc bị che | 4 |
+
+Toàn bộ: `flutter test` pass, analyze package + example sạch, `dart format`
+không đổi file nào (số liệu lần chạy cuối ở báo cáo).
+
+**Đã thử trên máy** (emulator-5554 Android, simulator iPhone 17 Pro iOS; màn
+"Collapsible cases" → "AdMob collapsible · bottom", banner đang bung):
+
+- Cả 2 nền tảng, mỗi case dialog / UI che hiện sạch, đóng lại thì banner tải
+  mới và bung lại (đếm `banner loaded` trong log):
+  - dialog, bottom sheet, màn khác của app (Back về);
+  - native toàn màn;
+  - Welcome Back → inter → native toàn màn: chỉ tải lại 1 lần sau khi đóng
+    hết;
+  - màn lồng: dialog, bottom sheet ở Navigator gốc (hit test);
+  - mở màn lồng (cùng placement): ad chuyển sang, không tải; đóng màn lồng ad
+    chuyển về, không tải.
+- Android: màn khác có banner collapsible (đầu màn): chỉ thấy phần bung ra của
+  màn trên; Back thì màn dưới tải banner mới. Back khỏi màn banner: sạch.
+- iOS: huỷ banner thì phần bung ra biến mất ngay.
+- **Android: SDK đóng phần bung ra ~1 giây sau khi huỷ.** Log tạm (đã gỡ):
+  biết bị che 21.338, gọi huỷ 21.345, popup gỡ 22.355; Back và dialog đều
+  vậy. Thử huỷ ad trước rồi frame sau mới gỡ `AdWidget`: không nhanh hơn, đã
+  trả lại.
+
+**Giới hạn** (đã ghi trong tài liệu):
+
+- Android: phần bung ra còn hiện một chút sau khi UI che mở, tới lúc SDK gỡ:
+  Next-Gen 1.7.0 gỡ ngay sau khi huỷ, khoảng 0,1–0,5 giây sau khi dialog /
+  màn bắt đầu mở (emulator Android 17 và Android 9); SDK cũ là ~1 giây. Package
+  không tự ẩn popup (bước ẩn dưới đã gỡ).
+- Không tính: UI không nhận chạm (toast `IgnorePointer`), UI chỉ đè một phần
+  dải banner, ô nằm ngoài Navigator mở route (ô ở khung `ShellRoute` mà sheet
+  mở trên Navigator lồng).
+- Tính nhầm (tốn 1 request): `SnackBar` đè lên dải banner, trang bọc
+  `IgnorePointer`, màn loading của package trước inter.
+- Mỗi lần bị che tốn 1 request banner mới, banner mới bung lại.
+
+**Chưa kiểm:**
+
+- máy thật; Android 7–8 (Android 9 mới thử trên emulator);
+- ad tải xong lúc app ở nền trên máy (test widget không tắt được frame);
+- vuốt Back trên iOS rồi thả lại giữa chừng;
+- xoay màn khi đang bị che; `SnackBar` / `IgnorePointer` trên máy;
+- ảnh hưởng tới show rate / chính sách refresh của AdMob khi tải lại nhiều.
+
+### Thêm: Android ẩn ngay phần bung ra trước khi huỷ (18/12/2026, đã gỡ 21/12/2026)
+
+> **Đã gỡ.** Gỡ 18/12 sau khi lên Next-Gen 1.7.0 (SDK gỡ popup ngay sau
+> `destroy()`, lệnh ẩn chưa kịp có tác dụng: "Sau khi lên Next-Gen", "Gỡ bước
+> ẩn"), khôi phục 21/12 để đo lại trên Android 9 ("Khôi phục bước ẩn") rồi gỡ
+> lại ("Gỡ lại bước ẩn"). Phần dưới giữ để biết đã làm và đã thử gì. Số "~1
+> giây" bên dưới là của SDK cũ.
+
+Lý do: SDK Android gỡ phần bung ra ~1 giây sau `AdView.destroy()`. Trong lúc
+đó nó nằm trên dialog / màn vừa mở và vẫn nhận chạm, dễ bấm nhầm vào quảng
+cáo. Plugin không có lệnh đóng nào khác (`dispose()` chỉ gọi
+`adView.destroy()`, phía Dart chỉ có getter `isCollapsible`).
+
+**Đã làm:**
+
+- Kotlin `BannerPopupHider.kt` (mới), channel `core_ads/banner_popups`, lệnh
+  `hideAll`: tìm cửa sổ con của cửa sổ Activity chạy Flutter có view thuộc
+  `com.google.android.gms.ads` / `com.google.android.gms.internal.ads`
+  (`WindowInspector` trên Android 10+, `WindowManagerGlobal.mViews` trên
+  Android 7–9; đoạn tìm lấy lại từ hướng 1), cho view gốc `INVISIBLE` một
+  lần. Không hẹn giờ, không hiện lại: SDK gỡ cửa sổ khi xong. Lỗi thì không
+  ẩn gì. `CoreAdsPlugin` thêm `ActivityAware` để biết Activity.
+- Dart `banner_popup_hider.dart` (mới): `BannerPopupHider.hideAll()` chỉ gọi
+  trên Android, bỏ qua `MissingPluginException` / `PlatformException`.
+- `AdsBanner` gọi ngay trước `CoreAds.clear` của banner collapsible đang gắn
+  ad: lúc bị che (`_destroyAfterFrame`) và lúc widget bị gỡ khỏi cây
+  (`dispose`). Không gọi khi còn `AdsBanner` collapsible khác đang gắn ad, vì
+  lệnh ẩn mọi popup quảng cáo đang có. Ad chuyển sang ô khác cùng placement
+  thì không huỷ nên cũng không ẩn.
+
+Khác hướng 1: chỉ làm nhanh hơn, không phải cơ chế chính. Không tìm thấy popup
+thì về đúng như không có bước này (SDK gỡ sau ~1 giây), không bao giờ để phần
+bung ra nằm mãi trên màn. Không theo dõi, không token, không hiện lại, không
+đụng iOS.
+
+Đã cân nhắc rồi giữ như cũ (18/12/2026): với dialog / sheet / menu, chỉ ẩn
+phần bung ra và giữ banner (đóng dialog không tốn request, không bung banner
+mới). Không làm vì khi đó bước ẩn thành cơ chế chính cho case này, phụ thuộc
+cấu trúc SDK Google không công bố (SDK đổi loại cửa sổ thì phần bung ra nằm
+lại trên dialog), cần thêm token / hiện lại / xử lý popup gắn muộn, và iOS
+vẫn phải xoá. Welcome Back cũng giữ cách xoá.
+
+**Test** (`test/ad_widgets_test.dart`, nhóm con "Android ẩn ngay phần bung ra
+trước khi huỷ", 7 test; channel giả ghi số placement đã xoá lúc gọi để biết
+thứ tự):
+
+- dialog che banner: ẩn trước khi huỷ, đúng 1 lần (đóng dialog không gọi
+  thêm);
+- gỡ ô đang có ad khỏi cây: ẩn trước khi huỷ;
+- banner thường: không ẩn;
+- còn banner collapsible khác (khung ngoài Navigator lồng) đang gắn ad: huỷ
+  nhưng không ẩn;
+- ad chuyển sang màn mới cùng placement rồi về: không ẩn;
+- iOS: không gọi;
+- native báo lỗi: vẫn huỷ, không ném lỗi.
+
+Kiểm ngược, rồi trả lại code và test pass lại:
+
+| Đổi trong code | Test đỏ |
+|---|---|
+| bỏ lệnh ẩn lúc bị che | 2 |
+| ẩn sau `CoreAds.clear` | 2 |
+| bỏ lệnh ẩn lúc `dispose` | 1 |
+| bỏ kiểm banner khác đang gắn ad | 1 |
+| bỏ chặn nền tảng | 1 |
+| bỏ bắt `PlatformException` | 1 |
+
+Toàn bộ: `flutter test` 339 pass, analyze package + example sạch, `dart
+format` không đổi file nào.
+
+**Đã thử trên máy** (emulator-5554, Android API 37; banner đang bung; mỗi
+case chụp 3 ảnh liền nhau trên máy, ghi giờ máy để khớp logcat):
+
+| Case | Bấm | Ẩn (log `hid 1 ad popup window(s)`) | Ảnh sạch lúc | SDK gỡ popup |
+|---|---|---|---|---|
+| dialog | 57.183 | 57.254 | 57.901 | 58.258 |
+| bottom sheet | 45.133 | 45.229 | 45.815 | 46.236 |
+| màn khác của app | 12.219 | 12.331 | 12.811 | 13.334 |
+| native toàn màn (màn loading) | 35.019 | 35.345 | 35.631 | 36.417 |
+| Back khỏi màn banner | 09.224 | 09.350 | 10.159 | 10.386 |
+| mở màn có banner collapsible chồng lên | 35.077 | 35.186 | 35.496 | 36.191 |
+| Back khỏi màn chồng lên | 54.306 | 54.372 | 54.839 | 55.385 |
+| màn mở trong Navigator lồng | 58.860 | 58.958 | 59.367 | 00.117 |
+| dialog Navigator gốc đè banner trong Navigator lồng (hit test) | 22.026 | 22.143 | 22.689 | 23.150 |
+| Welcome Back (ô `showResumeNow`) | 14.849 | 15.096 | 15.509 | 16.105 |
+| Welcome Back khi mở lại app từ nền (`am start` sau Home) | 06.940 | 08.157 | 09.097 | 09.170 |
+
+- Lệnh ẩn chạy 66–326 ms sau khi bấm (màn loading mở chậm hơn); trước đây
+  phần bung ra nằm trên tới lúc SDK gỡ (~1 giây).
+- Ngay sau lệnh ẩn, `dumpsys window`: popup `mViewVisibility=0x4`,
+  `isVisible=false`; `dumpsys input`: `inputConfig=NOT_VISIBLE` (không nhận
+  chạm).
+- Hai màn chồng nhau: phần bung ra của banner màn trên hiện bình thường
+  (popup mới lúc 38.208), không bị ẩn nhầm; Back thì banner màn dưới tải mới
+  và bung.
+- Ad chuyển sang màn lồng (cùng placement): không có log ẩn.
+- Đóng dialog / sheet / màn: banner tải mới và bung lại. Log không có lỗi.
+- Welcome Back khi mở lại app: Welcome Back mở 1,2–1,7 giây sau khi app lên
+  lại (lúc đó app đang ở màn banner, phần bung ra hiện như bình thường); lệnh
+  ẩn chạy ngay khi Welcome Back mở.
+- **Bấm thật vào vùng popup đã ẩn** (script chạy trên máy chỉ bấm khi
+  `dumpsys input` báo popup `NOT_VISIBLE`, để khỏi trúng quảng cáo nếu ẩn
+  hỏng): mở dialog 17.741, ẩn 17.838, kiểm `NOT_VISIBLE` 18.136, bấm nút
+  "Đóng" của dialog (792, 1372; trong vùng popup `[0,1147][1078,2359]`)
+  18.185, SDK gỡ popup 18.850. Dialog đóng, banner tải mới; app vẫn ở trên
+  cùng, không có log lifecycle `inactive` / `paused` (không mở trình duyệt /
+  Play do bấm trúng quảng cáo).
+
+**Máy thật** (Samsung SM-A346E, Android 16 / API 36, qua Wi-Fi, chữ tiếng
+Việt; popup `[0,1125][1080,2295]`):
+
+| Case | Bấm | Ẩn | Ảnh sạch lúc | SDK gỡ popup |
+|---|---|---|---|---|
+| dialog | 31.966 | 32.172 | 32.526 | 33.177 |
+| Back khỏi màn banner | 01.988 | 02.120 | 02.532 | 03.123 |
+| Welcome Back (ô `showResumeNow`) | 11.372 | 11.669 | 11.966 | 12.753 |
+| Welcome Back khi mở lại app từ nền | 25.359 | 25.942 | (chụp hụt) | 26.974 |
+
+- SDK trên máy thật cũng gỡ popup ~1 giây sau khi huỷ, như emulator.
+- Bấm thật: mở dialog 52.016, ẩn 52.140, kiểm `NOT_VISIBLE` 52.482, bấm
+  "Đóng" (810, 1351; trong vùng popup) 52.551, SDK gỡ 53.144. Dialog đóng,
+  banner tải mới, app vẫn ở trên cùng.
+- Mở lại app lần 2 sau ~1 phút: không có Welcome Back, không ẩn, banner giữ
+  nguyên (đúng).
+
+**Android 9** (emulator API 28 Google APIs arm64 tạo riêng để thử, WebView 66,
+Google Play services 21.45; đường liệt kê cửa sổ `WindowManagerGlobal.mViews`
+qua reflection, API 28 là bản đầu tiên chặn hidden API):
+
+- dialog: bấm 09.830, ẩn 10.051 (log `hid 1`, không có cảnh báo
+  `cannot list windows`), ảnh 10.351 sạch;
+- bấm thật: mở dialog 34.539, ẩn 34.662, `dumpsys input` báo popup
+  `visible=false` 35.076, bấm "Đóng" (805, 1204; trong vùng popup
+  `[0,1042][1078,2087]`) 35.093, popup bị SDK gỡ ~35.750. Dialog đóng, banner
+  tải mới, app vẫn ở trên cùng.
+
+**Chưa kiểm:** Android 7–8 (API 24–27; cùng đường `WindowManagerGlobal`, các
+bản này chưa chặn hidden API nên ít rủi ro hơn API 28).
+
+### Sau khi lên Next-Gen (mục 17, 18/12/2026)
+
+Các số đo ở trên là với SDK cũ `play-services-ads` 25.5.0. Với Next-Gen 1.7.0:
+
+- SDK gỡ phần bung ra nhanh hơn: chưa có bước ẩn thì popup bị gỡ 93–198 ms
+  sau khi mở dialog, 199–324 ms sau khi mở màn khác (emulator), thay vì
+  ~1 giây.
+- Bộ lọc cũ (`com.google.android.gms.ads` / `com.google.android.gms.internal.ads`)
+  không khớp popup của Next-Gen nên không ẩn gì. Đã đổi sang lớp Next-Gen:
+  `com.google.android.libraries.ads.mobile.sdk.*` và gói nội bộ đã làm rối tên
+  `ads_mobile_sdk`. Sau khi đổi: dialog và màn khác đều có log
+  `hid 1 ad popup window(s)`, ảnh chụp sau đó sạch.
+- Kiểm lại với Next-Gen (emulator API 37, bản example cài 16:20 có lớp
+  Next-Gen và `BannerPopupHider`, 18/12/2026). Thời điểm SDK gỡ lấy theo log
+  `PopupWindow ... Setting back callback null`:
+
+  | Case | Thao tác | Ẩn (`hid 1`) | SDK gỡ | Ẩn → gỡ |
+  |---|---|---|---|---|
+  | dialog | 37.923 | 38.018 | 38.046 | 28 ms |
+  | dialog | 21.406 | 21.483 | 21.486 | 3 ms |
+  | dialog | 52.750 | 52.818 | 52.882 | 64 ms |
+  | dialog | 32.406 | 32.490 | 32.492 | 2 ms |
+  | bottom sheet | 42.438 | 42.529 | 42.595 | 66 ms |
+  | Back | 52.408 | 52.477 | 52.480 | 3 ms |
+  | quay lại app (Welcome Back) | 19.558 | 20.989 | 21.193 | 204 ms |
+  | quay lại app (lần 2) | 54.404 | 55.592 | 55.799 | 207 ms |
+
+  - `dumpsys input` lần dialog 52.750 (chụp liên tục): 52.835 và ~52.90 popup
+    vẫn hiện (chỉ `NOT_FOCUSABLE`), còn kênh nhận chạm; ~52.96–52.98
+    `NOT_VISIBLE`, mất kênh; 53.000 hết hẳn. Tức là lệnh ẩn chưa kịp áp
+    (cần một lượt vẽ + WM cập nhật) thì SDK đã gỡ: popup thôi nhận chạm cùng
+    lúc với lúc bị gỡ, không sớm hơn.
+  - Quay lại app: popup `NOT_VISIBLE` suốt từ lúc mở app (Activity còn ở nền)
+    tới lúc bị gỡ; Flutter báo `resumed` (56.156) sau khi SDK gỡ (55.799),
+    nên popup không hiện lại trên Welcome Back.
+  - Bấm thật (script chỉ bấm khi popup `NOT_VISIBLE` hoặc đã gỡ): lần chạy
+    21.406 thấy popup còn hiện ở 21.482–21.732 rồi đã gỡ ở 21.802, nên không
+    bấm gì. Popup không có lúc nào ở trạng thái "đã ẩn mà chưa gỡ" đủ lâu để
+    bấm.
+  - Kết luận: với Next-Gen 1.7.0 bước ẩn vẫn chạy đúng (tìm đúng popup, không
+    lỗi) nhưng gần như không còn tác dụng: phần bung ra biến mất nhờ SDK gỡ
+    ngay sau `destroy()`, không phải nhờ bước ẩn. Không gây hại.
+  - Release notes Next-Gen 1.5.0–1.7.0 không có thay đổi về banner
+    collapsible, popup, `AdView.destroy`, native ad hay `registerNativeAd`.
+- Native collapsible (`NativeCollapsibleState`) với Next-Gen, Native UI
+  gallery Collap2Expanded: thu gọn rồi mở rộng 3 vòng, vẫn đúng ad đã tải,
+  `MediaView` có / mất theo layout, icon / tiêu đề / mô tả / CTA của layout
+  thu gọn có cờ clickable (SDK đã gắn), 1 impression, không lỗi.
+- Chưa kiểm với Next-Gen: máy thật (Samsung đang `unauthorized`), Android
+  7–9 (đã xoá image API 28).
+
+### Gỡ bước ẩn (18/12/2026)
+
+> 21/12/2026 khôi phục để đo lại rồi gỡ lại, xem hai mục ngay dưới.
+
+Lý do: số đo trên API 37 ở mục trên, bước ẩn không làm popup biến mất sớm
+hơn; bỏ để package không phụ thuộc tên lớp nội bộ của SDK và đường reflection
+`WindowManagerGlobal` trên Android 7–9.
+
+**Đã gỡ:**
+
+- `BannerPopupHider.kt`, channel `core_ads/banner_popups`, `ActivityAware`
+  của `CoreAdsPlugin` (`CoreAdsPlugin.kt` về đúng như bản đã commit);
+- `banner_popup_hider.dart` và 3 chỗ gọi trong `ads_banner.dart` (lúc bị che,
+  lúc `dispose`, hàm `_hideExpandedPart`); phần còn lại của file không đổi;
+- 7 test nhóm "Android ẩn ngay phần bung ra trước khi huỷ";
+- tài liệu: `README.md` (Limits), `APP_INTEGRATION.md` (Giới hạn,
+  checklist), `ADS_SHOW.md` (bỏ đoạn xử lý, viết lại Gioi han).
+
+**Test:** `dart format` không đổi file nào; `flutter analyze` sạch (package,
+example); `flutter test` 332 pass (339 trừ 7 test đã gỡ); build APK debug
+example (Next-Gen) được, dex không còn `BannerPopupHider`.
+
+**Thử trên máy sau khi gỡ:**
+
+- Emulator API 37, từ thao tác tới lúc SDK gỡ popup: dialog 106 ms và 82 ms,
+  bottom sheet 119 ms, Back 107 ms (khi còn bước ẩn: 72–157 ms). Không lỗi.
+- Màn lồng cùng placement (ô "Mở màn có banner trong Navigator lồng"): ad
+  chuyển sang màn lồng, vẫn cùng popup, không request mới; đóng màn lồng thì
+  ad chuyển về màn ngoài. Đúng quy tắc placement dùng chung.
+- Emulator Android 9 (tạo lại: API 28 Google APIs arm64, WebView 66, Google
+  Play services 21.45 cũ hơn bản SDK cần, dựng hình bằng phần mềm):
+  - banner Next-Gen lần đầu báo `no_fill` sau 61,9 giây, các lần sau tải được
+    sau 12–15 giây; native Small1 `no_fill`;
+  - đo ngay sau khi boot (emulator còn bận, mỗi lần `dumpsys` mất 0,3–0,5
+    giây): cửa sổ popup mất sau dialog 1,3–2,0 giây, bottom sheet 0,94 giây,
+    Back 1,7 giây;
+  - đo lại khi emulator đã chạy ổn định (`dumpsys` còn 7 ms): cửa sổ popup
+    mất sau dialog 294 / 310 / 432 ms, bottom sheet 282 / 978 / 1397 ms, Back
+    1017 / 1246 / 1366 / 1408 ms; suốt lúc đó `dumpsys input` báo popup
+    `visible=true`;
+  - nhưng phần bung ra không còn hiện từ trước đó: ảnh chụp 528 ms sau khi
+    bấm Back (đang giữa hiệu ứng chuyển màn) đã sạch, các ảnh sau cũng sạch.
+    Tức là SDK bỏ phần nhìn thấy gần như ngay khi huỷ, cửa sổ trống còn lại
+    thêm tới ~1,4 giây. Chưa thử bấm vào vùng đó (cửa sổ còn báo nhận chạm,
+    có thể trúng quảng cáo). `screenrecord` lỗi encoder (`err=-38`) nên chỉ
+    có ảnh chụp rời;
+  - phần bung ra của banner test (Flood-It) vẽ méo trên máy này: ảnh bị kéo
+    dài. Cùng mẫu đó trên API 37 vẽ đúng, nên là do WebView 66 vẽ trang HTML
+    của AdMob, không phải code core_ads;
+  - native ad (Small1, Big1) báo `no_fill` dù request trả HTTP 200; trên API
+    37 tải bình thường. Image này có Google Play services 21.45 (SDK báo cần
+    24.33) và WebView 66, không cập nhật được vì không có Play Store, nên
+    chưa kết luận được cho máy Android 9 thật.
+- Chưa kiểm: máy thật (Samsung, Android 9 thật).
+
+### Khôi phục bước ẩn, đo lại trên Android 9 (18/12 và 21/12/2026)
+
+Khôi phục đúng như trước khi gỡ, khác 2 chỗ: `BannerPopupHider.kt` ghi thêm
+thời gian chạy vào log (`hid N ad popup window(s) … (X us)`) để đo chi phí;
+chú thích bỏ "khoảng 1 giây", ghi số đo Next-Gen.
+
+**Đã khôi phục:** `BannerPopupHider.kt`; channel `core_ads/banner_popups` và
+`ActivityAware` trong `CoreAdsPlugin.kt`; `banner_popup_hider.dart`; 3 chỗ gọi
+trong `ads_banner.dart`; 7 test nhóm "Android ẩn ngay phần bung ra trước khi
+huỷ"; tài liệu: `README.md` (cơ chế, Limits), `APP_INTEGRATION.md` (cơ chế,
+Giới hạn), `ADS_SHOW.md` (Xu ly, Gioi han).
+
+**Test:** `dart format` không đổi file nào; `flutter analyze` sạch (package,
+example); `flutter test` 339 pass; build APK debug example được, dex có
+`BannerPopupHider`.
+
+**Đo trên máy** (mốc 0 là lúc thao tác; `dumpsys input` đọc liên tục để biết
+lúc popup thôi nhận chạm và lúc cửa sổ mất; lúc gọi ẩn lấy từ log `CoreAds`):
+
+- Emulator API 37, dialog: ẩn +110 / +94 ms, SDK gỡ popup +169 / +100 ms.
+  Lệnh ẩn chạy 0,3–0,7 ms.
+- Emulator Android 9, 18/12, emulator đang chậm (app vừa cài lại), 16 lần:
+  ẩn +0,37–0,65 giây, cửa sổ mất +0,97–2,2 giây; 13/16 lần thấy popup thôi
+  nhận chạm trước khi cửa sổ mất, sớm 0,11–0,53 giây (1 lần 1,15 giây). Lệnh
+  ẩn chạy 0,6–14 ms. Hôm đó bản không ẩn đo trước khi cài lại: dialog
+  0,29–0,43 giây, Back 1,0–1,4 giây, nên chưa so được.
+- Emulator Android 9, 21/12, đo xen kẽ 2 bản trong cùng một lần boot (không
+  ẩn, có ẩn, không ẩn, có ẩn). Bản không ẩn là bản build tạm, sửa 1 dòng
+  trong `banner_popup_hider.dart` cho `hideAll()` không làm gì, build xong
+  trả file về ngay. Mỗi bản 16 lần, cửa sổ popup mất sau:
+
+  | | Không ẩn | Có ẩn |
+  |---|---|---|
+  | dialog (8 lần) | 132–254 ms | 145–232 ms |
+  | bottom sheet (4 lần) | 158–199 ms | 158–238 ms |
+  | Back (4 lần) | 185–223 ms | 183–272 ms |
+
+  Có ẩn: gọi ẩn ở +91–144 ms, cửa sổ mất 26–137 ms sau đó; 5/16 lần thấy
+  popup thôi nhận chạm trước khi mất, sớm 21–59 ms. Lệnh ẩn chạy 0,17–1,4 ms,
+  1 lần 11,3 ms (Back, giữa hiệu ứng chuyển màn).
+- Bấm thật vào nút "Đóng" của dialog (nằm dưới vùng popup), script chỉ bấm
+  khi `dumpsys input` báo popup đã thôi nhận chạm: 1 lần (18/12), bấm lúc cửa
+  sổ popup vẫn còn (mất sau đó 273 ms): dialog đóng, app vẫn ở trên cùng,
+  không mở quảng cáo. Lần còn lại script không thấy popup thôi nhận chạm nên
+  không bấm.
+- Popup của banner tải sau mỗi lần ẩn (đóng dialog / sheet, mở lại màn) vẫn
+  hiện bình thường.
+
+**Kết luận:**
+
+- 1–2 giây đo hôm 18/12 là do emulator lúc đó chậm. Đo xen kẽ ngày 21/12
+  không thấy bước ẩn làm SDK gỡ chậm hơn hay nhanh hơn.
+- Máy chạy ổn định: SDK gỡ cửa sổ 26–137 ms sau khi huỷ, bước ẩn gần như
+  không đổi gì (popup thôi nhận chạm sớm hơn vài chục ms, nếu có).
+- Máy chậm: cửa sổ đã ẩn thôi nhận chạm sớm hơn 0,1–0,5 giây, bớt khả năng
+  bấm nhầm quảng cáo trong lúc dialog / màn đang mở. Phần nhìn thấy SDK đã
+  bỏ từ trước (ảnh chụp ở mục trên).
+- Chi phí: dưới 1,5 ms trên main thread mỗi lần banner bị che (lúc emulator
+  chậm tới 14 ms).
+- Rủi ro như lúc gỡ: phụ thuộc tên lớp của SDK; Android 7–9 dùng reflection.
+  Không tìm thấy thì không ẩn gì, popup mất khi SDK gỡ.
+- Chưa kiểm: máy thật (Samsung Android 16, Android 9 thật); Android 7–8.
+
+### Gỡ lại bước ẩn (21/12/2026)
+
+Lý do: số đo xen kẽ ở mục trên, máy chạy ổn định thì bước ẩn không đổi gì;
+chỉ máy chậm mới thôi nhận chạm sớm hơn 0,1–0,5 giây. Lợi ích nhỏ so với việc
+phụ thuộc tên lớp nội bộ của SDK và reflection trên Android 7–9.
+
+**Đã gỡ** (như lần gỡ 18/12): `BannerPopupHider.kt`; channel
+`core_ads/banner_popups` và `ActivityAware` (`CoreAdsPlugin.kt` về đúng bản
+đã commit); `banner_popup_hider.dart`; 3 chỗ gọi trong `ads_banner.dart`
+(lúc bị che, lúc `dispose`, hàm `_hideExpandedPart`); 7 test nhóm "Android ẩn
+ngay phần bung ra trước khi huỷ"; tài liệu: `README.md` (cơ chế, Limits),
+`APP_INTEGRATION.md` (cơ chế, Giới hạn), `ADS_SHOW.md` (bỏ đoạn Xu ly, Gioi
+han ghi đã thử và vì sao gỡ).
+
+**Test:** `dart format` không đổi file nào; `flutter analyze` sạch (package,
+example); `flutter test` 332 pass (339 trừ 7 test đã gỡ); build APK debug
+example được, dex không còn `BannerPopupHider`.
+
+**Thử trên máy sau khi gỡ:**
+
+- Emulator API 37, đo bằng `dumpsys input` (mỗi lần đọc ~10 ms), từ thao tác
+  tới lúc cửa sổ popup mất: dialog 233 / 251 / 333 / 255 ms, bottom sheet 210
+  / 400 ms, Back 459 / 388 ms. Chậm hơn số đo 18/12 bằng log `CoreBackPreview`
+  (82–119 ms); khác cách đo và lần chạy, chưa tách được vì sao. Không lỗi;
+  popup của banner tải sau mỗi lần vẫn hiện bình thường.
+- Emulator Android 9: không cài lại (đã xoá image), số đo bản không ẩn ở mục
+  trên (132–254 ms).
+- Tài liệu đổi dải thời gian thành 0,1–0,5 giây cho khớp số đo mới.
+- Chưa kiểm: máy thật.
+
+### Hướng 1 (17/12/2026, đã gỡ 18/12/2026): ẩn ở native
+
+**Đã làm:**
+
+- Dart:
+  - `isAdRouteCovered` (`ad_host_showing.dart`) xét `ModalRoute.isCurrent` và
+    `TickerMode`. `isAdHostCovered` = nó + `Offstage`; `isAdHostShowing` của
+    mục 14 dùng lại.
+  - `AdsBanner` collapsible: route bị che (màn khác, dialog, sheet, menu) thì
+    `BannerPopupCover.cover(token)`, hết che thì `uncover(token)`. Mỗi banner
+    một token, mỗi token chỉ báo 1 lần.
+  - `AdsBanner` nghe thêm `ModalRoute.animation`: route bắt đầu pop (Back)
+    thì ẩn ngay. Trước đây phần bung ra nằm trên màn dưới suốt hiệu ứng pop
+    tới lúc banner bị huỷ; khi thử đã bấm trúng quảng cáo ở khoảng đó.
+  - Huỷ widget lúc đang bị che thì `uncover(restore: false)`: banner bị xoá thì
+    không cho phần bung ra hiện lại.
+  - Banner collapsible tải xong lúc route bị che hay app ở nền: ô giữ khung
+    chờ, route hiện lại mới gắn `AdWidget`. Đã gắn rồi thì bị che chỉ ẩn phần
+    bung ra.
+  - Banner collapsible không bị che vừa gắn ad thì gọi
+    `BannerPopupCover.revealed()`, tức `stopWatching` (xem dưới).
+- Channel `core_ads/ad_popups`: `hideBannerPopups {token, watchMs}`,
+  `showBannerPopups {token, restore}`, `stopWatching`.
+- Phía native (Android `AdPopupWindows.kt`, iOS `AdPopupViews.swift` mới):
+  - Ẩn phần bung ra đang hiện lúc báo che và nhớ theo token. Android cho popup
+    `INVISIBLE`, iOS `isHidden`. Lúc đó banner ở màn mới chưa kịp bung, nên
+    không đụng tới nó.
+  - Mỗi popup nhớ những ai đang giữ nó ẩn và chỉ hiện lại khi không còn ai.
+    Android có thêm người giữ là màn ad toàn màn (`FullscreenAdLayer` cũ):
+    banner bị che lúc màn ad toàn màn đang mở thì giữ chung, đóng màn ad toàn
+    màn không làm popup hiện lại trên dialog.
+  - **Phần bung ra gắn muộn:** thử trên iOS thấy dialog mở ngay sau khi banner
+    vừa gắn thì phần bung ra vẫn nằm trên. SDK gắn nó sau khi ad vẽ xong, tức
+    sau lệnh ẩn. Vì vậy sau khi báo che, native theo dõi thêm 3 s (quét
+    100 ms một lần) và ẩn view mới xuất hiện:
+    - chỉ đụng view chưa có lúc báo che, nên view vừa được trả cho banner màn
+      dưới không bị ẩn lại;
+    - dừng sớm khi màn hiện lại, hoặc khi có banner collapsible khác vừa gắn,
+      vì từ lúc đó view mới có thể là của banner đó.
+  - Log: Android `CoreAds: hid / showed N [late] ad popup window(s)`, iOS
+    `[CoreAds] hid / showed N [late] ad overlay view(s)`.
+- Example (`anchored_banner_screen.dart`): thêm ô mở bottom sheet và ô mở màn
+  khác có banner collapsible; sửa chú thích.
+- Tài liệu: `README.md` (đoạn collapsible banner), `APP_INTEGRATION.md` (mục
+  `banner_collapsible`, checklist), `ADS_SHOW.md` (mục mới "Banner Collapsible
+  Bi Route Cua App De Len"), `ADS_LOAD_AND_CACHE.md` (chờ gắn khi bị che).
+
+**Giới hạn còn lại** (đã ghi trong tài liệu):
+
+- Chỉ xét route gần nhất của ô. Ô nằm trong Navigator lồng mà dialog mở trên
+  Navigator gốc (`showDialog` mặc định `useRootNavigator: true`) thì không tính
+  là bị che. App mở dialog với `useRootNavigator: false` hoặc đặt dialog tránh
+  vùng banner. Màn che kín mở trên Navigator gốc thì vẫn bắt được qua
+  `TickerMode`, nhưng chỉ sau khi hiệu ứng chuyển màn xong.
+- Thứ không phải route (`OverlayEntry`, toast) không được tính; lối thủ công ở
+  hướng 2 chưa làm.
+- Hiếm gặp: banner màn dưới vừa gắn, rồi màn mới có banner collapsible gắn ad
+  trước khi phần bung ra của banner màn dưới kịp xuất hiện. Lúc đó đã dừng
+  theo dõi, nên phần bung ra muộn của banner màn dưới lọt qua. Đây là suy ra
+  từ code, chưa tạo lại được trên máy: banner màn mới phải tải qua mạng, thường
+  lâu hơn lúc phần bung ra kịp gắn.
+
+**Test** (`test/ad_widgets_test.dart` nhóm "banner collapsible bị route của app
+đè lên", `test/banner_popup_cover_test.dart`):
+
+- dialog, bottom sheet, màn khác: ẩn / hiện đúng 1 lần, cùng một token;
+- banner thường: không báo gì;
+- màn banner bị gỡ lúc đang bị che: `restore: false`, banner bị xoá;
+- Back khỏi màn banner: ẩn ngay lúc bắt đầu pop, rồi `restore: false`;
+- màn khác có banner collapsible: banner mới gắn thì `stopWatching`; Back thì
+  ẩn phần của banner trên, trả cho banner dưới, rồi `restore: false` cho banner
+  trên;
+- tải xong lúc route bị che, hoặc lúc app ở nền: giữ khung chờ, hết che mới
+  gắn;
+- `BannerPopupCover`: mỗi token báo 1 lần, có `watchMs`, `stopWatching` chỉ gửi
+  khi có banner bị che, chỉ chạy trên Android / iOS, lỗi channel không ném ra.
+
+Kiểm ngược, rồi trả lại code và test pass lại:
+
+| Bỏ khỏi code | Test đỏ |
+|---|---|
+| lệnh báo che | 2 |
+| bước chờ gắn | 2 |
+| `restore: false` | 1 |
+| `revealed()` | 1 |
+| bộ nghe animation của route | 2 |
+
+Toàn bộ: `flutter test` 332 pass, analyze package + example sạch, `dart format`
+không đổi file nào.
+
+**Đã thử trên máy** (emulator-5554 Android, simulator iPhone 17 Pro iOS; màn
+"Collapsible cases" → "AdMob collapsible · bottom"):
+
+- Cả 2 nền tảng:
+  - dialog, bottom sheet: phần bung ra ẩn, đóng thì hiện lại;
+  - màn khác có banner collapsible: chỉ thấy phần bung ra của màn trên; Back
+    thì Android trả popup cho màn dưới, iOS banner màn dưới ở dạng thu gọn
+    (SDK tự thu);
+  - Back khỏi màn banner: ẩn ngay lúc bắt đầu pop, màn danh sách không còn
+    phần bung ra (iOS kiểm thêm bằng cây view);
+  - banner vừa gắn thì dialog mở ngay (móc tạm trong example, đã gỡ): log
+    `hid 1 late …`, dialog nằm trên, đóng thì hiện lại;
+  - xoay ngang rồi xoay lại khi dialog đang mở: không lộ phần bung ra; banner
+    tải lại vì bề ngang đổi, chờ tới khi đóng dialog mới gắn.
+- Android:
+  - banner tải xong khi dialog đã mở: giữ khung chờ, đóng dialog thì gắn và
+    bung;
+  - dialog đang mở, app ra nền rồi vào lại: Welcome Back → inter → native toàn
+    màn, đóng hết thì dialog vẫn mở và popup vẫn ẩn; đóng dialog thì hiện.
+- iOS: màn khác (màn che kín) và Back: không còn view bung ra nào trong window.
+
+**Chưa kiểm:**
+
+- Android 7–9 (đường đọc `WindowManagerGlobal`);
+- máy thật;
+- vuốt Back trên iOS rồi thả lại giữa chừng (route không pop, phần bung ra phải
+  hiện lại; chưa có test);
+- app dùng Navigator lồng;
+- Next-Gen SDK.
+
 ## 17. Android chỉ chạy Next-Gen SDK 1.7.0
 
 Trạng thái: **xong** (18/12/2026)
@@ -819,8 +1528,12 @@ plugin 9.3.0 mặc định build SDK cũ 25.5.0.
   với thông báo nêu tên cờ, thay vì lỗi biên dịch khó hiểu.
 - `example/android/settings.gradle.kts`: `gradle.beforeProject` tự thêm cờ vào
   `dart-defines`, chạy example từ IDE không cần tham số.
+- `BannerPopupHider.kt` (mục 16): bộ lọc đổi sang lớp Next-Gen, xem mục 16,
+  "Sau khi lên Next-Gen". Sau đó đã gỡ bước ẩn (mục 16: "Gỡ bước ẩn",
+  "Khôi phục bước ẩn", "Gỡ lại bước ẩn").
 - Tài liệu: `README.md` (mục "Android: Next-Gen SDK only", Production
-  Checklist, factory tự đăng ký), `APP_INTEGRATION.md` (mục 1, checklist).
+  Checklist, factory tự đăng ký), `APP_INTEGRATION.md` (mục 1, mục 7 giới hạn
+  banner collapsible, checklist), `ADS_SHOW.md` (banner collapsible bị che).
 
 **Test:**
 
@@ -841,6 +1554,8 @@ plugin 9.3.0 mặc định build SDK cũ 25.5.0.
     `FIT_CENTER`;
   - native collapsible: thu gọn dựng lại trong cùng `NativeAdView`, view mới
     nhận click (đã register), chỉ 1 impression;
+  - banner collapsible: bung ra; mở dialog / màn khác thì có log ẩn (lúc đó
+    còn bước ẩn), ảnh sạch (mục 16).
 - AdChoices: không thấy biểu tượng trên native test ad, cả với Next-Gen lẫn
   bản build SDK cũ từ HEAD (Tiny1, Big1, cùng emulator), nên không phải do đổi
   SDK. Base Android đặt `setAdChoicesPlacement(TOP_LEFT)` và có ô

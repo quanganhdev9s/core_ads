@@ -437,6 +437,40 @@ liệu cấu hình. Ví dụ v111:
     native đó (collapse của base).
   - Tới `refresh_ms`: ad mới hiện lại ở dạng mở rộng, kể cả khi user đã thu
     gọn (AdMob tải banner collapsible mới; native tính từ lúc native hiện).
+  - `banner_collapsible`: phần bung ra nằm ngoài lớp vẽ của Flutter (Android:
+    cửa sổ popup riêng; iOS: view SDK gắn vào window), nên luôn nổi trên mọi
+    thứ Flutter vẽ, và SDK chỉ đóng nó khi banner bị huỷ hoặc user thu gọn.
+    Package tự xử lý, app không cần viết gì:
+    - bị UI Flutter khác che thì ô bỏ `AdWidget`, giữ khoảng trống đúng kích
+      thước, huỷ banner; hết che thì tải banner mới (bung lại);
+    - bị che là: route của ô không còn trên cùng (app mở màn khác, dialog,
+      bottom sheet, menu dạng route, màn ad toàn màn của package, route đang
+      pop), hoặc hit test dải banner sau mỗi frame thấy UI khác nằm trên cả 3
+      điểm thử, 2 frame liên tiếp (dialog / sheet mở ở Navigator gốc khi ô nằm
+      trong Navigator lồng, `OverlayEntry`);
+    - banner tải xong lúc đang bị che hay app ở nền thì chờ, thấy hết che mới
+      gắn ad (không tốn thêm request);
+    - placement dùng chung với ô khác đang không bị che (màn mới đè lên cũng
+      dùng placement này) thì ad chuyển sang ô đó, không huỷ;
+    - rời màn chứa ô (Back) cũng huỷ banner;
+    - inter / App Open / reward của AdMob là Activity / view controller riêng
+      nên tự che được.
+
+    Giới hạn:
+    - Android: phần bung ra còn hiện một chút sau khi UI che mở: ô cần 1 frame
+      (hit test: 2 lần đọc) để biết bị che, rồi SDK Next-Gen gỡ cửa sổ popup
+      ngay sau khi banner bị huỷ. Đo trên emulator Android 17 và Android 9:
+      khoảng 0,1–0,5 giây sau khi dialog / sheet / màn khác bắt đầu mở.
+      Emulator Android 9 đang chạy chậm: cửa sổ còn tới ~2 giây, phần nhìn
+      thấy mất từ trước nhưng cửa sổ trống vẫn nhận chạm tới lúc bị gỡ. iOS
+      gỡ ngay.
+    - UI không nhận chạm (toast `IgnorePointer`) hoặc chỉ đè một phần dải
+      banner thì không tính. Ô nằm ngoài Navigator mở route (ô ở khung
+      `ShellRoute` mà sheet mở trên Navigator lồng) thì không bị che: mở các
+      route đó trên Navigator gốc.
+    - Mỗi lần bị che tốn 1 request banner mới. `SnackBar` đè lên dải banner,
+      trang bọc `IgnorePointer`, màn loading của package trước inter cũng tính
+      là che.
   - `collapsible_position` (cả 2 loại) cho biết phần thu gọn nằm ở mép trên hay
     mép dưới của khung lúc mở rộng. **App phải kiểm cùng giá trị để đặt slot**
     ở đầu hay chân màn hình, để phần mở rộng bung về giữa màn và thu gọn sát
@@ -609,6 +643,11 @@ App phải:
 - [ ] Đặt đủ slot theo bảng vị trí; không còn cảnh báo `is shown in … places at once`.
 - [ ] Slot native thu gọn / collapsible banner đặt đúng đầu / chân theo
       `plan.collapsiblePosition`.
+- [ ] Màn có collapsible banner: mở dialog / sheet / màn khác lúc banner đang
+      bung thì banner bị huỷ, phần bung ra mất trong lúc dialog / màn đang mở;
+      đóng lại thì tải banner
+      mới; banner ở khung ngoài Navigator lồng thì route mở trên
+      Navigator gốc.
 - [ ] `startResumeAds` chỉ sau `setupCompleted`; màn Welcome Back mặc định
       (chữ đa ngôn ngữ qua `AdWelcomeBackStyle`, native chân màn `Big1`) hoặc
       màn riêng khi `custom_ui: true`; `skipNextResume` trước share / IAP / xin

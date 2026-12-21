@@ -39,13 +39,15 @@ bool isAdHostCovered(BuildContext context) {
 /// Khác [isAdHostCovered]: route / ticker đổi thì Flutter báo lại (gọi trong
 /// [State.didChangeDependencies] hay build là đăng ký nghe); riêng lúc route
 /// bắt đầu pop thì không, ai cần theo dõi phải nghe `ModalRoute.animation`
-/// (như `AdsBanner`). [Offstage] đổi thì không có thông báo; Navigator còn dựng
-/// route mới trong [Offstage] ở frame đầu (để đo Hero), nên xét nó ở đây thì
-/// banner kẹt ở trạng thái bị che.
+/// hoặc gọi lại sau mỗi frame (như `AdsBanner` collapsible). [Offstage] đổi
+/// thì không có thông báo; Navigator còn dựng route mới trong [Offstage] ở
+/// frame đầu (để đo Hero), nên xét nó ở đây thì banner kẹt ở trạng thái bị
+/// che.
 ///
 /// Chỉ xét route gần nhất: màn nằm trong Navigator lồng (vd mỗi tab một
 /// Navigator) mà dialog mở ở Navigator gốc thì route của màn vẫn là route trên
-/// cùng của Navigator lồng, nên không tính là bị che.
+/// cùng của Navigator lồng, nên không tính là bị che (`AdsBanner` collapsible
+/// bắt case này bằng hit test).
 bool isAdRouteCovered(BuildContext context) =>
     !TickerMode.valuesOf(context).enabled ||
     ModalRoute.of(context)?.isCurrent == false;

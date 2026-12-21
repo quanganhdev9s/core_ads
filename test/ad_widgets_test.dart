@@ -265,6 +265,470 @@ void main() {
     },
   );
 
+  group('banner collapsible rời màn', () {
+    // Trên Android SDK chỉ đóng phần bung ra khi banner bị huỷ, nên banner
+    // collapsible luôn bị xoá khỏi cache khi widget cuối cùng rời đi.
+    final collapsible = const BannerAdConfig.banner().withCollapsible(true);
+
+    Route<void> bannerScreen() => MaterialPageRoute<void>(
+      builder: (_) => Scaffold(
+        body: Align(
+          alignment: Alignment.bottomCenter,
+          child: AdsBanner(placement: _bannerA, config: collapsible),
+        ),
+      ),
+    );
+
+    testWidgets('pop màn thì xoá banner dù không bật clearOnDispose', (
+      tester,
+    ) async {
+      final repository = _FakeAdsRepository();
+      await CoreAds.initialize(_config(), repository: repository);
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(navigatorKey: navigator, home: const Text('Home')),
+      );
+      navigator.currentState!.push(bannerScreen());
+      await tester.pumpAndSettle();
+      expect(repository.bannerLoadCount, 1);
+      expect(repository.clearedPlacements, isEmpty);
+
+      navigator.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(repository.clearedPlacements, [_bannerA]);
+    });
+
+    testWidgets('màn dưới còn dùng placement thì chờ màn đó rời đi', (
+      tester,
+    ) async {
+      final repository = _FakeAdsRepository();
+      await CoreAds.initialize(_config(), repository: repository);
+      final navigator = GlobalKey<NavigatorState>();
+      Widget app({required bool homeBanner}) => MaterialApp(
+        navigatorKey: navigator,
+        home: Scaffold(
+          body: homeBanner
+              ? AdsBanner(placement: _bannerA, config: collapsible)
+              : const Text('Home'),
+        ),
+      );
+      await tester.pumpWidget(app(homeBanner: true));
+      navigator.currentState!.push(bannerScreen());
+      await tester.pumpAndSettle();
+
+      navigator.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(repository.clearedPlacements, isEmpty);
+
+      await tester.pumpWidget(app(homeBanner: false));
+      await tester.pump();
+      expect(repository.clearedPlacements, [_bannerA]);
+    });
+
+    testWidgets('banner thường không bật clearOnDispose thì giữ khi pop', (
+      tester,
+    ) async {
+      final repository = _FakeAdsRepository();
+      await CoreAds.initialize(_config(), repository: repository);
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(navigatorKey: navigator, home: const Text('Home')),
+      );
+      navigator.currentState!.push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: AdsBanner(placement: _bannerA)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      navigator.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(repository.clearedPlacements, isEmpty);
+    });
+  });
+
+  group('banner collapsible bị UI khác đè lên', () {
+    // Phần bung ra nằm ngoài Flutter nên luôn nổi trên dialog / màn khác: bị
+    // che thì bỏ AdWidget và huỷ ad, hết che thì tải banner mới.
+    final collapsible = const BannerAdConfig.banner().withCollapsible(true);
+    const adKey = Key('ad');
+
+    Future<_FakeAdsRepository> setUpAds() async {
+      final repository = _FakeAdsRepository()
+        ..bannerAdWidget = const SizedBox(key: adKey, width: 320, height: 50);
+      await CoreAds.initialize(_config(), repository: repository);
+      return repository;
+    }
+
+    Widget bottomBanner({BannerAdConfig? config, Duration? refreshRate}) =>
+        Align(
+          alignment: Alignment.bottomCenter,
+          child: AdsBanner(
+            placement: _bannerA,
+            config: config ?? collapsible,
+            refreshRate: refreshRate,
+          ),
+        );
+
+    /// Banner nằm trong Navigator lồng (như mỗi tab một Navigator); trả về
+    /// context trong Navigator lồng.
+    Future<BuildContext> pumpNestedBanner(
+      WidgetTester tester, {
+      Duration? refreshRate,
+    }) async {
+      late BuildContext tabContext;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Navigator(
+              onGenerateRoute: (_) => MaterialPageRoute<void>(
+                builder: (context) {
+                  tabContext = context;
+                  return bottomBanner(refreshRate: refreshRate);
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return tabContext;
+    }
+
+    Future<void> openDialog(BuildContext context, {bool root = false}) async {
+      unawaited(
+        showDialog<void>(
+          context: context,
+          useRootNavigator: root,
+          builder: (_) => const AlertDialog(content: Text('dialog')),
+        ),
+      );
+    }
+
+    testWidgets('dialog cùng Navigator: bỏ AdWidget ngay, huỷ ad, đóng thì '
+        'tải banner mới', (tester) async {
+      final repository = await setUpAds();
+      late BuildContext homeContext;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) {
+              homeContext = context;
+              return Scaffold(body: bottomBanner());
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(adKey), findsOneWidget);
+      expect(repository.bannerLoadCount, 1);
+
+      await openDialog(homeContext);
+      await tester.pump();
+      // Ngay frame mở dialog (route không còn trên cùng), huỷ sau frame đó.
+      expect(find.byKey(adKey), findsNothing);
+      expect(repository.clearedPlacements, [_bannerA]);
+      await tester.pumpAndSettle();
+      // Đang che thì không tải lại (kể cả khi xoá cache báo tải lại).
+      expect(repository.bannerLoadCount, 1);
+      expect(find.byKey(adKey), findsNothing);
+
+      Navigator.of(homeContext).pop();
+      await tester.pumpAndSettle();
+      expect(repository.bannerLoadCount, 2);
+      expect(find.byKey(adKey), findsOneWidget);
+      expect(repository.clearedPlacements, [_bannerA]);
+    });
+
+    testWidgets('dialog ở Navigator gốc che banner trong Navigator lồng: hit '
+        'test bắt được', (tester) async {
+      final repository = await setUpAds();
+      final tabContext = await pumpNestedBanner(tester);
+      expect(find.byKey(adKey), findsOneWidget);
+
+      await openDialog(tabContext, root: true);
+      await tester.pump();
+      // Route lồng vẫn trên cùng: chưa biết bị che tới khi hit test xác nhận.
+      expect(find.byKey(adKey), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.byKey(adKey), findsNothing);
+      expect(repository.clearedPlacements, [_bannerA]);
+      expect(repository.bannerLoadCount, 1);
+
+      Navigator.of(tabContext, rootNavigator: true).pop();
+      await tester.pumpAndSettle();
+      expect(repository.bannerLoadCount, 2);
+      expect(find.byKey(adKey), findsOneWidget);
+    });
+
+    testWidgets('bottom sheet ở Navigator gốc cũng bị bắt', (tester) async {
+      final repository = await setUpAds();
+      final tabContext = await pumpNestedBanner(tester);
+
+      unawaited(
+        showModalBottomSheet<void>(
+          context: tabContext,
+          useRootNavigator: true,
+          builder: (_) => const SizedBox(height: 100, child: Text('sheet')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(adKey), findsNothing);
+      expect(repository.clearedPlacements, [_bannerA]);
+    });
+
+    testWidgets(
+      'banner thường (không collapsible) không bị huỷ khi dialog mở',
+      (tester) async {
+        final repository = await setUpAds();
+        late BuildContext homeContext;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (context) {
+                homeContext = context;
+                return Scaffold(
+                  body: bottomBanner(config: const BannerAdConfig.banner()),
+                );
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await openDialog(homeContext);
+        await tester.pumpAndSettle();
+        expect(find.byKey(adKey), findsOneWidget);
+        expect(repository.clearedPlacements, isEmpty);
+      },
+    );
+
+    testWidgets('lớp phủ không nhận chạm, hoặc chỉ đè 1 góc, không tính là '
+        'che', (tester) async {
+      final repository = await setUpAds();
+      final overlay = GlobalKey<OverlayState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Overlay(
+              key: overlay,
+              initialEntries: [OverlayEntry(builder: (_) => bottomBanner())],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final banner = tester.getRect(find.byType(AdsBanner));
+
+      // Toast kiểu IgnorePointer phủ kín dải banner.
+      final toast = OverlayEntry(
+        builder: (_) => Positioned.fromRect(
+          rect: banner,
+          child: const IgnorePointer(child: ColoredBox(color: Colors.black)),
+        ),
+      );
+      // Nút nổi nhận chạm nhưng chỉ đè góc phải (1 trong 3 điểm thử).
+      final corner = OverlayEntry(
+        builder: (_) => Positioned(
+          left: banner.right - banner.width * 0.2,
+          top: banner.top,
+          width: banner.width * 0.2,
+          height: banner.height,
+          child: GestureDetector(onTap: () {}),
+        ),
+      );
+      overlay.currentState!.insertAll([toast, corner]);
+      await tester.pumpAndSettle();
+      expect(find.byKey(adKey), findsOneWidget);
+      expect(repository.clearedPlacements, isEmpty);
+
+      // Lớp phủ nhận chạm che kín thì tính.
+      final cover = OverlayEntry(
+        builder: (_) => Positioned.fromRect(
+          rect: banner,
+          child: GestureDetector(onTap: () {}),
+        ),
+      );
+      overlay.currentState!.insert(cover);
+      await tester.pumpAndSettle();
+      expect(find.byKey(adKey), findsNothing);
+      expect(repository.clearedPlacements, [_bannerA]);
+
+      for (final entry in [toast, corner, cover]) {
+        entry.remove();
+      }
+    });
+
+    testWidgets('banner nằm trên vùng nhận chạm (Stack trên list) vẫn gắn ad, '
+        'chạm vẫn đi xuống dưới', (tester) async {
+      final repository = await setUpAds();
+      var backgroundTaps = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              children: [
+                Positioned.fill(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => backgroundTaps++,
+                  ),
+                ),
+                bottomBanner(),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(adKey), findsOneWidget);
+      expect(repository.clearedPlacements, isEmpty);
+
+      // Ad giả không nhận chạm: chạm đi xuống lớp dưới như khi không có lớp
+      // đo của banner.
+      await tester.tapAt(tester.getCenter(find.byType(AdsBanner)));
+      expect(backgroundTaps, 1);
+    });
+
+    testWidgets('ad tải xong lúc đang bị che: chờ, hết che mới gắn, không tải '
+        'lại', (tester) async {
+      final repository = await setUpAds();
+      final load = Completer<AdResult<void>>();
+      repository.nextBannerLoad = load.future;
+      late BuildContext homeContext;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) {
+              homeContext = context;
+              return Scaffold(body: bottomBanner());
+            },
+          ),
+        ),
+      );
+      await tester.pump();
+      await openDialog(homeContext);
+      // Ô đang tải có shimmer chạy mãi: không pumpAndSettle được.
+      await tester.pump(const Duration(milliseconds: 500));
+
+      load.complete(const AdResult.success(null));
+      await tester.pumpAndSettle();
+      expect(find.byKey(adKey), findsNothing);
+      expect(repository.clearedPlacements, isEmpty);
+
+      Navigator.of(homeContext).pop();
+      await tester.pumpAndSettle();
+      expect(find.byKey(adKey), findsOneWidget);
+      expect(repository.bannerLoadCount, 1);
+      expect(repository.clearedPlacements, isEmpty);
+    });
+
+    testWidgets('dialog ở Navigator gốc mở đúng lúc ad tải xong: không gắn '
+        'ad nên không phải huỷ', (tester) async {
+      final repository = await setUpAds();
+      final load = Completer<AdResult<void>>();
+      repository.nextBannerLoad = load.future;
+      late BuildContext tabContext;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Navigator(
+              onGenerateRoute: (_) => MaterialPageRoute<void>(
+                builder: (context) {
+                  tabContext = context;
+                  return bottomBanner();
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+
+      // Cùng 1 frame: hit test chưa kịp xác nhận bị che.
+      await openDialog(tabContext, root: true);
+      load.complete(const AdResult.success(null));
+      await tester.pump();
+      expect(find.byKey(adKey), findsNothing);
+      await tester.pumpAndSettle();
+      expect(find.byKey(adKey), findsNothing);
+      expect(repository.clearedPlacements, isEmpty);
+
+      Navigator.of(tabContext, rootNavigator: true).pop();
+      await tester.pumpAndSettle();
+      expect(find.byKey(adKey), findsOneWidget);
+      expect(repository.bannerLoadCount, 1);
+      expect(repository.clearedPlacements, isEmpty);
+    });
+
+    testWidgets('màn mới dùng chung placement: ad chuyển sang màn mới, không '
+        'huỷ', (tester) async {
+      final repository = await setUpAds();
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          home: Scaffold(body: bottomBanner()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      navigator.currentState!.push(
+        MaterialPageRoute<void>(builder: (_) => Scaffold(body: bottomBanner())),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(adKey), findsOneWidget);
+      expect(repository.clearedPlacements, isEmpty);
+
+      navigator.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(find.byKey(adKey), findsOneWidget);
+      expect(repository.clearedPlacements, isEmpty);
+    });
+
+    testWidgets('pop màn có banner: huỷ ngay khi bắt đầu pop', (tester) async {
+      final repository = await setUpAds();
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(navigatorKey: navigator, home: const Text('Home')),
+      );
+      navigator.currentState!.push(
+        MaterialPageRoute<void>(builder: (_) => Scaffold(body: bottomBanner())),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(adKey), findsOneWidget);
+
+      navigator.currentState!.pop();
+      await tester.pump();
+      await tester.pump();
+      // Màn còn đang trượt ra nhưng ad đã bị bỏ và huỷ.
+      expect(find.byType(AdsBanner), findsOneWidget);
+      expect(find.byKey(adKey), findsNothing);
+      expect(repository.clearedPlacements, contains(_bannerA));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('tới hạn refresh lúc bị che: hết che tải lại 1 lần', (
+      tester,
+    ) async {
+      final repository = await setUpAds();
+      final tabContext = await pumpNestedBanner(
+        tester,
+        refreshRate: const Duration(seconds: 2),
+      );
+      await openDialog(tabContext, root: true);
+      await tester.pumpAndSettle();
+      expect(repository.clearedPlacements, [_bannerA]);
+
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(repository.bannerLoadCount, 1);
+
+      Navigator.of(tabContext, rootNavigator: true).pop();
+      await tester.pumpAndSettle();
+      expect(repository.bannerLoadCount, 2);
+      expect(find.byKey(adKey), findsOneWidget);
+    });
+  });
+
   testWidgets('configured collapse tap passes through to the native ad', (
     tester,
   ) async {

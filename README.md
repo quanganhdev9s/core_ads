@@ -759,6 +759,50 @@ ListenableBuilder(
 )
 ```
 
+The expanded part of an AdMob collapsible banner is drawn outside Flutter: on
+Android it is a separate window (a `PopupWindow`) above the window that draws
+Flutter, on iOS a view the SDK adds to the `UIWindow`. It stays above anything
+Flutter draws, and the SDK closes it only when the banner is destroyed or the
+user collapses it. So `AdsBanner` destroys a collapsible banner as soon as
+Flutter UI covers it, and the app needs no code:
+
+- The banner is covered when its route stops being the top route (the app
+  pushes a screen, opens a dialog, a bottom sheet or a menu route, a full-screen
+  ad screen of the package opens, or the route starts to pop), or when a hit
+  test of the banner strip after each frame finds other Flutter UI on top at all
+  three test points (a dialog or sheet shown on the root navigator over a nested
+  navigator, an `OverlayEntry`). The hit test must give the same answer for two
+  frames in a row.
+- When covered, the slot drops its `AdWidget`, keeps an empty box of the same
+  size and destroys the ad. When uncovered, it loads a new banner, which
+  expands again.
+- A banner that finishes loading while covered, or while the app is in the
+  background, is attached only after the slot is seen uncovered, so no request
+  is wasted on it.
+- When another `AdsBanner` with the same placement is mounted and not covered
+  (a pushed screen that uses the same placement), the ad moves there instead.
+- Leaving the slot's screen (Back) destroys the banner too.
+- AdMob interstitial, App Open and rewarded ads open their own Activity or view
+  controller and cover the expanded part already.
+
+Limits:
+
+- On Android the expanded part stays for a moment after the covering UI
+  opens: the slot needs a frame (two readings for the hit test) to see it is
+  covered, then the Next-Gen SDK removes the popup window right after the
+  banner is destroyed. Measured on Android 17 and Android 9 emulators: about
+  0.1–0.5 s after a dialog, sheet or screen starts opening. On a busy Android
+  9 emulator the window stayed up to about 2 s: its visible part was gone
+  earlier, but the empty window still took touches until it was removed. On
+  iOS the SDK removes the expanded part at once.
+- UI that takes no touches (an `IgnorePointer` toast) or covers only part of
+  the strip does not count. A banner outside the navigator that opens the route
+  (in a `ShellRoute` frame while a sheet opens on the nested navigator) is not
+  covered by it: open such routes on the root navigator.
+- Each cover costs a new banner request. A `SnackBar` over the strip, a page
+  wrapped in `IgnorePointer`, or the package loading screen shown before an
+  interstitial also count as covering.
+
 `CoreAdSlot` wraps an enabled inline ad in `SafeArea` with `top: false` and
 `bottom: true` by default. Set `safeAreaTop` or `safeAreaBottom` on the slot to
 override either inset.
@@ -910,7 +954,11 @@ previous ID fails to load, and reports load failure only after every ID fails.
 
 By default, `AdsBanner` keeps its ad cached after the widget is disposed. Set
 `clearOnDispose: true` to clear it; with a placement used by several mounted
-widgets, the ad is cleared only when the last of them is disposed.
+widgets, the ad is cleared only when the last of them is disposed. A collapsible
+banner (`banner_collapsible`, or a `config` with `collapsible`) is always
+cleared that way, and also when Flutter UI covers it (see above): on Android
+the SDK closes the expanded part only when the banner is destroyed, so a cached
+one would stay on top of the previous screen after Back.
 
 A placement has one cached ad, and the Google Mobile Ads SDK can attach an ad
 to only one `AdWidget`. When two mounted widgets use the same placement

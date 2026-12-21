@@ -299,6 +299,84 @@ Man loading va man native toan man mo tren Navigator goc
 `ShellRoute`) thi van phu ca khung ngoai (thanh tab, banner). Welcome Back mo
 tren `navigatorKey` app truyen vao `startResumeAds`. Widget app dat ngoai
 Navigator goc (vd banner trong `MaterialApp.builder`) thi khong bi che.
+
+Phan bung ra cua banner AdMob collapsible nam ngoai Flutter nen khong man
+Flutter nao che duoc: man ad toan man mo len thi `AdsBanner` huy banner do (xem
+muc duoi). Inter / App Open / reward la Activity / view controller rieng nen tu
+che duoc.
+
+## Banner Collapsible Bi UI Flutter De Len
+
+Phan bung ra nam ngoai lop ve cua Flutter (Android: `PopupWindow`, cua so con
+cua Activity; iOS: view SDK gan thang vao `UIWindow`), nen moi thu Flutter ve
+sau deu nam duoi no. SDK chi dong no khi banner bi huy hoac user thu gon. Base
+Android khong gap vi dialog va Activity moi la cua so rieng. Package chi dung
+API cong khai: bi che thi huy banner, het che thi tai banner moi.
+
+Chi chay voi `AdsBanner` co `config.collapsible`; banner thuong khong doi gi.
+
+Nhan biet bi che (`_AdsBannerState`, `banner_cover_check.dart`):
+
+- Route: `isAdRouteCovered` (`ModalRoute.isCurrent`, `TickerMode`). Goi trong
+  `didChangeDependencies` (route bi de thi bo `AdWidget` ngay frame do) va sau
+  moi frame (bat luc route cua o bat dau pop, khong co thong bao). Bi che theo
+  route la ap dung ngay.
+- Hit test: sau moi frame (`addPostFrameCallback` dang ky lai moi frame, khong
+  tu tao frame) hit test 3 diem (1/4, 1/2, 3/4 be rong, giua chieu cao) cua dai
+  banner bang `WidgetsBinding.hitTestInView`. Diem bi che khi thu trung tren
+  cung khong thuoc banner va khong phai cha cua banner. Bi che khi ca 3 diem
+  (trong man) bi che. Bat duoc dialog / sheet mo o Navigator goc khi o nam
+  trong Navigator long, `OverlayEntry` nhan cham.
+- `BannerCoverProbe` boc o: `RenderProxyBoxWithHitTestBehavior` translucent,
+  luon co trong ket qua hit test khi khong co gi chan phia tren, ke ca luc o la
+  khoang trong khong nhan cham (khong thi trung widget nam duoi o, vd list
+  trong `Stack`, bi bao nham la che). Tra ve cho cha dung ket qua cua con nen
+  cham van di nhu cu.
+- Doi trang thai sau 2 lan doc lien tiep giong nhau; lan doc dau khac trang
+  thai thi `scheduleFrame` de co lan doc thu 2 ca khi UI dung yen. Bo qua luc
+  dang vuot back (`Navigator.userGestureInProgress`, route bi `IgnorePointer`
+  nen diem trung man duoi), luc chua layout. O rong hay nam han ngoai man thi
+  khong bi che.
+
+Xu ly:
+
+- Bi che: o bo `AdWidget`, giu khoang trong dung kich thuoc ad vua hien. Neu
+  da gan ad thi sau frame goi `CoreAds.clear` (huy `BannerAd`), tru khi con
+  `AdsBanner` khac cung placement dang khong bi che (vd man moi day len cung
+  dung placement): ad chuyen sang o do qua `ExclusiveAdMount`.
+- `CoreAds.clear` bao tai lai qua `AdsReloadNotifier`: o dang bi che thi hoan
+  (`_reloadOnUncover`), het che moi tai. Refresh toi han luc bi che cung hoan
+  (`_showing` tinh ca bi che); het che chi tai 1 lan.
+- Het che: ad da bi huy thi tai banner moi; ad tai xong luc bi che (chua gan)
+  thi gan luon, khong tai lai.
+- Moi lan tai xong, ad chi duoc gan sau khi hit test (tu frame toi) xac nhan
+  khong bi che. App o nen thi khong co frame nen ad cho toi khi app mo lai
+  (khong gan roi bi Welcome Back de len ngay).
+- Roi man: `dispose` xoa ad khoi cache (nhu `clearOnDispose`); da huy luc bat
+  dau pop ma chua ai tai lai (`getStatus` la `idle`) thi khong xoa them lan nua.
+
+Gioi han:
+
+- Android: phan bung ra con hien mot chut sau khi UI che mo: o can 1 frame
+  (hit test: 2 lan doc) de biet bi che, roi SDK Next-Gen go cua so popup
+  ngay sau `AdView.destroy()`. Do tren emulator Android 17 va Android 9: khoang
+  0,1-0,5 giay sau khi dialog / sheet / man khac bat dau mo. Emulator Android 9
+  dang chay cham: cua so con toi ~2 giay, phan nhin thay mat tu truoc nhung
+  cua so trong van nhan cham toi luc bi go. iOS go ngay.
+- Package khong tu an cua so popup. Da thu an ngay truoc khi huy
+  (`BannerPopupHider`, dat view goc popup `INVISIBLE`): do xen ke tren emulator
+  Android 9, cua so mat cung luc voi ban khong an; chi tren may cham popup moi
+  thoi nhan cham som hon 0,1-0,5 giay. Loi ich nho, lai phu thuoc ten lop noi
+  bo cua SDK va reflection tren Android 7-9, nen da go (`UPDATE_1.0.1.md`
+  muc 16).
+- Khong tinh: UI khong nhan cham (toast `IgnorePointer`), UI chi de mot phan
+  dai banner, o nam ngoai Navigator mo route (o o khung `ShellRoute` ma sheet
+  mo tren Navigator long).
+- Tinh nham (ton 1 request): `SnackBar` de len dai banner, trang boc
+  `IgnorePointer` (diem trung modal barrier cua chinh route), man loading cua
+  package truoc inter.
+- Moi lan bi che ton 1 request banner moi; banner moi bung lai.
+
 ## Fullscreen Lock
 
 Package dung mot fullscreen lock chung qua `FullscreenAdController`.

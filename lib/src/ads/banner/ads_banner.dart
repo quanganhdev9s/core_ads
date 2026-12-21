@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import '../../core/config/ad_placement.dart';
+import '../../core/enums/ad_load_status.dart';
 import '../../core/enums/ad_type.dart';
 import '../../core/network/ads_network.dart';
 import '../../core/reload/ads_reload_notifier.dart';
@@ -13,6 +14,7 @@ import '../ad_host_showing.dart';
 import '../exclusive_ad_mount.dart';
 import '../../widgets/ads_loading_widget.dart';
 import 'banner_ad_config.dart';
+import 'banner_cover_check.dart';
 
 /// Widget that loads and renders a banner ad for an app-defined placement.
 class AdsBanner extends StatefulWidget {
@@ -68,7 +70,24 @@ class AdsBanner extends StatefulWidget {
   final void Function(AdFailure failure)? onFailed;
 
   /// Whether to clear the cached banner ad when this widget is disposed.
+  ///
+  /// Banner collapsible (`config.collapsible`) luôn bị xoá khỏi cache khi
+  /// widget cuối cùng dùng placement rời đi (pop màn, ô bị gỡ), như base
+  /// Android huỷ `AdView` khi đóng Activity: SDK chỉ đóng phần bung ra (cửa
+  /// sổ popup trên Android) khi banner bị huỷ, giữ lại thì phần bung ra nổi
+  /// trên màn khác.
+  ///
+  /// Banner collapsible bị UI Flutter khác nằm trên (dialog, bottom sheet, màn
+  /// khác, màn ad toàn màn của package) cũng bị huỷ, vì phần bung ra nằm ngoài
+  /// Flutter nên luôn nổi trên mọi thứ Flutter vẽ: ô bỏ `AdWidget`, giữ khoảng
+  /// trống đúng kích thước, rồi xoá ad khỏi cache; hết che thì tải banner mới.
+  /// Biết bị che nhờ route của banner không còn trên cùng, hoặc hit test dải
+  /// banner sau mỗi frame (dialog mở ở Navigator khác). Ad tải xong lúc đang
+  /// bị che thì chờ, hết che mới gắn.
   final bool clearOnDispose;
+
+  /// Rời đi thì xoá ad khỏi cache (xem [clearOnDispose]).
+  bool get _clearsOnDispose => clearOnDispose || config.collapsible;
 
   @override
   State<AdsBanner> createState() => _AdsBannerState();
@@ -91,8 +110,41 @@ class _AdsBannerState extends State<AdsBanner> with WidgetsBindingObserver {
   /// hiện: tải khi màn hiện lại.
   bool _reloadDue = false;
 
-  /// Màn đang hiện (xem [isAdHostShowing]).
-  bool get _showing => isAdHostShowing(context);
+  /// Các banner đang dựng theo placement, để biết placement còn banner khác
+  /// đang hiện (ad sẽ chuyển sang đó, không huỷ).
+  static final Map<AdPlacement, Set<_AdsBannerState>> _users = {};
+
+  // Theo dõi bị che: chỉ banner collapsible (xem [AdsBanner.clearOnDispose]).
+
+  /// Dải banner đang bị che (đã xác nhận): không gắn `AdWidget`.
+  bool _covered = false;
+
+  /// Lần đọc hit test gần nhất và số lần liên tiếp ra cùng kết quả: đổi
+  /// trạng thái sau 2 lần liên tiếp, tránh nhảy theo 1 frame lẻ.
+  bool? _lastReading;
+  int _readingStreak = 0;
+
+  /// Đã xác nhận không bị che kể từ lúc ad tải xong: được gắn `AdWidget`.
+  bool _mountAllowed = false;
+
+  /// Lần build gần nhất có gắn `AdWidget`.
+  bool _adMounted = false;
+
+  /// Kích thước ô lúc đang gắn ad, giữ cho khoảng trống khi bị che.
+  Size? _adSize;
+
+  /// Ad đã bị huỷ (hoặc có yêu cầu tải lại) lúc bị che: hết che thì tải lại.
+  bool _reloadOnUncover = false;
+
+  /// Ô này đã huỷ ad của placement lúc bị che.
+  bool _clearedByCover = false;
+
+  bool _coverCheckScheduled = false;
+
+  bool get _tracksCover => widget.config.collapsible;
+
+  /// Màn đang hiện và dải banner không bị che.
+  bool get _showing => isAdHostShowing(context) && !(_tracksCover && _covered);
 
   @override
   void initState() {
@@ -101,12 +153,14 @@ class _AdsBannerState extends State<AdsBanner> with WidgetsBindingObserver {
     _wasOnline = AdsNetwork.instance.isOnline;
     AdsNetwork.instance.addListener(_onNetworkChanged);
     AdPlacementUsers.add(widget.placement);
+    _users.putIfAbsent(widget.placement, () => {}).add(this);
     AdsReloadNotifier.instance.addPlacementListener(_handlePlacementReload);
     AdsReloadNotifier.instance.addTypeListener(_handleTypeReload);
     if (!widget.config.needsResolvedWidth) {
       _resolvedConfig = widget.config;
       _loadFuture = _load(widget.config);
     }
+    _scheduleCoverCheck();
   }
 
   @override
@@ -116,8 +170,13 @@ class _AdsBannerState extends State<AdsBanner> with WidgetsBindingObserver {
     _refreshTimer?.cancel();
     AdsReloadNotifier.instance.removePlacementListener(_handlePlacementReload);
     AdsReloadNotifier.instance.removeTypeListener(_handleTypeReload);
-    // Màn khác còn dùng placement thì giữ ad trong cache cho màn đó.
-    if (AdPlacementUsers.remove(widget.placement) && widget.clearOnDispose) {
+    _removeUser(widget.placement);
+    // Màn khác còn dùng placement thì giữ ad trong cache cho màn đó. Đã huỷ
+    // lúc bị che (vd lúc bắt đầu pop) mà chưa ai tải lại thì không xoá nữa.
+    if (AdPlacementUsers.remove(widget.placement) &&
+        widget._clearsOnDispose &&
+        !(_clearedByCover &&
+            CoreAds.getStatus(widget.placement) == AdLoadStatus.idle)) {
       CoreAds.clear(widget.placement);
     }
     super.dispose();
@@ -129,7 +188,13 @@ class _AdsBannerState extends State<AdsBanner> with WidgetsBindingObserver {
     // Luôn gọi để nghe route / ticker: màn hiện lại thì hàm này chạy lại. Build
     // chạy ngay sau nên không cần setState.
     final showing = isAdHostShowing(context);
-    if (showing && _reloadDue) {
+    // Route bị đè: bỏ `AdWidget` ngay frame này. Hết đè thì chờ hit test sau
+    // frame xác nhận (route trên cùng mà vẫn có thể bị dialog của Navigator
+    // khác che).
+    if (_tracksCover && isAdRouteCovered(context)) {
+      _setCovered(rebuild: false);
+    }
+    if (showing && _reloadDue && !(_tracksCover && _covered)) {
       _runDueReload(rebuild: false);
     }
   }
@@ -148,11 +213,18 @@ class _AdsBannerState extends State<AdsBanner> with WidgetsBindingObserver {
     final placementChanged = oldWidget.placement != widget.placement;
     if (placementChanged) {
       AdPlacementUsers.add(widget.placement);
+      _users.putIfAbsent(widget.placement, () => {}).add(this);
+      _removeUser(oldWidget.placement);
       if (AdPlacementUsers.remove(oldWidget.placement) &&
-          oldWidget.clearOnDispose) {
+          oldWidget._clearsOnDispose) {
         CoreAds.clear(oldWidget.placement);
       }
     }
+    if (!_tracksCover) {
+      _covered = false;
+      _reloadOnUncover = false;
+    }
+    _scheduleCoverCheck();
 
     if (placementChanged ||
         oldWidget.config != widget.config ||
@@ -171,35 +243,58 @@ class _AdsBannerState extends State<AdsBanner> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final resolvedConfig = _resolveConfig(constraints);
-        if (_resolvedConfig != resolvedConfig) {
-          _resolvedConfig = resolvedConfig;
-          _loadFuture = null;
-          _scheduleLoad(resolvedConfig);
-        }
+    return BannerCoverProbe(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final resolvedConfig = _resolveConfig(constraints);
+          if (_resolvedConfig != resolvedConfig) {
+            _resolvedConfig = resolvedConfig;
+            _loadFuture = null;
+            _scheduleLoad(resolvedConfig);
+          }
 
-        return FutureBuilder<AdResult<void>>(
-          future: _loadFuture,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState != ConnectionState.done) {
-              return widget.loading ??
-                  AdsLoadingWidget(
-                    width: resolvedConfig.resolvedWidth,
-                    height: resolvedConfig.resolvedHeight,
-                  );
-            }
+          return FutureBuilder<AdResult<void>>(
+            future: _loadFuture,
+            builder: (context, snapshot) {
+              _adMounted = false;
+              if (snapshot.connectionState != ConnectionState.done) {
+                return widget.loading ??
+                    AdsLoadingWidget(
+                      width: resolvedConfig.resolvedWidth,
+                      height: resolvedConfig.resolvedHeight,
+                    );
+              }
 
-            final result = snapshot.data;
-            if (result == null || result.isFailure) {
-              return _buildError(context, resolvedConfig);
-            }
+              final result = snapshot.data;
+              if (result == null || result.isFailure) {
+                return _buildError(context, resolvedConfig);
+              }
 
-            return CoreAds.banner(widget.placement);
-          },
-        );
-      },
+              if (_tracksCover && _covered) {
+                return SizedBox.fromSize(
+                  size:
+                      _adSize ??
+                      Size(
+                        resolvedConfig.resolvedWidth,
+                        resolvedConfig.resolvedHeight,
+                      ),
+                );
+              }
+              // Ad vừa tải xong: chờ hit test sau frame xác nhận không bị che.
+              if (_tracksCover && !_mountAllowed) {
+                return widget.loading ??
+                    AdsLoadingWidget(
+                      width: resolvedConfig.resolvedWidth,
+                      height: resolvedConfig.resolvedHeight,
+                    );
+              }
+
+              _adMounted = true;
+              return CoreAds.banner(widget.placement);
+            },
+          );
+        },
+      ),
     );
   }
 
@@ -222,6 +317,16 @@ class _AdsBannerState extends State<AdsBanner> with WidgetsBindingObserver {
     return CoreAds.load(widget.placement, bannerConfig: config).then((result) {
       if (!mounted || token != _loadToken) {
         return result;
+      }
+
+      // Gắn ad chỉ sau khi hit test (từ frame tới) xác nhận không bị che. App
+      // ở nền thì không có frame: chờ app mở lại.
+      _mountAllowed = false;
+      _lastReading = null;
+      _readingStreak = 0;
+      if (_tracksCover) {
+        _scheduleCoverCheck();
+        WidgetsBinding.instance.scheduleFrame();
       }
 
       switch (result) {
@@ -319,14 +424,123 @@ class _AdsBannerState extends State<AdsBanner> with WidgetsBindingObserver {
 
   void _handlePlacementReload(AdPlacement placement) {
     if (placement == widget.placement) {
-      _reload();
+      _reloadUnlessCovered();
     }
   }
 
   void _handleTypeReload(AdType type) {
     if (type == widget.placement.type) {
-      _reload();
+      _reloadUnlessCovered();
     }
+  }
+
+  /// Ad bị xoá / yêu cầu tải lại (kể cả do chính ô này huỷ lúc bị che): đang
+  /// bị che thì chờ hết che mới tải.
+  void _reloadUnlessCovered() {
+    if (_tracksCover && _covered) {
+      _reloadOnUncover = true;
+      return;
+    }
+    _reload();
+  }
+
+  void _removeUser(AdPlacement placement) {
+    final users = _users[placement];
+    users?.remove(this);
+    if (users != null && users.isEmpty) _users.remove(placement);
+  }
+
+  /// Kiểm tra bị che sau mỗi frame, chỉ khi banner collapsible. Đăng ký lại
+  /// cho frame sau mỗi lần chạy; không tự tạo frame (UI đứng yên thì không có
+  /// gì đổi để kiểm).
+  void _scheduleCoverCheck() {
+    if (_coverCheckScheduled || !_tracksCover || !mounted) return;
+    _coverCheckScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback(_checkCover);
+  }
+
+  void _checkCover(Duration _) {
+    _coverCheckScheduled = false;
+    if (!mounted || !_tracksCover) return;
+    _scheduleCoverCheck();
+
+    // Route bị đè (kể cả route của banner đang pop): áp dụng ngay.
+    if (isAdRouteCovered(context)) {
+      _lastReading = null;
+      _readingStreak = 0;
+      _setCovered();
+      return;
+    }
+
+    final probe = context.findRenderObject();
+    if (probe is! RenderBannerCoverProbe) return;
+    if (_adMounted && probe.hasSize && !probe.size.isEmpty) {
+      _adSize = probe.size;
+    }
+    final reading = readBannerCovered(context, probe);
+    if (reading == null) return;
+    if (reading == _lastReading) {
+      if (_readingStreak >= 2) return;
+      _readingStreak++;
+    } else {
+      _lastReading = reading;
+      _readingStreak = 1;
+    }
+    if (_readingStreak < 2) {
+      // Cần thêm 1 lần đọc để xác nhận, kể cả khi UI đã đứng yên.
+      WidgetsBinding.instance.scheduleFrame();
+      return;
+    }
+    if (reading) {
+      _setCovered();
+    } else {
+      _setUncovered();
+    }
+  }
+
+  /// Bỏ `AdWidget` (giữ khoảng trống), sau frame thì huỷ ad nếu đã gắn: SDK
+  /// chỉ đóng phần bung ra khi banner bị huỷ.
+  void _setCovered({bool rebuild = true}) {
+    if (_covered) return;
+    _covered = true;
+    _mountAllowed = false;
+    final hadAd = _adMounted;
+    if (rebuild) setState(() {});
+    if (hadAd) _destroyAfterFrame();
+  }
+
+  void _destroyAfterFrame() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_covered || _adMounted) return;
+      // Placement dùng chung với banner khác đang hiện (vd màn mới đè lên
+      // cũng dùng placement này): ad chuyển sang đó, không huỷ.
+      final others = _users[widget.placement] ?? const {};
+      if (others.any((user) => !identical(user, this) && !user._covered)) {
+        return;
+      }
+      _reloadOnUncover = true;
+      _clearedByCover = true;
+      CoreAds.clear(widget.placement);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _setUncovered() {
+    final wasCovered = _covered;
+    final wasAllowed = _mountAllowed;
+    _covered = false;
+    _mountAllowed = true;
+    if (wasCovered && _reloadOnUncover) {
+      // Ad đã bị huỷ: tải banner mới (mạng lỗi thì ô lỗi, có mạng lại tự tải).
+      _reloadOnUncover = false;
+      _reload();
+      return;
+    }
+    if (wasCovered && _reloadDue) {
+      _runDueReload(rebuild: true);
+      return;
+    }
+    if (wasCovered || !wasAllowed) setState(() {});
   }
 
   void _reload() {

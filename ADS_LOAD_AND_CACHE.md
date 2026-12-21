@@ -404,6 +404,20 @@ ad instance không thể mount ở nhiều vị trí trong widget tree.
 - `AdsBanner` mặc định `clearOnDispose: false`: widget dispose thì banner vẫn
   nằm trong cache cho lần sau. `clearOnDispose: true` thì gọi
   `CoreAds.clear(placement)` khi widget cuối cùng dùng placement rời đi.
+- Banner collapsible (`banner_collapsible`, `config.collapsible`) luôn bị xoá
+  như `clearOnDispose: true`: trên Android SDK chỉ đóng phần bung ra (cửa sổ
+  popup) khi banner bị huỷ, giữ trong cache thì phần bung ra nổi trên màn
+  trước sau khi Back. Quay lại màn thì tải banner mới (base Android cũng huỷ
+  `AdView` khi đóng Activity).
+- Banner collapsible bị UI Flutter khác che (route bị đè, hoặc hit test sau
+  frame thấy UI khác nằm trên): ô bỏ `AdWidget` rồi gọi `CoreAds.clear` (huỷ
+  ad) nếu đã gắn, trừ khi ô khác cùng placement đang không bị che (ad chuyển
+  sang đó). Lệnh tải lại do xoá cache báo về lúc đang che thì hoãn; hết che
+  mới tải banner mới (1 request). Chi tiết: `ADS_SHOW.md`, mục "Banner
+  Collapsible Bi UI Flutter De Len".
+- Banner collapsible tải xong lúc bị che hay app ở nền: ad nằm sẵn trong cache,
+  ô vẫn hiện khung chờ; thấy hết che mới gắn ad (không tải lại). Mỗi lần tải
+  xong đều chờ hit test xác nhận không bị che rồi mới gắn.
 
 ### Native
 
