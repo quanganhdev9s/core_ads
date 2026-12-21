@@ -32,8 +32,9 @@ enum AdSlotStatus {
   /// Tải xong, ad đang được vẽ vào ô.
   loaded,
 
-  /// Native đã vào vùng nhìn thấy (`AdsNative.onVisible`). Banner và native
-  /// collapsible chỉ báo tới [loaded].
+  /// Native đã lên màn (`AdsNative.onVisible`): vào vùng nhìn thấy và view
+  /// nền tảng đã vẽ nó (chờ tối đa 2 giây). Banner và native collapsible chỉ
+  /// báo tới [loaded].
   shown,
 
   /// Ô không có quảng cáo: placement tắt / thiếu trong JSON, Premium, plan

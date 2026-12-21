@@ -3,7 +3,8 @@ import Flutter
 public final class CoreAdsPlugin: NSObject, FlutterPlugin {
   public static func register(with registrar: FlutterPluginRegistrar) {
     // Native đã tải: đọc headline (native_check), chuyển sang placement khác và
-    // vẽ lại bằng template của nó. iOS không có Install Referrer: Dart tự bỏ qua.
+    // vẽ lại bằng template của nó, chờ view của nó lên màn (Dart chỉ báo `shown`
+    // sau lúc này). iOS không có Install Referrer: Dart tự bỏ qua.
     let nativeAdChannel = FlutterMethodChannel(
       name: "core_ads/native_ad", binaryMessenger: registrar.messenger()
     )
@@ -18,6 +19,19 @@ public final class CoreAdsPlugin: NSObject, FlutterPlugin {
           return
         }
         result(NativeCollapsibleState.shared.headline(key))
+      case "drawn":
+        guard let key = args?["placementKey"] as? String else {
+          result(FlutterError(
+            code: "invalid_arguments", message: "placementKey is required", details: nil
+          ))
+          return
+        }
+        // Không phải view của factory package: không biết lúc vẽ, Dart giữ cách cũ.
+        guard let view = NativeCollapsibleState.shared.view(key) else {
+          result(nil)
+          return
+        }
+        NativeAdDrawWatcher.await(view) { drawn in result(drawn) }
       case "transfer":
         guard let from = args?["fromKey"] as? String, let to = args?["toKey"] as? String,
           let factoryId = args?["factoryId"] as? String

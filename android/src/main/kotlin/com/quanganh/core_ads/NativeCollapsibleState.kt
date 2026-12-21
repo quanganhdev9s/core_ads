@@ -66,6 +66,15 @@ internal object NativeCollapsibleState {
         bindingsByPlacement.clear()
     }
 
+    /** View native đang gắn với [placementKey]; null khi không có (ad không vẽ bằng factory của package). */
+    fun view(placementKey: String): NativeAdView? {
+        val binding = bindingsByPlacement[placementKey] ?: return null
+        return binding.view.get() ?: run {
+            bindingsByPlacement.remove(placementKey)
+            null
+        }
+    }
+
     /** Headline của native đang gắn với [placementKey] (dùng cho `native_check`). */
     fun headline(placementKey: String): String? {
         val binding = bindingsByPlacement[placementKey] ?: return null

@@ -26,6 +26,7 @@ import '../../ads/rewarded/reward_manager.dart';
 import '../../ads/rewarded_interstitial/rewarded_interstitial_manager.dart';
 import '../../consent/consent_manager.dart';
 import '../../services/ads_service.dart';
+import '../../services/native_ad_drawn.dart';
 import '../../services/native_ad_transfer.dart';
 
 /// Default repository that coordinates app calls with ad managers.
@@ -399,6 +400,14 @@ class AdsRepositoryImpl implements AdsRepository {
             : null,
       ),
     );
+  }
+
+  /// Chờ native của [placement] vẽ khung đầu trên màn ([NativeAdDrawn]); null
+  /// khi service không báo được.
+  Future<bool?> nativeDrawn(AdPlacement placement) async {
+    final Object drawn = service;
+    if (drawn is! NativeAdDrawn) return null;
+    return drawn.nativeDrawn(placement);
   }
 
   /// Headline của native đang giữ cho [placement] (dùng cho `native_check`).

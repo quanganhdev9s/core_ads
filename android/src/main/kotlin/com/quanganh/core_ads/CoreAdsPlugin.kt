@@ -27,7 +27,8 @@ class CoreAdsPlugin : FlutterPlugin {
                 else result.notImplemented()
             }
         }
-        // Native đã tải: đọc headline (native_check), chuyển sang placement khác và vẽ lại bằng template của nó.
+        // Native đã tải: đọc headline (native_check), chuyển sang placement khác và vẽ lại bằng template của nó, chờ
+        // view của nó vẽ khung đầu trên màn (Dart chỉ báo `shown` sau lúc này).
         nativeAdChannel = MethodChannel(binding.binaryMessenger, "core_ads/native_ad").apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -35,6 +36,14 @@ class CoreAdsPlugin : FlutterPlugin {
                         val key = call.argument<String>("placementKey")
                         if (key == null) result.error("invalid_arguments", "placementKey is required", null)
                         else result.success(NativeCollapsibleState.headline(key))
+                    }
+                    "drawn" -> {
+                        val key = call.argument<String>("placementKey")
+                        val view = key?.let { NativeCollapsibleState.view(it) }
+                        if (key == null) result.error("invalid_arguments", "placementKey is required", null)
+                        // Không phải view của factory package: không biết lúc vẽ, Dart giữ cách cũ.
+                        else if (view == null) result.success(null)
+                        else NativeAdDrawWatcher.await(view) { drawn -> result.success(drawn) }
                     }
                     "transfer" -> {
                         val from = call.argument<String>("fromKey")

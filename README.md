@@ -920,8 +920,10 @@ Onboarding Next button that waits for the page's native):
 - `loading`: a load started (first load, retry after a failure, refresh).
 - `loaded`: the ad loaded and is being drawn, but may not be on screen yet.
   To wait until a native is on screen, wait for `shown` or `unavailable`.
-- `shown`: the native entered the visible area. Banners and collapsible
-  natives stop at `loaded`.
+- `shown`: the native is on screen: it entered the visible area and its
+  platform view drew it (Android and iOS report the first draw of the package's
+  native layouts; the slot waits at most 2 seconds for it). Banners and
+  collapsible natives stop at `loaded`.
 - `unavailable`: no ad for now (placement off or missing, Premium, a plan that
   cannot render inline, a failed load, no network, no-fill backoff). A later
   retry reports `loading` again.
@@ -1121,7 +1123,9 @@ plus `Card1`, on Android and iOS. Apps may still register their own factory IDs
 (on Android with the Next-Gen classes, see
 [Android: Next-Gen SDK only](#android-next-gen-sdk-only)).
 `AdsNative` and `AdsCollapsibleNative` show the matching `NativeAdShimmer` while
-loading unless the app supplies a custom loading widget.
+loading unless the app supplies a custom loading widget. After the ad loads, the
+loading widget stays over it until the platform view has drawn the native (at
+most 2 seconds), so the slot never shows an empty box between the two.
 
 The package templates put the AdChoices icon in the top-left corner, as the
 Android base does, because the top-right corner belongs to the close / Next /

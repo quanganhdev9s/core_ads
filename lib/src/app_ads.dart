@@ -212,6 +212,18 @@ class CoreAds {
     return repository.handleAppResume(placement);
   }
 
+  /// Chờ native của [placement] vẽ khung đầu trên màn: view nền tảng của
+  /// `AdWidget` đã vào cửa sổ và vẽ. true = đã vẽ; false = view rời màn hoặc
+  /// quá lâu chưa vẽ; null = không biết (ad không vẽ bằng factory native của
+  /// package, hoặc service không báo được). `AdsNative` chờ báo này rồi mới
+  /// gọi `onVisible`.
+  static Future<bool?> nativeDrawn(AdPlacement placement) async {
+    final repository = _repository;
+    return repository is AdsRepositoryImpl
+        ? repository.nativeDrawn(placement)
+        : null;
+  }
+
   /// Headline của native đã tải cho [placement] (đọc ở factory native của
   /// package). Dùng cho `native_check`; null khi không có ad hoặc service
   /// không đọc được.

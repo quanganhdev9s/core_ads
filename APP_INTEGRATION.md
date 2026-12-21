@@ -623,10 +623,12 @@ liệu cấu hình. Ví dụ v111:
     tạo), hoặc ô đang chờ màn hiện mới tải. Chưa phải "không có ad": dùng được
     thì ô tự tải.
   - `loading`: đang tải (lần đầu, thử lại sau lỗi, refresh).
-  - `loaded`: tải xong, đang vẽ, chưa chắc đã nằm trên màn. Màn cần chờ
-    native hiện thì chờ `shown` hoặc `unavailable`.
-  - `shown`: native đã vào vùng nhìn thấy. Banner và native thu gọn chỉ báo
-    tới `loaded`.
+  - `loaded`: tải xong, đang vẽ, chưa chắc đã nằm trên màn (shimmer vẫn phủ
+    lên ad tới khi view nền tảng vẽ xong). Màn cần chờ native hiện thì chờ
+    `shown` hoặc `unavailable`.
+  - `shown`: native đã lên màn: vào vùng nhìn thấy và view nền tảng đã vẽ nó
+    (Android, iOS báo lượt vẽ đầu của layout native của package; ô chờ tối đa
+    2 giây). Banner và native thu gọn chỉ báo tới `loaded`.
   - `unavailable`: không có ad: placement tắt / thiếu, Premium, tải lỗi, mất
     mạng, đang nghỉ sau no-fill. Ô tự thử lại thì báo `loading` lần nữa.
 

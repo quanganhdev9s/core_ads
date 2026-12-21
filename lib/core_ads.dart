@@ -25,6 +25,7 @@ export 'src/core/results/ad_result.dart';
 export 'src/domain/repositories/ads_repository.dart';
 export 'src/services/ads_service.dart';
 export 'src/services/google_ads_service.dart';
+export 'src/services/native_ad_drawn.dart';
 export 'src/services/native_ad_transfer.dart';
 export 'src/app_ads.dart';
 export 'src/ads/app_open/ads_app_lifecycle_observer.dart';

@@ -23,10 +23,11 @@ import '../ads/banner/banner_ad_config.dart';
 import 'ad_error_codes.dart';
 import '../ads/native/native_ad_style.dart';
 import 'ads_service.dart';
+import 'native_ad_drawn.dart';
 import 'native_ad_transfer.dart';
 
 /// Google Mobile Ads implementation of [AdsService].
-class GoogleAdsService implements AdsService, NativeAdTransfer {
+class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
   /// Creates a Google Mobile Ads service.
   GoogleAdsService({this.adRequest});
 
@@ -298,6 +299,19 @@ class GoogleAdsService implements AdsService, NativeAdTransfer {
       });
     } catch (error) {
       _logger.log('${placement.key}: cannot read native headline: $error');
+      return null;
+    }
+  }
+
+  @override
+  Future<bool?> nativeDrawn(AdPlacement placement) async {
+    if (_nativeAds[placement] == null) return null;
+    try {
+      return await _nativeChannel.invokeMethod<bool>('drawn', {
+        'placementKey': placement.key,
+      });
+    } catch (error) {
+      _logger.log('${placement.key}: cannot wait for native draw: $error');
       return null;
     }
   }

@@ -72,6 +72,12 @@ final class NativeCollapsibleState {
     bindingsByPlacement.removeAll()
   }
 
+  /// View native đang gắn với [placementKey]; nil khi không có (ad không vẽ
+  /// bằng factory của package).
+  func view(_ placementKey: String) -> NativeAdView? {
+    liveBinding(placementKey)?.view
+  }
+
   /// Headline của native đang gắn với [placementKey] (dùng cho `native_check`).
   func headline(_ placementKey: String) -> String? {
     liveBinding(placementKey)?.ad?.headline

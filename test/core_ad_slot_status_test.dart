@@ -164,6 +164,65 @@ void main() {
     await cleanUp(tester, ads);
   });
 
+  testWidgets('shown waits until the platform view has drawn the native', (
+    tester,
+  ) async {
+    final service = _DrawGatedService();
+    final ads = controller(service);
+    expect((await ads.initialize()).isSuccess, isTrue);
+    final statuses = await pumpSlot(tester, ads);
+    await tester.pump();
+    service.finish(const AdResult.success(null));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    // Flutter đã thấy ô, view nền tảng chưa vẽ: chưa phải shown, shimmer
+    // vẫn phủ lên ad để ô không trống.
+    expect(statuses, [AdSlotStatus.loading, AdSlotStatus.loaded]);
+    expect(service.drawWaits, 1);
+    expect(find.byKey(_adKey), findsOneWidget);
+    expect(find.byType(NativeAdShimmer), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(statuses.last, AdSlotStatus.loaded);
+    expect(service.drawWaits, 1);
+    expect(find.byType(NativeAdShimmer), findsOneWidget);
+
+    service.drawn.complete(true);
+    await tester.pump();
+    expect(statuses, [
+      AdSlotStatus.loading,
+      AdSlotStatus.loaded,
+      AdSlotStatus.shown,
+    ]);
+    expect(find.byType(NativeAdShimmer), findsNothing);
+    expect(find.byKey(_adKey), findsOneWidget);
+
+    await cleanUp(tester, ads);
+  });
+
+  testWidgets('shown still comes after 2 s when the draw is never reported', (
+    tester,
+  ) async {
+    final service = _DrawGatedService();
+    final ads = controller(service);
+    expect((await ads.initialize()).isSuccess, isTrue);
+    final statuses = await pumpSlot(tester, ads);
+    await tester.pump();
+    service.finish(const AdResult.success(null));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1900));
+    expect(statuses.last, AdSlotStatus.loaded);
+    expect(find.byType(NativeAdShimmer), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(statuses.last, AdSlotStatus.shown);
+    expect(find.byType(NativeAdShimmer), findsNothing);
+
+    await cleanUp(tester, ads);
+  });
+
   testWidgets('no network at all reports unavailable', (tester) async {
     AdsNetwork.instance.debugOverride(AdsNetworkStatus.offline);
     final service = _GatedService();
@@ -177,6 +236,22 @@ void main() {
 
     await cleanUp(tester, ads);
   });
+}
+
+/// Widget service trả cho ad đã tải.
+const _adKey = Key('native ad');
+
+/// Như [_GatedService], thêm báo vẽ của nền tảng: chờ tới khi test hoàn tất
+/// [drawn]; đếm số lần ô hỏi.
+class _DrawGatedService extends _GatedService implements NativeAdDrawn {
+  final drawn = Completer<bool?>();
+  int drawWaits = 0;
+
+  @override
+  Future<bool?> nativeDrawn(AdPlacement placement) {
+    drawWaits++;
+    return drawn.future;
+  }
 }
 
 /// Lượt tải chờ tới khi test gọi [finish]; đếm số lượt tải.
@@ -221,7 +296,7 @@ class _GatedService implements AdsService {
   Widget banner(AdPlacement placement) => const SizedBox.shrink();
 
   @override
-  Widget nativeAd(AdPlacement placement) => const SizedBox.expand();
+  Widget nativeAd(AdPlacement placement) => const SizedBox.expand(key: _adKey);
 
   @override
   Future<void> clear(AdPlacement placement) async {}

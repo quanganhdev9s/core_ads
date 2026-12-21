@@ -19,8 +19,12 @@ import 'native_ad_shimmer.dart';
 /// - Khi widget được tạo, [CoreAds.load] tải ad hoặc lấy ad đã có trong cache.
 ///   [onLoaded] chỉ báo tải thành công, chưa có nghĩa ad đã xuất hiện.
 /// - Khi ad được vẽ trong route và vùng nhìn thấy, [onVisible] được gọi.
-///   Nếu có [refreshRate], thời gian tải lại bắt đầu từ thời điểm này; timer
-///   dừng khi ad khuất màn hình hoặc app không còn ở foreground.
+///   Lần đầu của mỗi ad, widget chờ view nền tảng vẽ khung đầu
+///   ([CoreAds.nativeDrawn], tối đa 2 giây): Flutter thấy ô sớm hơn lúc
+///   platform view của `AdWidget` vẽ xong. Trong lúc chờ, [loading] (mặc định
+///   shimmer) vẫn phủ lên ad để ô không trống. Nếu có [refreshRate], thời
+///   gian tải lại bắt đầu từ thời điểm này; timer dừng khi ad khuất màn hình
+///   hoặc app không còn ở foreground.
 /// - Hết [refreshRate], widget xóa ad hiện tại qua [CoreAds.clear]. Thông báo
 ///   reload từ CoreAds khiến widget tải ad mới và bắt đầu chu kỳ tiếp theo
 ///   sau khi ad mới xuất hiện. Lỗi tải hiển thị [error] hoặc [errorBuilder].
@@ -62,7 +66,10 @@ class AdsNative extends StatefulWidget {
   /// Native ad placement to render.
   final AdPlacement placement;
 
-  /// Widget shown while the native ad is loading.
+  /// Widget shown while the native ad is loading, and after it loads over the
+  /// ad until the platform view has drawn it (so the slot never shows an empty
+  /// box in between). Defaults to a [NativeAdShimmer] of the placement's
+  /// template.
   final Widget? loading;
 
   /// Widget shown when the native ad fails to load.
@@ -88,7 +95,9 @@ class AdsNative extends StatefulWidget {
   /// Called whenever an initial load, retry, or refresh starts.
   final VoidCallback? onLoading;
 
-  /// Called when the loaded native ad enters the visible viewport.
+  /// Called when the loaded native ad enters the visible viewport and, the
+  /// first time for each ad, its platform view has drawn it (waits at most 2
+  /// seconds for that report).
   final VoidCallback? onVisible;
 
   /// Called when this native widget fails to load.
@@ -104,6 +113,9 @@ class AdsNative extends StatefulWidget {
   @override
   State<AdsNative> createState() => _AdsNativeState();
 }
+
+/// Chờ view nền tảng vẽ native lâu nhất bao lâu rồi vẫn gọi `onVisible`.
+const _nativeDrawWait = Duration(seconds: 2);
 
 class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
   final GlobalKey _adKey = GlobalKey();
@@ -127,6 +139,12 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
 
   /// Lượt tải gần nhất đã lỗi: ô đang hiện phần lỗi (thường là trống).
   bool _failed = false;
+
+  /// Lượt tải mà view nền tảng đã vẽ trên màn (hoặc đã hết chờ).
+  int _drawnToken = -1;
+
+  /// Lượt tải đang chờ báo vẽ: mỗi lượt chỉ hỏi một lần.
+  int _drawWaitToken = -1;
 
   /// Lần đọc mạng trước, để biết lúc có mạng lại.
   bool _wasOnline = true;
@@ -223,13 +241,7 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
           if (_retryingAfterFailure) return _buildError(context);
-          return widget.loading ??
-              NativeAdShimmer(
-                factoryId: widget.placement.nativeFactoryId,
-                width: widget.width,
-                height: widget.height,
-                style: widget.placement.nativeStyle,
-              );
+          return _buildLoading();
         }
 
         if (snapshot.hasError) {
@@ -245,11 +257,21 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
           onPaint: () {
             if (_lastVisibleAt == null) _scheduleVisibilityCheck();
           },
-          child: SizedBox(
-            key: _adKey,
-            width: widget.width,
-            height: widget.height,
-            child: CoreAds.nativeAd(widget.placement),
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+              SizedBox(
+                key: _adKey,
+                width: widget.width,
+                height: widget.height,
+                child: CoreAds.nativeAd(widget.placement),
+              ),
+              // Platform view của AdWidget cần thêm một lúc mới vẽ khung đầu:
+              // giữ khung chờ phủ lên tới khi nền tảng báo đã vẽ (hoặc hết
+              // chờ), để ô không trống giữa lúc tải xong và lúc ad hiện.
+              if (_drawnToken != _loadedToken)
+                Positioned.fill(child: _buildLoading()),
+            ],
           ),
         );
       },
@@ -257,6 +279,15 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
     if (!AdsNative.debugShowPlacementLabel) return ad;
     return ad;
   }
+
+  Widget _buildLoading() =>
+      widget.loading ??
+      NativeAdShimmer(
+        factoryId: widget.placement.nativeFactoryId,
+        width: widget.width,
+        height: widget.height,
+        style: widget.placement.nativeStyle,
+      );
 
   Future<AdResult<void>> _load() {
     final token = ++_loadToken;
@@ -271,6 +302,10 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
         case AdSuccess<void>():
           _loadedToken = token;
           widget.onLoaded?.call();
+          // Hỏi ngay, không đợi ô vào vùng nhìn thấy: native ở tab ẩn / chưa
+          // cuộn tới cũng được gỡ khung chờ (hết vẽ hoặc hết chờ), không để
+          // shimmer chạy mãi.
+          _awaitDrawn();
         case AdFailed<void>(failure: final failure):
           _failed = true;
           _refreshTimer?.cancel();
@@ -352,21 +387,47 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
     _visibilityCheckScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _visibilityCheckScheduled = false;
-      if (!mounted) return;
-      if (_failureRetryDue) {
-        _retryAfterFailureIfShowing();
-        return;
-      }
-      if (_loadedToken != _loadToken || !_isAdVisible()) {
-        _refreshTimer?.cancel();
-        _lastVisibleAt = null;
-        return;
-      }
-      if (_lastVisibleAt != null) return;
-      _lastVisibleAt = DateTime.now();
-      widget.onVisible?.call();
-      if (mounted && _loadedToken == _loadToken) _startRefreshTimer();
+      _checkVisibility();
     });
+  }
+
+  void _checkVisibility() {
+    if (!mounted) return;
+    if (_failureRetryDue) {
+      _retryAfterFailureIfShowing();
+      return;
+    }
+    if (_loadedToken != _loadToken || !_isAdVisible()) {
+      _refreshTimer?.cancel();
+      _lastVisibleAt = null;
+      return;
+    }
+    if (_lastVisibleAt != null) return;
+    if (_drawnToken != _loadedToken) {
+      _awaitDrawn();
+      return;
+    }
+    _lastVisibleAt = DateTime.now();
+    widget.onVisible?.call();
+    if (mounted && _loadedToken == _loadToken) _startRefreshTimer();
+  }
+
+  /// Platform view của `AdWidget` vẽ khung đầu chậm hơn lúc Flutter thấy ô
+  /// (ô trống vài trăm ms). Chờ nền tảng báo đã vẽ, tối đa [_nativeDrawWait],
+  /// rồi gỡ khung chờ và kiểm tra lại để gọi `onVisible`. Gọi lúc tải xong;
+  /// mỗi lượt tải chỉ hỏi một lần.
+  void _awaitDrawn() {
+    final token = _loadedToken;
+    if (_drawWaitToken == token) return;
+    _drawWaitToken = token;
+    CoreAds.nativeDrawn(widget.placement)
+        .timeout(_nativeDrawWait, onTimeout: () => null)
+        .catchError((Object _) => null)
+        .then((_) {
+          if (!mounted || token != _loadedToken) return;
+          setState(() => _drawnToken = token);
+          _checkVisibility();
+        });
   }
 
   bool _isAdVisible() {
