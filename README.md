@@ -192,6 +192,19 @@ is a real example. What the host app must build around the package (screens,
 call sites, user flags, resume) is listed in
 [APP_INTEGRATION.md](APP_INTEGRATION.md).
 
+Wait for the config before the first `applyRemoteJson`, on every launch (as the
+Android base 1.0.2 does). Start `fetchAndActivate()` as the app opens without
+awaiting it, then wait for that fetch to finish (success or failure) for at
+most 5 seconds before the first `applyRemoteJson`; the wait is part of the
+Splash minimum time. On failure or timeout use the value activated last time
+(Firebase keeps it on the device). An empty string means no config yet (a
+first install whose fetch failed): skip `AdScript.selectScenario` and
+`applyRemoteJson` (an empty string is invalid JSON), still call `initialize()`,
+and Splash goes on without ads. Applying too early leaves Splash on an empty
+config on a first install; applying an old value and then a new one a few
+seconds later reinitializes `CoreAds` and drops loaded ads. Steps and code:
+[APP_INTEGRATION.md](APP_INTEGRATION.md), section 1.
+
 Declare the placement names (the keys of the web JSON) once in the app and pass
 those constants to every call; never type a key string at the call site. A
 mistyped key is treated as a missing placement and silently shows nothing.
@@ -207,12 +220,6 @@ abstract final class AdKeys {
 ```
 
 ```dart
-final scenario = AdScript.selectScenario(
-  remoteConfigJson,
-  isPremium: user.isPremium,
-  isMarketingUser: adjustAttribution.isPaid, // unknown source -> false
-  isTestDevice: isTestAdDevice,
-);
 final ads = AdScenarioController(
   // No initialScript: the package bundles no default config, so there are
   // no ads until the first applyRemoteJson succeeds.
@@ -222,8 +229,17 @@ final ads = AdScenarioController(
     adUnitIds: ids,
   ),
 );
-// The first config needs an explicit scenario (`scenario_required` otherwise).
-await ads.applyRemoteJson(remoteConfigJson, scenario: scenario);
+// Empty string = no config yet (see above): skip it, only initialize.
+if (remoteConfigJson.isNotEmpty) {
+  final scenario = AdScript.selectScenario(
+    remoteConfigJson,
+    isPremium: user.isPremium,
+    isMarketingUser: adjustAttribution.isPaid, // unknown source -> false
+    isTestDevice: isTestAdDevice,
+  );
+  // The first config needs an explicit scenario (`scenario_required` otherwise).
+  await ads.applyRemoteJson(remoteConfigJson, scenario: scenario);
+}
 await ads.initialize();
 
 // At a screen's inline ad location:
@@ -376,7 +392,11 @@ directions) and `inter_gap_ignore`. All times are in milliseconds.
 ### Splash
 
 Call `showSplashAds(context, AdKeys.adsSplash, loading: ..., readyTimeout: ...)`
-from the Splash screen. It runs the flow like `showFullscreenAds`.
+from the Splash screen, only after waiting for the config and applying it
+(see Remote Config ad script). Called earlier, the script is still empty: the
+call returns without an ad, `splashTimeout` is only the default, nothing is
+marked for `splash_fallback`, and preloads load nothing. It runs the flow like
+`showFullscreenAds`.
 `splash_timeout_ms` belongs to the app's Splash screen, so the package does not
 apply it: the app reads `script.settings.splashTimeout` and passes it (or the
 time left on Splash) as `readyTimeout`; past it the call returns without an

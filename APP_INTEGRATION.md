@@ -49,8 +49,51 @@ biểu tượng nằm góc trên phải, dưới nút X của widget Flutter.
 
 1. Fetch + activate Remote Config, lấy chuỗi JSON quảng cáo. Base không đóng
    gói cấu hình mặc định nào: chưa có JSON thì không có quảng cáo (cũng là
-   cách base Android làm). App muốn có cấu hình ngay lúc mở thì tự lưu bản
-   Remote Config lần trước rồi truyền qua `initialScript`.
+   cách base Android làm).
+
+   **Mọi lần mở app, chờ cấu hình trước lần `applyRemoteJson` đầu tiên**
+   (như base Android 1.0.2):
+
+   - Bắt đầu fetch ngay khi app mở (đầu `main()`, sau
+     `Firebase.initializeApp`), không chờ ở đó: fetch chạy song song với khởi
+     tạo Adjust, UI Splash.
+   - Trước `applyRemoteJson` lần đầu: chờ fetch của lần mở này xong (thành hay
+     lỗi đều được), tối đa 5 giây. Thời gian chờ nằm trong thời gian tối thiểu
+     của màn Splash, không cộng thêm. Fetch thường xong trong lúc Splash đang
+     hiện, nên ít khi phải chờ thêm.
+   - Fetch xong: dùng bản mới. Lỗi hoặc quá 5 giây: dùng bản đã activate lần
+     trước (Firebase giữ trên máy, `getString` đọc được sau
+     `ensureInitialized()`); bản mới về sau thì áp ở bước 5.
+   - Chưa có bản nào (lần cài đầu mà fetch lỗi / quá giờ, chuỗi rỗng): bỏ qua
+     `AdScript.selectScenario` và `applyRemoteJson` (chuỗi rỗng là JSON hỏng,
+     `selectScenario` báo `FormatException`), vẫn gọi `initialize()` để xin
+     đồng ý và khởi tạo SDK. Lần mở này Splash không có quảng cáo.
+
+   Vì sao phải chờ:
+
+   - Lần cài đầu chưa có bản lưu: áp trước khi fetch xong thì cấu hình trống,
+     Splash không có quảng cáo, không ghi bù `splash_fallback`, không tải sẵn
+     native Language / Onboarding, đúng lúc user mới (thường từ chiến dịch) vào
+     app.
+   - Các lần sau: áp bản cũ rồi vài giây sau áp bản mới thì `applyRemoteJson`
+     khởi tạo lại CoreAds, bỏ các ad đã tải.
+
+   ```dart
+   // Đầu main(), sau Firebase.initializeApp: bắt đầu fetch, không chờ.
+   final remoteConfig = FirebaseRemoteConfig.instance;
+   await remoteConfig.ensureInitialized(); // nạp bản đã activate lần trước
+   final configFetch = remoteConfig.fetchAndActivate().then<void>(
+     (_) {},
+     onError: (Object _) {}, // mất mạng: dùng bản lần trước
+   );
+
+   // Trước applyRemoteJson lần đầu: chờ tối đa 5 giây.
+   await configFetch.timeout(const Duration(seconds: 5), onTimeout: () {});
+   final json = remoteConfig.getString('ad_config'); // tên key của app
+   ```
+
+   App tự lưu cấu hình theo cách riêng (không dùng bản Firebase giữ) thì
+   truyền bản đó qua `initialScript`.
 2. Xác định nhóm user:
    - `isPremium`: user Premium → không quảng cáo.
    - `isMarketingUser`: Adjust ghi nhận user từ chiến dịch. **Chưa có
@@ -61,12 +104,6 @@ biểu tượng nằm góc trên phải, dưới nút X của widget Flutter.
 ```dart
 final appNavigatorKey = GlobalKey<NavigatorState>(); // gắn vào MaterialApp
 
-final scenario = AdScript.selectScenario(
-  json,
-  isPremium: user.isPremium,
-  isMarketingUser: adjust.isPaidInstall,
-  isTestDevice: isTestDevice,
-);
 final ads = AdScenarioController(
   // Bỏ trống initialScript = chưa có cấu hình, không quảng cáo.
   resolveAdUnitIds: (name, type) => googleTestIds[type]!, // chỉ dùng khi useTestIds
@@ -83,8 +120,17 @@ final ads = AdScenarioController(
     callbacks: AdsCallbacks(onPaid: logAdRevenue), // analytics của app
   ),
 );
-// Lần đầu phải truyền scenario, thiếu thì lỗi `scenario_required`.
-await ads.applyRemoteJson(json, scenario: scenario);
+// Chuỗi rỗng (chưa có cấu hình nào, xem bước 1) thì bỏ qua, chỉ khởi tạo.
+if (json.isNotEmpty) {
+  final scenario = AdScript.selectScenario(
+    json,
+    isPremium: user.isPremium,
+    isMarketingUser: adjust.isPaidInstall,
+    isTestDevice: isTestDevice,
+  );
+  // Lần đầu phải truyền scenario, thiếu thì lỗi `scenario_required`.
+  await ads.applyRemoteJson(json, scenario: scenario);
+}
 await ads.initialize();
 ```
 
@@ -148,9 +194,11 @@ abstract final class AdKeys {
    tạo lại khi đổi nhóm user hay nhận JSON mới); emulator / simulator luôn là
    máy test của UMP, máy thật thì thêm `ADS_CONSENT_TEST_DEVICE_IDS`.
 
-5. Khi Remote Config có bản mới: gọi `ads.applyRemoteJson(json, scenario: ...)`
-   ở **thời điểm an toàn** (không có quảng cáo đang hiện, vd lúc mở app lần
-   sau hoặc khi về màn Home). JSON hỏng thì base giữ bản cũ.
+5. Khi Remote Config có bản mới sau lần áp đầu (fetch về sau 5 giây ở bước 1,
+   hoặc bản cập nhật giữa phiên): gọi `ads.applyRemoteJson(json, scenario: ...)`
+   ở **thời điểm an toàn** (không có quảng cáo đang hiện, vd khi về màn Home).
+   Chưa áp bản nào (lần cài đầu, bước 1) thì lần này vẫn phải truyền
+   `scenario`. JSON hỏng thì base giữ bản cũ.
 6. Đọc log `[CORE_ADS][REMOTE_CONFIG_ERROR]` trong debug console khi test
    cấu hình: placement sai bị tắt riêng, setting sai về mặc định.
 
@@ -174,6 +222,10 @@ gian của các ad toàn màn hình trước đó, nên khoảng cách vẫn tí
 
 ## 3. Màn Splash
 
+- Các bước dưới chạy **sau** khi đã chờ cấu hình và gọi `applyRemoteJson` (mục
+  1, bước 1). Gọi sớm thì script còn trống: `showSplashAds` trả về ngay, không
+  hiện gì; `splashTimeout` chỉ là giá trị mặc định; không ghi bù
+  `splash_fallback`; tải sẵn native không tải gì.
 - Đặt `CoreAdSlot(controller: ads, placementKey: AdKeys.nativeSplash)` ở chân
   màn.
 - Tải sẵn native cho màn sau (spec: native onboarding "tải sẵn từ Splash hoặc
@@ -628,8 +680,10 @@ App phải:
 
 ## 10. Checklist trước khi release
 
-- [ ] Fetch Remote Config; `applyRemoteJson` lần đầu có `scenario`, các lần
-      sau ở chỗ an toàn. Không nhúng JSON mặc định vào app.
+- [ ] Fetch Remote Config ngay khi app mở; mọi lần mở chờ fetch tối đa 5 giây
+      trước `applyRemoteJson` lần đầu, quá giờ thì dùng bản lần trước, chưa có
+      bản nào thì bỏ qua (vẫn `initialize()`). `applyRemoteJson` lần đầu có
+      `scenario`, các lần sau ở chỗ an toàn. Không nhúng JSON mặc định vào app.
 - [ ] Tên placement khai báo 1 chỗ (`AdKeys`), đúng tên web xuất; không còn
       lời gọi base nào gõ chuỗi key tại chỗ.
 - [ ] `isMarketingUser` lấy từ Adjust; `updateAudience` khi attribution về.

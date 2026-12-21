@@ -24,7 +24,7 @@ dùng quyết).
 | 6 | Log debug thời gian chờ ad | 6 | 3 | chưa làm |
 | 7 | Native co giãn theo khung | 4 | 4 | chưa làm |
 | 8 | Onboarding trong example | 5 | 5 | chưa làm |
-| 9 | Tài liệu: Splash chờ cấu hình | 1 | 5 | chưa làm |
+| 9 | Tài liệu: Splash chờ cấu hình | 1 | 5 | xong |
 | 10 | Reward tính vào khoảng nghỉ inter | (có từ trước) | - | chưa chốt |
 | 11 | Màn chờ khi bấm xem reward | (có từ trước) | - | xong |
 | 12 | Hạn chờ mặc định 5 giây cho luồng toàn màn | (có từ trước) | - | xong |
@@ -576,19 +576,50 @@ Package chỉ đọc setting Onboarding, giao diện là của app, nên chỉ s
 
 ## 9. Tài liệu: Splash chờ cấu hình
 
-Trạng thái: **chưa làm**
+Trạng thái: **xong** (21/12/2026)
 
-**Android** (`3a4b43c`): Splash chờ cấu hình quảng cáo (tối đa 5 giây) rồi mới đọc
-`ads_splash` / `splash_timeout_ms`. Lần cài đầu chưa có bản lưu, đọc sớm thì
-Splash chạy theo cấu hình trống.
+**Android** (`3a4b43c`): **mọi lần mở app**, Splash chờ fetch Remote Config của
+lần mở đó xong (thành hay lỗi), tối đa 5 giây, rồi mới đọc `ad_type` của
+`ads_splash`, `splash_timeout_ms` và native chân Splash. Thời gian chờ trừ vào
+thời gian tối thiểu của Splash; fetch chạy song song từ lúc app mở nên thường
+không phải chờ thêm. Quá giờ thì dùng bản lưu lần trước. Lần cài đầu chưa có
+bản lưu, đọc sớm thì Splash chạy theo cấu hình trống.
 
 **core_ads:** đây là việc của app (fetch Remote Config rồi gọi
-`applyRemoteJson`).
+`applyRemoteJson`), package không đổi code. Nếu app gọi `showSplashAds` trước
+`applyRemoteJson` thì script còn trống: hàm trả về ngay, `splashTimeout` là giá
+trị mặc định, không ghi bù `splash_fallback` (chỉ ghi khi placement đang bật),
+tải sẵn native không tải gì. Với core_ads, chờ ở mọi lần mở còn tránh được việc
+áp bản cũ rồi vài giây sau áp bản mới: `applyRemoteJson` lúc đó khởi tạo lại
+CoreAds và bỏ ad đã tải (mục 3d).
 
 **Cần làm:**
 
-- [ ] `APP_INTEGRATION.md` mục Splash: lần cài đầu chờ fetch Remote Config (tối
-      đa 5 giây) rồi mới gọi `showSplashAds`.
+- [x] `APP_INTEGRATION.md`:
+  - mục 1 bước 1: mọi lần mở, bắt đầu fetch ngay khi app mở, chờ tối đa 5 giây
+    trước `applyRemoteJson` lần đầu; lỗi / quá giờ thì dùng bản Firebase đã
+    activate lần trước; kèm đoạn code mẫu;
+  - chuỗi rỗng (chưa có bản nào): bỏ qua `AdScript.selectScenario` và
+    `applyRemoteJson`, vẫn `initialize()`. `selectScenario('')` báo
+    `FormatException`, nên đoạn code bước 3 bọc trong `if (json.isNotEmpty)`;
+  - bước 5: bản về sau 5 giây áp ở chỗ an toàn; chưa áp bản nào thì vẫn phải
+    truyền `scenario`;
+  - mục 3 (Splash): các bước chạy sau khi đã chờ cấu hình, gọi sớm thì ra sao;
+  - checklist mục 10.
+- [x] `README.md` (tiếng Anh): mục "Remote Config ad script" (đoạn chờ cấu hình,
+      code mẫu bọc chuỗi rỗng) và mục "Splash".
+
+**Test:** chỉ sửa tài liệu, không đổi code package hay example.
+
+- `flutter test test/ad_scenario_controller_test.dart`: 67 pass. File này có
+  sẵn test đúng luồng tài liệu mô tả: script trống → `initialize()` thành công →
+  `applyRemoteJson` thiếu `scenario` lỗi `scenario_required` → có `scenario`
+  thì khởi tạo lại với ID mới.
+- Đọc code: `AdScript.selectScenario('')` báo `FormatException` (`_body` trong
+  `ad_script.dart`); `showSplashAds` chỉ gọi `markSplashAdMissed` khi
+  `plan.isEnabled` (`ad_scenario_controller.dart`).
+- Chưa chạy thử: đoạn code Firebase trong tài liệu (example không dùng
+  Firebase).
 
 ## 10. Reward tính vào khoảng nghỉ inter
 
