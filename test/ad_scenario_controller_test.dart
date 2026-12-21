@@ -2537,6 +2537,146 @@ void main() {
     await CoreAds.dispose();
   });
 
+  group('màn chờ mặc định khi app không truyền loading', () {
+    Future<
+      ({
+        AdScenarioController ads,
+        _DeferredScenarioRepository repository,
+        Future<AdScenarioShowResult> Function() show,
+      })
+    >
+    pumpInter(WidgetTester tester, {required bool passNull}) async {
+      final source = adConfigJson(
+        full: {
+          'inter_home': {'type': 'inter', 'ad_type': 'inter'},
+        },
+      );
+      final repository = _DeferredScenarioRepository();
+      final ads = repositoryController(source, repository);
+      expect((await ads.initialize()).isSuccess, isTrue);
+      late BuildContext screen;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                screen = context;
+                return const Text('Home');
+              },
+            ),
+          ),
+        ),
+      );
+      return (
+        ads: ads,
+        repository: repository,
+        show: () => passNull
+            ? ads.showFullscreenAds(screen, 'inter_home', loading: null)
+            : ads.showFullscreenAds(screen, 'inter_home'),
+      );
+    }
+
+    testWidgets('inter: AdLoadingView phủ màn, không nút đóng / Try again, '
+        'Back không đóng được, gỡ khi ad đã phủ app', (tester) async {
+      final flow = await pumpInter(tester, passNull: false);
+      AdScenarioShowResult? result;
+      unawaited(flow.show().then((value) => result = value));
+      await tester.pump();
+      expect(find.byType(AdLoadingView), findsOneWidget);
+      expect(find.byIcon(Icons.close), findsNothing);
+      expect(find.text('Try again'), findsNothing);
+
+      // Back của hệ thống: màn chờ vẫn nằm đó, user không tự đóng được.
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(find.byType(AdLoadingView), findsOneWidget);
+
+      flow.repository.completeLoad();
+      await tester.pump();
+      expect(flow.repository.interstitialShows, 1);
+      // Nằm dưới ad tới khi SDK báo ad đã phủ app.
+      expect(find.byType(AdLoadingView), findsOneWidget);
+      flow.repository.markShown();
+      await tester.pumpAndSettle();
+      expect(find.byType(AdLoadingView), findsNothing);
+
+      flow.repository.completeShow();
+      await tester.pump();
+      expect(result?.fullscreenResult?.isSuccess, isTrue);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      flow.ads.dispose();
+      await CoreAds.dispose();
+    });
+
+    testWidgets('inter: truyền null thì không có màn chờ', (tester) async {
+      final flow = await pumpInter(tester, passNull: true);
+      AdScenarioShowResult? result;
+      unawaited(flow.show().then((value) => result = value));
+      await tester.pump();
+      expect(find.byType(AdLoadingView), findsNothing);
+      expect(find.text('Home'), findsOneWidget);
+
+      flow.repository.failLoad();
+      await tester.pumpAndSettle();
+      expect(result?.adShown, isFalse);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      flow.ads.dispose();
+      await CoreAds.dispose();
+    });
+
+    testWidgets('resume aoa: AdLoadingView phủ màn, Back không đóng được, '
+        'hết 5 giây thì gỡ', (tester) async {
+      final source = adConfigJson(
+        full: {
+          'on_resume': {'type': 'resume', 'ad_type': 'aoa'},
+        },
+      );
+      final repository = _SlowLoadRepository({
+        AdType.appOpen: const Duration(seconds: 8),
+      })..reportLoadedAsReady = true;
+      final ads = repositoryController(source, repository);
+      expect((await ads.initialize()).isSuccess, isTrue);
+      final navigatorKey = GlobalKey<NavigatorState>();
+      final events = StreamController<AppState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigatorKey,
+          home: const Scaffold(body: Text('Home')),
+        ),
+      );
+      ads.startResumeAds(
+        navigatorKey: navigatorKey,
+        appStateStream: events.stream,
+      );
+
+      events
+        ..add(AppState.background)
+        ..add(AppState.foreground);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(AdLoadingView), findsOneWidget);
+      expect(find.byIcon(Icons.close), findsNothing);
+      expect(find.text('Try again'), findsNothing);
+
+      await tester.binding.handlePopRoute();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(AdLoadingView), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump();
+      expect(find.byType(AdLoadingView), findsNothing);
+      expect(find.text('Home'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 3));
+      ads.dispose();
+      unawaited(events.close());
+      await tester.pumpWidget(const SizedBox.shrink());
+      await CoreAds.dispose();
+    });
+  });
+
   testWidgets('showFullscreenAds stops waiting after its ready timeout', (
     tester,
   ) async {

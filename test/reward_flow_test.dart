@@ -98,7 +98,7 @@ void main() {
     expect(flow.earned(), 1);
     expect(flow.results.single.status, AdRewardStatus.rewarded);
     expect(flow.results.single.rewarded, isTrue);
-    // Reward không ghi mốc khoảng nghỉ inter (mục 10 chưa chốt).
+    // Reward không ghi mốc khoảng nghỉ inter (mục 9 chưa chốt).
     expect(flow.repository.markedShown, isEmpty);
     expect(flow.ads.isFullscreenFlowActive, isFalse);
 

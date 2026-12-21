@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 // Banner adaptive phải là cỡ thường như base Android, không phải bản large:
-// từ google_mobile_ads 9.2.0 bản large cao gấp đôi (UPDATE_1.0.1.md mục 5).
+// từ google_mobile_ads 9.2.0 bản large cao gấp đôi (UPDATE_1.0.1.md mục 4).
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 

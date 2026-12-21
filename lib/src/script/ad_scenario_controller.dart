@@ -262,8 +262,12 @@ final class AdScenarioController extends ChangeNotifier {
   /// cho nó (Inter, hoặc App Open với resume). Mọi khoảng cách tính từ lúc ad
   /// đóng. Placement `type: onboarding` dùng [showOnboardingAds].
   /// [onBeforeInterstitialShow] chạy ngay trước lệnh show inter thực tế.
-  /// [loading] do app cung cấp, phủ toàn màn hình khi phải đợi tải ad; cũng
-  /// được dùng trong route native toàn màn hình khi native tải lại.
+  /// [loading] phủ toàn màn hình khi phải đợi tải ad, mặc định [AdLoadingView]
+  /// (app truyền widget riêng thì thay). Màn này không có nút đóng / Try again
+  /// và chặn Back: user không tự đóng được, màn tự gỡ khi ad đã phủ app, tải
+  /// lỗi hoặc hết [readyTimeout]. Cũng được dùng trên màn nền của native toàn
+  /// màn hình trong lúc chờ native. Truyền `null`: không có màn chờ, user vẫn
+  /// thao tác trên màn cũ trong lúc chờ.
   /// [preloadNextAd] tải trước native tiếp theo khi inter/app-open bắt đầu show.
   /// [skipInterstitial] chỉ bỏ bước inter; native tiếp theo vẫn được hiển thị.
   /// [readyTimeout]: ad chưa tải sẵn thì hàm chờ tối đa từng này rồi trả về
@@ -276,7 +280,7 @@ final class AdScenarioController extends ChangeNotifier {
   Future<AdScenarioShowResult> showFullscreenAds(
     BuildContext context,
     String key, {
-    Widget? loading,
+    Widget? loading = const AdLoadingView(),
     bool preloadNextAd = true,
     bool skipInterstitial = false,
     Future<void> Function(AdPlacement placement)? onBeforeInterstitialShow,
@@ -311,7 +315,9 @@ final class AdScenarioController extends ChangeNotifier {
   /// `pages`, kể cả khi user vuốt lùi rồi đi qua trang đó lần nữa. Nút rời
   /// trang theo `settings.onboarding_full_close_button`; nút dạng chữ thì chữ
   /// là [nextLabel] (null = "Next" có sẵn của package theo ngôn ngữ app).
-  /// [loading], [readyTimeout], [onAdReady] như [showFullscreenAds].
+  /// [readyTimeout], [onAdReady] như [showFullscreenAds]. [loading] như ở
+  /// [showFullscreenAds] nhưng mặc định `null`: không có màn chờ, trang
+  /// Onboarding vẫn hiện trong lúc chờ native.
   ///
   /// Tải sẵn: native của trang đầu trong `pages` do app gọi
   /// ([preloadNative] lúc vào Onboarding). Từ đó package tự lo: gọi xong ở
@@ -492,13 +498,17 @@ final class AdScenarioController extends ChangeNotifier {
   /// Áp cả khi bấm Continue ở màn riêng của app; màn mặc định tự chờ tối đa
   /// [AdWelcomeBackScreen.adWait] lúc mở nên Continue không chờ thêm.
   ///
+  /// [loading]: màn chờ như của [showFullscreenAds], mặc định [AdLoadingView],
+  /// không có nút đóng / Try again và chặn Back. Truyền `null`: không có màn
+  /// chờ, user vẫn thao tác trên màn cũ và ad bật lên khi tải xong trong hạn.
+  ///
   /// [appStateStream] thay nguồn sự kiện nền/foreground của AdMob (dùng cho
   /// test).
   void startResumeAds({
     required GlobalKey<NavigatorState> navigatorKey,
     AdWelcomeBackBuilder? welcomeBack,
     AdWelcomeBackStyle welcomeBackStyle = const AdWelcomeBackStyle(),
-    Widget? loading,
+    Widget? loading = const AdLoadingView(),
     Duration readyTimeout = defaultResumeReadyTimeout,
     Stream<AppState>? appStateStream,
   }) {
@@ -592,6 +602,9 @@ final class AdScenarioController extends ChangeNotifier {
   /// `script.settings.splashTimeout` rồi truyền vào [readyTimeout] (hoặc phần
   /// thời gian còn lại của màn Splash); hết giờ thì hàm trả về, không hiện ad.
   /// [Duration.zero] (mặc định) = chờ đến khi tải xong hoặc lỗi.
+  ///
+  /// [loading] như ở [showFullscreenAds] nhưng mặc định `null`: màn Splash
+  /// của app vẫn hiện trong lúc chờ.
   Future<AdScenarioShowResult> showSplashAds(
     BuildContext context,
     String key, {

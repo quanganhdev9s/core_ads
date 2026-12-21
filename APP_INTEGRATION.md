@@ -473,11 +473,8 @@ Quảng cáo:
 Ở mỗi chỗ spec ghi (vd `inter_main`, `inter_inapp`, `inter_back`):
 
 ```dart
-await ads.showFullscreenAds(
-  context,
-  AdKeys.interMain,
-  loading: const AdLoadingView(),
-);
+// Màn chờ mặc định là AdLoadingView; truyền `loading:` khi cần widget riêng.
+await ads.showFullscreenAds(context, AdKeys.interMain);
 if (context.mounted) navigateNext();
 ```
 
@@ -527,8 +524,12 @@ if (context.mounted) navigateNext();
   loading: const AdLoadingView(message: loadingAdText),
   ```
 
-  App muốn giao diện khác thì truyền widget riêng vào `loading`. Không truyền
-  `loading` thì không có màn chờ: base chờ ngay trên màn hiện tại.
+  `showFullscreenAds` và `startResumeAds` không truyền `loading` thì dùng
+  `AdLoadingView`; `showSplashAds`, `showOnboardingAds` mặc định không có màn
+  chờ (màn Splash / trang Onboarding vẫn hiện trong lúc chờ). App muốn giao
+  diện khác thì truyền widget riêng vào `loading`. Truyền `loading: null` thì
+  không có màn chờ: base chờ ngay trên màn hiện tại, user vẫn bấm được và ad
+  bật lên khi tải xong trong hạn.
 - Chỉ màn chờ của `showRewardAds` (như `showReward` của base Android) được
   package bọc thêm, kể cả widget `loading` riêng của app:
   - Nút đóng (X) ở góc trên phải, luôn hiện: user thôi chờ, `showRewardAds`
@@ -540,7 +541,8 @@ if (context.mounted) navigateNext();
     hạn chờ; đóng thì như trên. Chỉ lỗi cấu hình (consent, ID test ở bản
     production...) là đóng màn ngay, trả `unavailable`.
   - Màn chờ của inter, App Open, native toàn màn, Splash, Welcome Back không
-    có nút nào (như base Android): tải lỗi hoặc hết giờ thì tự đóng và đi tiếp.
+    có nút nào (như base Android) và chặn Back: user không tự đóng được; tải
+    lỗi hoặc hết giờ thì tự đóng và đi tiếp.
 - Ad chưa tải sẵn thì base tải ngay và chờ (phủ `loading`) tối đa
   `readyTimeout`: mặc định 5 giây cho `showFullscreenAds` và
   `showOnboardingAds` (`AdScenarioController.defaultFullscreenReadyTimeout`),
@@ -757,7 +759,7 @@ mới: gọi ở lúc vào Home lần đầu; user cũ: sau khi `initialize()` x
 if (setupCompleted) {
   ads.startResumeAds(
     navigatorKey: appNavigatorKey,
-    loading: const AdLoadingView(),
+    // Màn chờ mặc định là AdLoadingView; chỉ truyền khi cần widget riêng.
     // Mặc định 5 giây; chỉ truyền khi cần khác.
     readyTimeout: AdScenarioController.defaultResumeReadyTimeout,
     // Chữ / ảnh / kiểu chữ của màn Welcome Back mặc định (tuỳ chọn). Không

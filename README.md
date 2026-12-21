@@ -285,6 +285,7 @@ await ads.preloadScenario(AdKeys.interMain);
 final result = await ads.showFullscreenAds(
   context,
   AdKeys.interMain,
+  // Optional: the default loading screen is AdLoadingView.
   loading: const Center(child: CircularProgressIndicator()),
   preloadNextAd: true, // Default: load the following native while inter shows.
 );
@@ -495,9 +496,10 @@ under the ad (a covered ad must not count an impression). If the native is
 still loading (after the ad, or for a native without interstitial such as
 Onboarding), the flow waits on the backdrop with the app's `loading` widget,
 and the native then replaces the loading on that same route: the previous
-screen never shows in between, whatever `onAdReady` does. Without a `loading`
-widget it waits on the previous screen (removing a backdrop already open), as
-the wait may have no limit. A native that never loads leaves no empty page: the
+screen never shows in between, whatever `onAdReady` does. With no `loading`
+widget (`loading: null`, or the `showOnboardingAds` default) it waits on the
+previous screen (removing a backdrop already open), as the wait may have no
+limit. A native that never loads leaves no empty page: the
 backdrop is removed (`result.nativeLoadFailure`). Closing the native removes
 the backdrop with no transition (the default Welcome Back is removed in the
 same frame). The flow returns one frame later, once the native widget is gone
@@ -512,6 +514,11 @@ runs at a time (`fullscreen_flow_active`).
 The `loading` widget fills a temporary route while the
 interstitial or App Open ad of the flow is loading. `AdLoadingView` is the
 package's own: a spinner with "Loading ad" below it, on the theme background.
+It is the default of `showFullscreenAds` and `startResumeAds`;
+`showSplashAds` and `showOnboardingAds` have no loading screen by default (the
+Splash screen or Onboarding page stays on screen while waiting). The user
+cannot close it: it has no close button or Try again and blocks Back; it
+closes when the ad covers the app, the load fails or `readyTimeout` passes.
 Its text, like the package's "Welcome Back", "Continue" and "Next", follows the
 app's language (`MaterialApp.locale` /
 `supportedLocales`, not the device). The package reads it at build time; the
@@ -549,8 +556,9 @@ String loadingAdText(BuildContext context) => S.of(context).loadingAd;
 loading: const AdLoadingView(message: loadingAdText),
 ```
 
-Any other widget works too. Without a `loading` the flow waits on the current
-screen. It closes when the SDK
+Any other widget works too. With `loading: null` (or the Splash / Onboarding
+default) the flow waits on the current screen: the user can still tap it and
+the ad pops up once loaded within `readyTimeout`. The loading screen closes when the SDK
 reports the ad is shown, or when loading fails. While a full-screen native is
 loading the widget fills the native's backdrop instead (see above). An already
 ready ad shows without it. When an ad is not
@@ -609,7 +617,7 @@ S.of(context).next`. A long word shrinks to fit the button.
 if (setupCompleted) {
   ads.startResumeAds(
     navigatorKey: appNavigatorKey, // the MaterialApp's navigatorKey
-    loading: const AdLoadingView(),
+    // `loading` defaults to AdLoadingView; pass one only for another widget.
     readyTimeout: const Duration(seconds: 5), // the default
     // Texts, images and text styles of the default Welcome Back screen;
     // without texts it uses the package's own, in the app's language.
@@ -702,8 +710,8 @@ shown after the interstitial of an `inter_then_native` `on_resume` uses
 `on_resume`'s own `ad_ids.native` and `template`.
 
 When an `aoa` ad (or the ad behind Continue on the app's own screen) is not
-loaded yet, the `loading` screen covers the app for at most `readyTimeout`
-(default 5 seconds). Past it the loading screen closes and the user goes on
+loaded yet, the `loading` screen (default `AdLoadingView`; the user cannot
+close it) covers the app for at most `readyTimeout` (default 5 seconds). Past it the loading screen closes and the user goes on
 without an ad; the load is not cancelled, so the ad waits (it never pops up on
 its own) and the next return shows it right away.
 

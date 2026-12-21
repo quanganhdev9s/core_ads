@@ -1,13 +1,23 @@
 /// JSON example đang chạy: [demoAdConfigJson], `ads_profile` đổi được bằng
 /// `--dart-define=DEMO_ADS_PROFILE=<0..3>` (3 để thử `native_check` thật: máy
 /// ảo nhận quảng cáo mẫu nên package coi là máy test, đổi sang BASIC).
+/// `--dart-define=DEMO_CUSTOM_UI=true`: `on_resume` dùng `custom_ui: true`, quay
+/// lại app (bộ FULL) mở màn Welcome Back riêng của app (`DemoWelcomeBackScreen`)
+/// thay màn mặc định của package.
 String get demoAdConfigSource {
   const profile = String.fromEnvironment('DEMO_ADS_PROFILE');
-  if (profile.isEmpty) return demoAdConfigJson;
-  return demoAdConfigJson.replaceFirst(
-    '"ads_profile": 2,',
-    '"ads_profile": $profile,',
-  );
+  const customUi = bool.fromEnvironment('DEMO_CUSTOM_UI');
+  var source = demoAdConfigJson;
+  if (profile.isNotEmpty) {
+    source = source.replaceFirst(
+      '"ads_profile": 2,',
+      '"ads_profile": $profile,',
+    );
+  }
+  if (customUi) {
+    source = source.replaceAll('"custom_ui": false', '"custom_ui": true');
+  }
+  return source;
 }
 
 /// Cấu hình quảng cáo dùng để sửa và test trực tiếp trong example.

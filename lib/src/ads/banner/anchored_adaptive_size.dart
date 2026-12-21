@@ -16,7 +16,7 @@ const int minAnchoredAdaptiveWidth = 320;
 /// trên điện thoại. Không dùng bản "large": từ google_mobile_ads 9.2.0 bản
 /// large tạo banner cao gấp đôi (128dp trên điện thoại); trước đó plugin lỡ
 /// tạo banner thường. Plugin 9.3.0 đánh dấu deprecated hàm này (khuyên dùng
-/// bản large); giữ bản thường như base (UPDATE_1.0.1.md mục 5).
+/// bản large); giữ bản thường như base (UPDATE_1.0.1.md mục 4).
 Future<AnchoredAdaptiveBannerAdSize?> anchoredAdaptiveBannerAdSize(
   double width,
 ) {

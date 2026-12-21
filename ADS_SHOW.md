@@ -185,7 +185,7 @@ Luong (`lib/src/script/ad_scenario_controller_reward.dart`):
 - ket qua: `rewarded` neu `onRewardEarned` da chay, `skipped` neu show xong ma
   chua nhan thuong, `unavailable` neu show loi;
 - khong bi `step` va khoang nghi chan; hien xong khong loi thi ghi moc
-  interstitial (muc Cooldown, muc 10 cua `UPDATE_1.0.1.md`), xem xong khong
+  interstitial (muc Cooldown, muc 9 cua `UPDATE_1.0.1.md`), xem xong khong
   tai tiep.
 
 Goi thang `CoreAds` (chi hien ad da tai san):
@@ -287,6 +287,15 @@ Chua co ad tai san va moi ad cua resume (inter / App Open / native) dang nghi
 sau no-fill (`CoreAds.loadBackoffRemaining` > 0): cung khong mo man cho / Welcome
 Back, khong gui request. Het nghi thi lan quay lai sau tai nhu thuong.
 
+Man cho mac dinh (`loading`): `showFullscreenAds` va `startResumeAds` mac dinh
+`AdLoadingView` (`showRewardAds` cung vay, kem nut X / Try again, xem Show
+Rewarded); `showSplashAds`, `showOnboardingAds` mac dinh `null` (man Splash /
+trang Onboarding van hien trong luc cho). Man cho cua inter / App Open khong co
+nut, `PopScope(canPop: false)` chan Back: user khong tu dong duoc, man tu go khi
+ad phu app (`onShown`), tai loi hoac het `readyTimeout`. App truyen
+`loading: null` thi khong mo man cho: luong cho tren man cu, user van bam duoc
+va ad bat len khi tai xong trong han.
+
 Han cho mac dinh (`readyTimeout`): `showFullscreenAds` va `showOnboardingAds`
 5 giay (`defaultFullscreenReadyTimeout`), resume 5 giay, `showRewardAds` 15
 giay, `showSplashAds` 0 (app truyen `splash_timeout_ms`). `Duration.zero` = cho
@@ -381,7 +390,7 @@ Gioi han:
   Android 9, cua so mat cung luc voi ban khong an; chi tren may cham popup moi
   thoi nhan cham som hon 0,1-0,5 giay. Loi ich nho, lai phu thuoc ten lop noi
   bo cua SDK va reflection tren Android 7-9, nen da go (`UPDATE_1.0.1.md`
-  muc 15).
+  muc 14).
 - Khong tinh: UI khong nhan cham (toast `IgnorePointer`), UI chi de mot phan
   dai banner, o nam ngoai Navigator mo route (o o khung `ShellRoute` ma sheet
   mo tren Navigator long).

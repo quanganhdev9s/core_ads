@@ -145,10 +145,10 @@ class DemoAdsController extends ChangeNotifier {
         error = 'Initialize: ${failure.code} — ${failure.message}';
         return;
       }
-      // Quảng cáo khi quay lại app; màn Welcome Back là UI của app.
+      // Quảng cáo khi quay lại app; màn Welcome Back là UI của app. Màn chờ
+      // tải ad dùng mặc định của package (AdLoadingView).
       loaded.startResumeAds(
         navigatorKey: exampleNavigatorKey,
-        loading: const AdLoadingView(),
         welcomeBack: (context, request) =>
             DemoWelcomeBackScreen(ads: this, request: request),
       );
@@ -267,10 +267,10 @@ class DemoAdsController extends ChangeNotifier {
         log('$key: splash fallback pending');
       }
       log('$key → ${plan.steps.map((step) => step.branch).join(' → ')}');
+      // Màn chờ tải ad: mặc định của package (AdLoadingView).
       final result = await ads.showFullscreenAds(
         context,
         key,
-        loading: const AdLoadingView(),
         preloadNextAd: preloadNextAd,
         onBeforeInterstitialShow: (placement) =>
             _showInterstitialToast(context, placement.key),

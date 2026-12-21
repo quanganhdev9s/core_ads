@@ -4,13 +4,16 @@ import '../core/l10n/ad_strings.dart';
 
 /// Màn chờ tải quảng cáo có sẵn: vòng xoay và chữ "Loading ad" ở giữa.
 ///
-/// Truyền vào tham số `loading` của `showFullscreenAds`, `showSplashAds`,
-/// `showOnboardingAds`, `startResumeAds` (`AdScenarioController`). Base phủ
-/// nó lên toàn màn, nền theo `scaffoldBackgroundColor` của theme.
+/// Là màn chờ mặc định (tham số `loading`) của `showFullscreenAds`,
+/// `startResumeAds` và `showRewardAds` (`AdScenarioController`);
+/// `showSplashAds`, `showOnboardingAds` mặc định không có màn chờ, app tự
+/// truyền nếu cần. Base phủ nó lên toàn màn, nền theo
+/// `scaffoldBackgroundColor` của theme.
 ///
 /// Màn chờ của `showRewardAds` được package bọc thêm nút đóng (X) và màn báo
 /// lỗi tải với nút "Try again" quanh mọi widget `loading` (kể cả widget riêng
-/// của app), không nằm trong widget này. Các màn chờ khác không có.
+/// của app), không nằm trong widget này. Các màn chờ khác không có, và chặn
+/// Back: user không tự đóng được, màn tự gỡ khi ad hiện, tải lỗi hoặc hết giờ.
 ///
 /// Chữ:
 /// - App truyền [message] thì dùng chữ của app. [message] chạy mỗi lần vẽ nên

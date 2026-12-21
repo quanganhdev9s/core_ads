@@ -31,7 +31,10 @@ user-group detection: what the app calls (`[app]`) and what the package reads
 or decides (`[pkg]`, copied from its debug log). Run
 with `--dart-define=DEMO_ADS_PROFILE=3` to let `native_check` run for real (an
 emulator gets Google's sample ads, so it becomes a test device and switches to
-`basic`).
+`basic`). Run with `--dart-define=DEMO_CUSTOM_UI=true` to set `custom_ui: true`
+on `on_resume`: returning to the app in `full` then opens the app's own Welcome
+Back screen (`DemoWelcomeBackScreen`, Continue shows the ads) instead of the
+package's default one.
 The example always resolves ad unit names to Google's test IDs, even when the
 export contains production-style IDs.
 
