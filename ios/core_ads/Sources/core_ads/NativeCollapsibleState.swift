@@ -1,6 +1,8 @@
 import GoogleMobileAds
 
-/// Rebinds a different layout to the same loaded native ad without another request.
+/// Rebinds a different layout to the same loaded native ad without another request:
+/// thu gọn / mở native collapsible, và chuyển ad của `native_check` sang placement
+/// dùng lại nó.
 final class NativeCollapsibleState {
   static let shared = NativeCollapsibleState()
 
@@ -68,6 +70,36 @@ final class NativeCollapsibleState {
   func clearAll() {
     desiredByPlacement.removeAll()
     bindingsByPlacement.removeAll()
+  }
+
+  /// Headline của native đang gắn với [placementKey] (dùng cho `native_check`).
+  func headline(_ placementKey: String) -> String? {
+    liveBinding(placementKey)?.ad?.headline
+  }
+
+  /// Chuyển native đã tải của `fromKey` sang `toKey`: vẽ lại cùng ad trên cùng
+  /// view bằng template `factoryId` / style của placement nhận
+  /// (google_mobile_ads giữ đúng view factory đã trả). Từ đây view thuộc
+  /// `toKey`.
+  func transfer(
+    from fromKey: String, to toKey: String, factoryId: String, style: NativeAdStyle?
+  ) -> Bool {
+    guard let binding = liveBinding(fromKey), let view = binding.view, let ad = binding.ad,
+      let template = NativeAdTemplate(rawValue: factoryId)
+    else { return false }
+    binding.layouts.render(template, in: view, ad: ad, placementKey: toKey, style: style)
+    bindingsByPlacement.removeValue(forKey: fromKey)
+    desiredByPlacement.removeValue(forKey: fromKey)
+    bind(toKey, view: view, ad: ad, template: template, layouts: binding.layouts, style: style)
+    return true
+  }
+
+  /// Binding mới nhất còn view và ad của [placementKey]; bỏ các binding đã chết.
+  private func liveBinding(_ placementKey: String) -> Binding? {
+    guard var bindings = bindingsByPlacement[placementKey] else { return nil }
+    bindings.removeAll { $0.view == nil || $0.ad == nil }
+    bindingsByPlacement[placementKey] = bindings.isEmpty ? nil : bindings
+    return bindings.last
   }
 
   private func applyToBindings(_ placementKey: String, desired: Desired) {

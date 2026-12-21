@@ -20,9 +20,11 @@ const int adScriptFormatVersion = 1;
 ///   profiles: { full: {settings, placements}, basic: {settings, placements} },
 ///   templates }
 /// ```
-/// App tự fetch và activate Remote Config, chọn bộ quảng cáo cho user
-/// ([selectScenario]) rồi đưa chuỗi JSON vào đây. Mỗi bộ trong `profiles` đã
-/// gộp sẵn mặc định + ghi đè nên chỉ đọc đúng bộ được chọn.
+/// App tự fetch và activate Remote Config rồi đưa chuỗi JSON cho
+/// `AdScenarioController.applyRemoteJson`; controller chọn bộ quảng cáo theo
+/// `ads_profile` và kết quả `AdAudience`. Mỗi bộ trong `profiles` đã gộp sẵn
+/// mặc định + ghi đè nên chỉ đọc đúng bộ được chọn (riêng `native_check` đọc
+/// từ cả hai bộ, xem [nativeCheck]).
 final class AdScript {
   AdScript._({
     required this.configVersion,
@@ -35,6 +37,7 @@ final class AdScript {
     required this.useTestIds,
     required this.source,
     this.builtInStyles = const {},
+    this.nativeCheck,
   });
 
   /// Không có cấu hình: chưa có JSON nào (app không truyền cấu hình ban đầu
@@ -85,15 +88,28 @@ final class AdScript {
   /// placement dùng template đó, kể cả khi nó là template mặc định.
   final Map<String, NativeAdStyle> builtInStyles;
 
+  /// Placement `native_check` dùng để nhận diện máy test (`ads_profile = 3`):
+  /// của bộ full nếu bật và có ID native, không thì của bộ basic, như
+  /// `AdConfigDocument.nativeCheckIds` của base Android. Không theo bộ đang
+  /// chạy vì bộ đó lại phụ thuộc kết quả check. Null khi không bộ nào có, hoặc
+  /// bộ đang chạy là off.
+  final AdScriptPlacement? nativeCheck;
+
   /// Chưa có cấu hình nào ([AdScript.empty]).
   bool get isEmpty => source.isEmpty;
 
   AdScriptPlacement? operator [](String key) => placements[key];
 
-  /// Placement native ở chân màn Welcome Back mặc định. Tên duy nhất package
-  /// tự đọc theo tên (app không gọi placement này), nên JSON phải đặt đúng tên
-  /// này. Native sau inter của `on_resume` dùng ID của chính `on_resume`.
+  /// Placement native ở chân màn Welcome Back mặc định. Một trong hai tên
+  /// package tự đọc theo tên (cùng [nativeCheckKey]; app không gọi placement
+  /// này), nên JSON phải đặt đúng tên này. Native sau inter của `on_resume`
+  /// dùng ID của chính `on_resume`.
   static const welcomeBackNativeKey = 'native_welcome_back';
+
+  /// Placement native package tự tải để nhận diện máy test (xem
+  /// [nativeCheck]). App không hiện placement này; ad của nó được placement
+  /// app chỉ định dùng lại (`nativeCheckReuseKey` của controller).
+  static const nativeCheckKey = 'native_check';
 
   /// Tên placement loại `resume` (mỗi phiên bản chỉ có 1), null nếu không có.
   String? get resumeKey {
@@ -103,31 +119,17 @@ final class AdScript {
     return null;
   }
 
-  /// Đọc riêng `ads_profile` ở gốc file.
+  /// Đọc riêng `ads_profile` ở gốc file (không có / sai thì `1`). JSON hỏng
+  /// thì báo [FormatException].
   static AdsProfile readProfile(String source) =>
       AdsProfile.fromJson(_body(source)['ads_profile']);
-
-  /// Chọn bộ quảng cáo theo `ads_profile` và thông tin user do app cung cấp.
-  static AdScriptScenario selectScenario(
-    String source, {
-    required bool isPremium,
-    required bool isMarketingUser,
-    required bool isTestDevice,
-  }) {
-    if (isPremium) return AdScriptScenario.off;
-    return readProfile(source).scenarioFor(
-      isPremium: isPremium,
-      isMarketingUser: isMarketingUser,
-      isTestDevice: isTestDevice,
-    );
-  }
 
   /// Đọc JSON; placement hoặc setting sai sẽ được log và tắt / về mặc định
   /// riêng.
   ///
   /// Chỉ lỗi ở cấp toàn file (JSON hỏng, sai `version`, thiếu `profiles` hoặc
-  /// bộ được chọn, `ads_profile` sai) mới báo [FormatException] để bên gọi giữ
-  /// cấu hình hợp lệ trước đó.
+  /// bộ được chọn) mới báo [FormatException] để bên gọi giữ cấu hình hợp lệ
+  /// trước đó. `ads_profile` sai được log và tính là `1`, như base Android.
   ///
   /// [useTestIds] bỏ qua ID trong JSON, dùng ID do `resolveAdUnitIds` của app
   /// trả về (thường là ID test của Google).
@@ -193,6 +195,15 @@ final class AdScript {
           useTestIds: useTestIds,
         ),
     };
+    final nativeCheck = scenario == AdScriptScenario.off
+        ? null
+        : _nativeCheckFrom(
+            profiles,
+            selected: scenario,
+            selectedPlacement: placements[nativeCheckKey],
+            templates: templates,
+            useTestIds: useTestIds,
+          );
 
     return AdScript._(
       configVersion: body['config_version']?.toString(),
@@ -205,7 +216,50 @@ final class AdScript {
       useTestIds: useTestIds,
       source: source,
       builtInStyles: templates.builtInStyles,
+      nativeCheck: nativeCheck,
     );
+  }
+
+  /// `native_check` của bộ full, không có / tắt / không có ID native thì của
+  /// bộ basic. Bộ đang chạy dùng lại kết quả đã đọc (để lỗi không bị log hai
+  /// lần); bộ kia đọc riêng, lỗi ở đó không làm hỏng cả file.
+  static AdScriptPlacement? _nativeCheckFrom(
+    Map<String, Object?> profiles, {
+    required AdScriptScenario selected,
+    required AdScriptPlacement? selectedPlacement,
+    required _TemplateCatalog templates,
+    required bool useTestIds,
+  }) {
+    for (final scenario in const [
+      AdScriptScenario.full,
+      AdScriptScenario.basic,
+    ]) {
+      AdScriptPlacement? placement;
+      if (scenario == selected) {
+        placement = selectedPlacement;
+      } else {
+        final raw = profiles[scenario.name];
+        final rawPlacements = raw is Map ? raw['placements'] : null;
+        final value = rawPlacements is Map
+            ? rawPlacements[nativeCheckKey]
+            : null;
+        if (value != null) {
+          placement = AdScriptPlacement._parse(
+            nativeCheckKey,
+            value,
+            templates,
+            path: 'profiles.${scenario.name}.placements.$nativeCheckKey',
+            useTestIds: useTestIds,
+          );
+        }
+      }
+      if (placement != null &&
+          placement.enable &&
+          placement.unit('native') != null) {
+        return placement;
+      }
+    }
+    return null;
   }
 
   static Map<String, Object?> _body(String source) {

@@ -3,19 +3,20 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'demo_ad_config.dart';
+import 'demo_ad_keys.dart';
+import 'demo_adjust.dart';
 import 'example_ad_unit_ids.dart';
 import 'native_ui_preview_catalog.dart';
 
 /// Config v2 là nguồn cấu hình duy nhất của example.
-/// Khi tích hợp thật, thay [demoAdConfigJson] bằng JSON từ Remote Config.
+/// Khi tích hợp thật, thay [demoAdConfigSource] bằng JSON từ Remote Config.
 abstract final class ScriptedDemoAds {
-  static AdScenarioController loadConfig(AdScriptScenario scenario) =>
-      fromJson(demoAdConfigJson, scenario: scenario);
+  static AdScenarioController loadConfig({bool isPremium = false}) =>
+      fromJson(demoAdConfigSource, isPremium: isPremium);
 
-  static AdScenarioController fromJson(
-    String json, {
-    required AdScriptScenario scenario,
-  }) {
+  /// Package tự chọn bộ quảng cáo theo `ads_profile`, Premium và kết quả nhận
+  /// diện user / máy test.
+  static AdScenarioController fromJson(String json, {bool isPremium = false}) {
     // Placement banner_collapsible (ở cả 2 bộ) dùng ad unit test collapsible
     // của Google để thấy được phần mở rộng / thu gọn.
     final collapsibleBanners = {
@@ -29,8 +30,14 @@ abstract final class ScriptedDemoAds {
             placement.key,
     };
     return AdScenarioController(
-      initialScript: AdScript.parse(json, scenario: scenario, useTestIds: true),
+      initialScript: AdScript.parse(json, useTestIds: true),
       useTestIds: true,
+      isPremium: isPremium,
+      // Có token Adjust thì Splash lần cài đầu chờ attribution.
+      adjustEnabled: DemoAdjust.enabled,
+      // Native của `native_check` (ads_profile 3) được native chân màn Home
+      // dùng lại, vẽ theo template của Home.
+      nativeCheckReuseKey: DemoAdKeys.nativeHomeFeed,
       // Cùng danh sách chiều với Info.plist / AndroidManifest của example: đóng
       // native toàn màn thì trả lại các chiều này.
       appOrientations: const [

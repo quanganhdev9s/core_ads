@@ -9,15 +9,21 @@ import '../core/results/ad_failure.dart';
 import '../core/results/ad_result.dart';
 import '../ads/banner/banner_ad_config.dart';
 import 'ads_service.dart';
+import 'native_ad_transfer.dart';
 
 /// A lightweight in-memory ads service used before a real SDK is configured.
 ///
 /// This implementation does not show real ads. It exists so the package has a
 /// concrete service for development, architecture validation, and app-side
 /// integration before Google Mobile Ads is wired in.
-class MemoryAdsService implements AdsService {
-  /// Creates an in-memory ads service.
-  MemoryAdsService();
+class MemoryAdsService implements AdsService, NativeAdTransfer {
+  /// Creates an in-memory ads service. [nativeAdHeadline] is what
+  /// [nativeHeadline] returns for a loaded native ad (used by the
+  /// `native_check` test device check).
+  MemoryAdsService({this.nativeAdHeadline});
+
+  /// Headline reported for every loaded native ad; null = none.
+  final String? nativeAdHeadline;
 
   final Map<AdPlacement, AdLoadStatus> _statuses =
       <AdPlacement, AdLoadStatus>{};
@@ -114,6 +120,22 @@ class MemoryAdsService implements AdsService {
   @override
   Widget nativeAd(AdPlacement placement) {
     return const SizedBox.shrink();
+  }
+
+  @override
+  Future<String?> nativeHeadline(AdPlacement placement) async =>
+      _statuses[placement] == AdLoadStatus.ready ? nativeAdHeadline : null;
+
+  @override
+  Future<bool> transferNative({
+    required AdPlacement from,
+    required AdPlacement to,
+  }) async {
+    if (_statuses[from] != AdLoadStatus.ready) return false;
+    _statuses.remove(from);
+    _statuses[to] = AdLoadStatus.ready;
+    _logger.log('${from.key} moved to ${to.key}');
+    return true;
   }
 
   @override

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart'
     show AppState, AppStateEventNotifier;
 
+import '../audience/ad_audience.dart';
 import '../ads/native/ads_full_screen_native.dart';
 import '../ads/native/full_screen_native_backdrop.dart';
 import '../ads/native/native_ad_type.dart';
@@ -18,6 +19,7 @@ import '../app_ads.dart';
 import '../core/config/ad_placement.dart';
 import '../core/config/ads_config.dart';
 import '../core/config/ad_unit_ids.dart';
+import '../core/config/native_check_config.dart';
 import '../core/enums/ad_type.dart';
 import '../core/enums/ad_load_status.dart';
 import '../core/fullscreen/fullscreen_ad_cooldown_config.dart';
@@ -51,7 +53,23 @@ typedef ScenarioAdsInitializer =
 /// app tự có sẵn (vd bản Remote Config lần trước app tự lưu); bỏ trống thì
 /// chưa có cấu hình ([AdScript.empty]): không placement nào, không quảng
 /// cáo, cho tới khi app gọi [applyRemoteJson] với JSON thật.
+///
+/// Bộ quảng cáo (FULL / BASIC / tắt) do controller tự chọn theo `ads_profile`,
+/// Premium ([isPremium], [setPremium]) và kết quả nhận diện user ([audience]:
+/// Install Referrer, attribution Adjust, `native_check`), như base Android.
+/// Kết quả đổi giữa phiên thì controller tự đổi bộ.
 final class AdScenarioController extends ChangeNotifier {
+  /// [adjustEnabled]: app dùng Adjust và chuyển attribution vào
+  /// [onAdjustAttribution]; `false` thì Splash không chờ attribution (xem
+  /// [AdAudience.new]).
+  ///
+  /// [isPremium]: user Premium lúc mở app (không quảng cáo); đổi sau bằng
+  /// [setPremium].
+  ///
+  /// [nativeCheckReuseKey]: tên placement native trong JSON lấy ad của
+  /// `native_check` trước khi tự tải (như `native_home_feed` của base
+  /// Android), vẽ bằng template của chính placement đó. Null = ad check không
+  /// được dùng lại.
   AdScenarioController({
     AdScript? initialScript,
     required this.resolveAdUnitIds,
@@ -62,8 +80,14 @@ final class AdScenarioController extends ChangeNotifier {
     ScenarioAdsInitializer? initializeAds,
     this.useTestIds = false,
     this.appOrientations = const [DeviceOrientation.portraitUp],
+    bool adjustEnabled = false,
+    this._isPremium = false,
+    this.nativeCheckReuseKey,
+    @visibleForTesting AdAudience? audience,
     @visibleForTesting this._connectivityChanges,
-  }) : bannerNativeFactoryId =
+  }) : _ownsAudience = audience == null,
+       audience = audience ?? AdAudience(adjustEnabled: adjustEnabled),
+       bannerNativeFactoryId =
            bannerNativeFactoryId ??
            NativeAdFactoryDefaults.bannerNative.factoryId,
        expandedCollapseFactoryId =
@@ -76,7 +100,29 @@ final class AdScenarioController extends ChangeNotifier {
     _coordinator = _makeCoordinator(
       initialScript ?? AdScript.empty(useTestIds: useTestIds),
     );
+    this.audience.addListener(_onAudienceChanged);
+    // Bộ của [initialScript] cũng do controller chọn: đọc xong kết quả đã lưu
+    // thì chọn lại theo `ads_profile`, Premium và nguồn user / máy test.
+    unawaited(this.audience.loadStored().then((_) => _reconcileScenario()));
   }
+
+  /// Kết quả nhận diện user dùng để chọn bộ quảng cáo (nguồn user, máy test).
+  final AdAudience audience;
+  final bool _ownsAudience;
+
+  /// Xem [AdScenarioController.new].
+  final String? nativeCheckReuseKey;
+
+  bool _isPremium;
+
+  /// User Premium: không quảng cáo nào.
+  bool get isPremium => _isPremium;
+
+  // Lượt `native_check` của lần mở app này đã bắt đầu.
+  bool _nativeCheckStarted = false;
+
+  // Kết quả nhận diện đổi lúc đang bận: chọn lại bộ khi xong.
+  Completer<AdResult<void>>? _reconcileAfterBusy;
 
   final AdUnitIdResolver resolveAdUnitIds;
   final ScenarioAdsConfigBuilder buildAdsConfig;
@@ -307,33 +353,88 @@ final class AdScenarioController extends ChangeNotifier {
     });
   }
 
-  /// Đổi bộ quảng cáo cho nhóm user mới, theo `ads_profile` của script đang
-  /// chạy. Gọi khi attribution Adjust về muộn (user marketing → FULL), khi
-  /// user mua / hết Premium, hoặc đổi máy test.
+  /// Chờ biết nguồn user trước lần chọn bộ quảng cáo đầu tiên ở Splash, tối
+  /// đa [timeout] (mặc định 2 giây, như base Android); trả thời gian đã chờ để
+  /// app trừ vào thời gian tối thiểu của Splash. Lần mở sau đã có kết quả lưu
+  /// nên gần như không chờ.
   ///
-  /// Bộ không đổi thì không làm gì. Xem [switchScenario].
-  ///
-  /// Chưa có cấu hình ([AdScript.isEmpty]) thì không làm gì: chưa có
-  /// `ads_profile` để chọn; app truyền `scenario` khi gọi [applyRemoteJson]
-  /// lần đầu.
-  Future<AdResult<void>> updateAudience({
-    required bool isPremium,
-    required bool isMarketingUser,
-    required bool isTestDevice,
-  }) => switchScenario(
-    script.profile.scenarioFor(
-      isPremium: isPremium,
-      isMarketingUser: isMarketingUser,
-      isTestDevice: isTestDevice,
-    ),
+  /// Chờ Install Referrer; rồi nếu referrer không cho thấy quảng cáo và chưa
+  /// có attribution thì chờ attribution Adjust, chỉ khi `ads_profile = 2` hoặc
+  /// chưa biết `ads_profile`. [source]: JSON app sắp đưa vào [applyRemoteJson]
+  /// (để đọc `ads_profile`); bỏ trống thì đọc của script đang chạy.
+  Future<Duration> awaitAudience({
+    String? source,
+    Duration timeout = AdAudience.defaultWait,
+  }) {
+    AdsProfile? profile;
+    if (source != null && source.isNotEmpty) {
+      try {
+        profile = AdScript.readProfile(source);
+      } on FormatException {
+        profile = null;
+      }
+    } else if (!script.isEmpty) {
+      profile = script.profile;
+    }
+    return audience.awaitAudience(
+      timeout: timeout,
+      needsAttribution: profile?.needsAttribution ?? true,
+    );
+  }
+
+  /// App chuyển attribution của Adjust vào đây: trong callback attribution của
+  /// `AdjustConfig` và sau `Adjust.getAttribution()` lúc mở app. [network]
+  /// chứa "organic" hoặc là "Untrusted Devices" thì không phải user từ quảng
+  /// cáo. Kết quả đổi bộ quảng cáo thì controller tự đổi.
+  void onAdjustAttribution(String? network) =>
+      audience.onAdjustAttribution(network);
+
+  /// User mua / hết Premium. Bộ quảng cáo không đổi thì không làm gì; đang có
+  /// luồng toàn màn hình hoặc màn Welcome Back thì đổi ngay sau khi chúng kết
+  /// thúc. Future xong khi đã đổi bộ (hoặc không cần đổi).
+  Future<AdResult<void>> setPremium(bool isPremium) {
+    _isPremium = isPremium;
+    return _reconcileScenario();
+  }
+
+  /// Bộ quảng cáo cho [profile] theo Premium và kết quả nhận diện hiện tại.
+  AdScriptScenario _scenarioFor(AdsProfile profile) => profile.scenarioFor(
+    isPremium: _isPremium,
+    isMarketingUser: audience.isMarketingUser,
+    isTestAdDevice: audience.isTestAdDevice,
   );
+
+  void _onAudienceChanged() {
+    if (!_disposed) unawaited(_reconcileScenario());
+  }
+
+  /// Chọn lại bộ theo `ads_profile` của script đang chạy. Chưa có cấu hình
+  /// thì không làm gì.
+  Future<AdResult<void>> _reconcileScenario() {
+    if (_disposed || script.isEmpty) {
+      return Future.value(const AdResult.success(null));
+    }
+    if (_busy) {
+      return (_reconcileAfterBusy ??= Completer<AdResult<void>>()).future;
+    }
+    return _switchScenario(_scenarioFor(script.profile));
+  }
+
+  /// Bận xong (áp JSON / khởi tạo): chọn lại bộ nếu kết quả nhận diện đã đổi
+  /// trong lúc bận.
+  void _afterBusy() {
+    final waiting = _reconcileAfterBusy;
+    if (waiting == null) return;
+    _reconcileAfterBusy = null;
+    scheduleMicrotask(
+      () => unawaited(_reconcileScenario().then(waiting.complete)),
+    );
+  }
 
   /// Đọc lại JSON hiện tại với bộ [scenario] và áp ngay trong phiên: ID, cooldown
   /// và mọi slot đổi theo bộ mới; bộ đếm `step` được giữ. Đang có luồng toàn
   /// màn hình hoặc màn Welcome Back thì đổi ngay sau khi chúng kết thúc.
-  ///
-  /// Chưa có cấu hình ([AdScript.isEmpty]) thì không làm gì.
-  Future<AdResult<void>> switchScenario(AdScriptScenario scenario) {
+  Future<AdResult<void>> _switchScenario(AdScriptScenario scenario) {
     if (script.isEmpty) return Future.value(const AdResult.success(null));
     if (scenario == script.scenario && _pendingScenario == null) {
       return Future.value(const AdResult.success(null));
@@ -342,7 +443,7 @@ final class AdScenarioController extends ChangeNotifier {
       _pendingScenario = scenario;
       return (_pendingSwitch ??= Completer<AdResult<void>>()).future;
     }
-    return applyRemoteJson(script.source, scenario: scenario);
+    return _applyJson(script.source, scenario: scenario);
   }
 
   void _applyPendingScenario() {
@@ -353,7 +454,7 @@ final class AdScenarioController extends ChangeNotifier {
     _pendingSwitch = null;
     final applying = scenario == script.scenario || script.isEmpty
         ? Future.value(const AdResult<void>.success(null))
-        : applyRemoteJson(script.source, scenario: scenario);
+        : _applyJson(script.source, scenario: scenario);
     unawaited(applying.then((result) => completer?.complete(result)));
   }
 
@@ -517,6 +618,17 @@ final class AdScenarioController extends ChangeNotifier {
   /// đó hiện lại.
   Future<AdResult<void>> initialize() async {
     if (_busy) return _busyResult();
+    if (!_initialized) {
+      // Lần khởi tạo đầu dùng đúng bộ theo kết quả đã lưu (máy test, user từ
+      // quảng cáo), không khởi tạo bộ mặc định rồi mới đổi. Chỉ đọc
+      // SharedPreferences, không chờ Install Referrer.
+      await audience.loadStored();
+      if (_disposed) return const AdResult.success(null);
+      if (_busy) return _busyResult();
+      await _reconcileScenario();
+      if (_disposed) return const AdResult.success(null);
+      if (_busy) return _busyResult();
+    }
     final config = _configForScript(_coordinator);
     final result = await _initializeWith(config);
     if (_initialized) {
@@ -561,6 +673,7 @@ final class AdScenarioController extends ChangeNotifier {
         _initialized = true;
         _revision++;
         notifyListeners();
+        _maybeStartNativeCheck();
       }
       return result;
     } catch (error) {
@@ -568,6 +681,7 @@ final class AdScenarioController extends ChangeNotifier {
       return AdResult.failure(lastError!);
     } finally {
       _busy = false;
+      _afterBusy();
     }
   }
 
@@ -576,27 +690,21 @@ final class AdScenarioController extends ChangeNotifier {
   /// JSON sai toàn bộ hoặc khởi tạo thất bại thì giữ script và ID map cũ.
   /// Placement sai riêng lẻ được log và tắt trong script mới.
   ///
-  /// [scenario] bỏ trống = giữ bộ đang chạy. Lần đầu khi chưa có cấu hình
-  /// ([AdScript.isEmpty]) thì bắt buộc truyền (thường là
-  /// [AdScript.selectScenario]); thiếu thì trả lỗi `scenario_required`.
-  Future<AdResult<void>> applyRemoteJson(
+  /// Bộ quảng cáo chọn theo `ads_profile` của [source], Premium và kết quả
+  /// nhận diện user ([audience]). Lần đầu ở Splash gọi [awaitAudience] trước
+  /// để user từ quảng cáo vào đúng bộ ngay.
+  Future<AdResult<void>> applyRemoteJson(String source) => _applyJson(source);
+
+  Future<AdResult<void>> _applyJson(
     String source, {
     AdScriptScenario? scenario,
   }) async {
     if (_busy) return _busyResult();
-    if (scenario == null && script.isEmpty) {
-      const message =
-          'scenario is required for the first config; '
-          'pass AdScript.selectScenario(...)';
-      logAdScriptError('script', message, action: 'no config applied');
-      lastError = const AdFailure(code: 'scenario_required', message: message);
-      return AdResult.failure(lastError!);
-    }
     _busy = true;
     try {
       final nextScript = AdScript.parse(
         source,
-        scenario: scenario ?? script.scenario,
+        scenario: scenario ?? _scenarioFor(AdScript.readProfile(source)),
         useTestIds: useTestIds,
       );
       final nextCoordinator = _makeCoordinator(nextScript);
@@ -611,6 +719,7 @@ final class AdScenarioController extends ChangeNotifier {
       lastError = null;
       _revision++;
       notifyListeners();
+      _maybeStartNativeCheck();
       return const AdResult.success(null);
     } on FormatException catch (error) {
       logAdScriptError('script', error.message, action: 'previous script kept');
@@ -625,7 +734,37 @@ final class AdScenarioController extends ChangeNotifier {
       return AdResult.failure(lastError!);
     } finally {
       _busy = false;
+      _afterBusy();
     }
+  }
+
+  /// Lượt `native_check` của lần mở app này, như `NativeAds.preloadCheck` của
+  /// base Android: tải đúng 1 native khi `ads_profile = 3` (bộ đang chạy không
+  /// off, có `native_check`), sau khi khởi tạo xong (đã qua UMP). Đi qua cổng
+  /// mạng và nghỉ sau no-fill như mọi lượt tải; không tải bù, không tải lại.
+  /// Lượt tải bị huỷ vì khởi tạo lại thì chạy lại với cấu hình mới.
+  void _maybeStartNativeCheck() {
+    if (_nativeCheckStarted || _disposed || !_initialized) return;
+    final step = _coordinator.nativeCheckStep;
+    if (step == null) return;
+    _nativeCheckStarted = true;
+    unawaited(_runNativeCheck(step.placement));
+  }
+
+  Future<void> _runNativeCheck(AdPlacement placement) async {
+    final result = await _startLoad(placement);
+    if (_disposed) return;
+    if (result case AdFailed<void>(:final failure)) {
+      audience.logger.log('native_check: not loaded (${failure.code})');
+      if (failure.code == 'load_cancelled') {
+        _nativeCheckStarted = false;
+        _maybeStartNativeCheck();
+      }
+      return;
+    }
+    final headline = await CoreAds.nativeHeadline(placement);
+    if (_disposed) return;
+    audience.onCheckNativeHeadline(headline);
   }
 
   AdScenarioCoordinator _makeCoordinator(AdScript script) =>
@@ -641,31 +780,43 @@ final class AdScenarioController extends ChangeNotifier {
   /// open_inter_gap_ms, inter_gap_ignore) vào cooldown của CoreAds.
   AdsConfig _configForScript(AdScenarioCoordinator coordinator) {
     final gaps = coordinator.script.profileSettings;
-    return buildAdsConfig(coordinator.buildAdUnitIds()).withFullscreenCooldown(
-      FullscreenAdCooldownConfig(
-        interstitialInterval: gaps.interGap,
-        // inter_gap_ignore: đứng ngoài mọi khoảng cách, bất kể ad type
-        // (bước inter, native thay inter, App Open, hay reward: reward trong
-        // danh sách này xem xong không ghi mốc Interstitial).
-        ignoredInterstitialPlacementKeys: {
-          for (final key in gaps.interGapIgnore) ...[
-            '$key.inter',
-            '$key.reward',
-            '$key.reward_inter',
-          ],
-        },
-        ignoredAppOpenPlacementKeys: {
-          for (final key in gaps.interGapIgnore) '$key.app_open',
-        },
-        appOpenInterval: gaps.openGap,
-        interstitialAppOpenInterval: gaps.openInterGap,
-      ),
-    );
+    final check = coordinator.nativeCheckStep;
+    return buildAdsConfig(coordinator.buildAdUnitIds())
+        .withNativeCheck(
+          check == null
+              ? null
+              : NativeCheckConfig(
+                  placement: check.placement,
+                  reuseKey: nativeCheckReuseKey,
+                ),
+        )
+        .withFullscreenCooldown(
+          FullscreenAdCooldownConfig(
+            interstitialInterval: gaps.interGap,
+            // inter_gap_ignore: đứng ngoài mọi khoảng cách, bất kể ad type
+            // (bước inter, native thay inter, App Open, hay reward: reward trong
+            // danh sách này xem xong không ghi mốc Interstitial).
+            ignoredInterstitialPlacementKeys: {
+              for (final key in gaps.interGapIgnore) ...[
+                '$key.inter',
+                '$key.reward',
+                '$key.reward_inter',
+              ],
+            },
+            ignoredAppOpenPlacementKeys: {
+              for (final key in gaps.interGapIgnore) '$key.app_open',
+            },
+            appOpenInterval: gaps.openGap,
+            interstitialAppOpenInterval: gaps.openInterGap,
+          ),
+        );
   }
 
   @override
   void dispose() {
     _disposed = true;
+    audience.removeListener(_onAudienceChanged);
+    if (_ownsAudience) audience.dispose();
     stopResumeAds();
     _initRetry?.stop();
     super.dispose();

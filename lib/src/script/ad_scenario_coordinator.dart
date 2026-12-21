@@ -260,6 +260,50 @@ final class AdScenarioCoordinator {
     }
   }
 
+  /// Khoá [AdPlacement] của lượt tải `native_check`: riêng, không trùng slot
+  /// nào (kể cả khi app có slot dùng placement `native_check`).
+  static const nativeCheckPlacementKey = '${AdScript.nativeCheckKey}.check';
+
+  /// Bước tải native để nhận diện máy test, như `NativeAds.preloadCheck` của
+  /// base Android: chỉ có khi `ads_profile = 3`, bộ đang chạy không phải off và
+  /// JSON có `native_check` dùng được ([AdScript.nativeCheck]). Placement của
+  /// bước dùng template của chính `native_check`; nơi dùng lại ad vẽ lại bằng
+  /// template của nó.
+  late final AdScenarioStep? nativeCheckStep = _nativeCheckStep();
+
+  AdScenarioStep? _nativeCheckStep() {
+    if (!script.profile.checksTestDevice ||
+        script.scenario == AdScriptScenario.off) {
+      return null;
+    }
+    final source = script.nativeCheck;
+    final unit = source?.unit('native');
+    if (source == null || unit == null) return null;
+    try {
+      final step = _step(source, 'native', unit.ids, unit.names);
+      return AdScenarioStep(
+        branch: step.branch,
+        placement: AdPlacement(
+          key: nativeCheckPlacementKey,
+          type: AdType.native,
+          nativeFactoryId: step.placement.nativeFactoryId,
+          nativeStyle: step.placement.nativeStyle,
+        ),
+        ids: step.ids,
+        collapseClickCounts: const <int>{},
+      );
+    } on FormatException catch (error) {
+      if (_invalidKeysLogged.add(nativeCheckPlacementKey)) {
+        logAdScriptError(
+          AdScript.nativeCheckKey,
+          error.message,
+          action: 'test device check skipped',
+        );
+      }
+      return null;
+    }
+  }
+
   /// Gom ID của các bước hợp lệ để truyền vào [CoreAds.initialize].
   AdUnitIds buildAdUnitIds() {
     final values = <AdPlacement, AdUnitId>{};
@@ -280,6 +324,11 @@ final class AdScenarioCoordinator {
     }
     for (final key in script.settings.splashFallback) {
       add(resolveSplashFallback(key));
+    }
+    if (nativeCheckStep case final step?) {
+      values[step.placement] = step.ids.length == 1
+          ? AdUnitId.single(step.ids.first)
+          : AdUnitId.waterfall(step.ids);
     }
     return AdUnitIds.typed(values);
   }

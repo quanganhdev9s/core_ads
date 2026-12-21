@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../ads/demo_ad_keys.dart';
 import '../../ads/demo_ads_controller.dart';
+import '../../ads/demo_audience_timeline.dart';
 import 'back_screen.dart';
 import 'collapsible_cases_screen.dart';
 import 'collection_screen.dart';
@@ -54,6 +55,7 @@ class OverviewScreen extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             '${scenarios.script.placements.length} placements · '
+            'ads_profile=${scenarios.script.profile.value} · '
             'scenario=${scenarios.script.scenario.name} · '
             'on_resume=${scenarios.resolve(DemoAdKeys.onResume).format?.key ?? 'off'} · '
             'rewards earned=${ads.rewardCount}',
@@ -62,23 +64,31 @@ class OverviewScreen extends StatelessWidget {
           Wrap(
             spacing: 8,
             children: [
+              // Package tự nhận diện; chip giả lập kết quả để thử đổi bộ.
               FilterChip(
-                label: const Text('Marketing user'),
-                selected: ads.isMarketingUser,
-                onSelected: (value) => ads.setAudience(marketing: value),
+                label: Text(
+                  'Marketing user (${ads.isMarketingUser ?? 'unknown'})',
+                ),
+                selected: ads.isMarketingUser == true,
+                onSelected: (value) =>
+                    ads.simulateAttribution(marketing: value),
               ),
               FilterChip(
-                label: const Text('Test ad device'),
-                selected: ads.isTestAdDevice,
-                onSelected: (value) => ads.setAudience(testDevice: value),
+                label: Text(
+                  'Test ad device (${ads.isTestAdDevice ?? 'unknown'})',
+                ),
+                selected: ads.isTestAdDevice == true,
+                onSelected: ads.simulateTestAdDevice,
               ),
               FilterChip(
                 label: const Text('Premium'),
                 selected: ads.isPremium,
-                onSelected: (value) => ads.setAudience(premium: value),
+                onSelected: ads.setPremium,
               ),
             ],
           ),
+          const SizedBox(height: 8),
+          _AudienceTimelineCard(timeline: ads.timeline),
           const SizedBox(height: 8),
           const Text('Open a route below to test its placements.'),
           const SizedBox(height: 12),
@@ -252,4 +262,40 @@ class OverviewScreen extends StatelessWidget {
   void _open(BuildContext context, Widget screen) => Navigator.of(
     context,
   ).push(MaterialPageRoute<void>(builder: (context) => screen));
+}
+
+/// Luồng nhận diện user từ lúc mở app: bước của app (`app`) và của package
+/// (`pkg`), mốc tính bằng ms.
+class _AudienceTimelineCard extends StatelessWidget {
+  const _AudienceTimelineCard({required this.timeline});
+
+  final DemoAudienceTimeline timeline;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: ListenableBuilder(
+        listenable: timeline,
+        builder: (context, _) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Luồng nhận diện user',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 6),
+            for (final entry in timeline.entries)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 3),
+                child: Text(
+                  entry,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

@@ -261,6 +261,24 @@ hết hạn thì tải lại.
   gỡ hẳn: native dọn cache của placement lúc bị huỷ (`clearOnDispose`), tải
   sớm hơn thì `NativeManager` thấy ad cũ còn `ready` nên bỏ qua lệnh tải, rồi
   ad cũ bị dọn. Lệnh tải trùng trong lúc đang tải dùng chung lượt tải.
+- `native_check` (chỉ khi `ads_profile: 3`, không Premium): sau khi
+  `initialize()` (hoặc `applyRemoteJson` sau khởi tạo) thành công, controller
+  tải 1 native ở placement riêng `native_check.check`, ID lấy từ bộ `full`
+  trước, không có thì `basic`, template của `native_check`. Mỗi lần mở app 1
+  lần: qua cổng mạng và nghỉ sau no-fill như mọi lệnh tải; tải lỗi hay không
+  có mạng thì thôi, không thử lại (chỉ tải lại khi lượt tải bị huỷ vì khởi tạo
+  lại, `load_cancelled`). Tải xong thì đọc headline ở tầng native (Kotlin /
+  Swift) để biết máy test; Dart của `google_mobile_ads` không đọc được
+  headline.
+- Dùng lại ad của `native_check` (`nativeCheckReuseKey`, như
+  `native_home_feed` của base Android): lần tải của placement native thuộc key
+  đó (`<key>.native`, `<key>.native@<template>`…) trước khi gửi request hỏi
+  `native_check.check` có ad sẵn không. Có thì chuyển ad sang (ad chỉ dùng 1
+  lần, lượt sau tải mới): tầng native vẽ lại chính `NativeAdView` theo factory /
+  style của placement nhận và gắn sang key mới; impression / click / paid báo
+  theo placement nhận; hạn dùng tính từ lúc ad check tải xong. Chuyển lỗi
+  (view đã bị huỷ, template không có) thì bỏ ad check và tải như thường. Đổi
+  bộ quảng cáo / khởi tạo lại CoreAds thì ad check bị bỏ như mọi ad.
 
 ## Waterfall
 
@@ -483,6 +501,9 @@ ad instance không thể mount ở nhiều vị trí trong widget tree.
 - Khi load mới thực sự chạy, service dispose cached native cũ trước.
 - `AdsNative` mặc định `clearOnDispose: false` (giữ cache khi widget rời đi).
 - Nếu cùng màn có nhiều native widgets, mỗi widget nên có placement riêng.
+- Ad của `native_check.check` chỉ nằm trong cache tới khi placement của
+  `nativeCheckReuseKey` lấy (xem "Tải Sẵn Theo Luồng"); không truyền key thì ad
+  nằm đó tới hết hạn / khởi tạo lại.
 
 ### Interstitial
 

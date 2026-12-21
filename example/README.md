@@ -22,9 +22,16 @@ Both skip disabled placements. Use `showFullscreenAds` for the fullscreen flow.
 
 The example launches with `demoAdConfigJson` in
 `lib/ads/demo_ad_config.dart` (config v2). Edit that string and hot restart
-the app to test a new config. The Overview screen shows the selected `full` or `basic` scenario. Toggle **Marketing user**
-to test `ads_profile=2`; toggle **Test ad device** to test `ads_profile=3`
-after changing that setting in the JSON. **Premium** disables every placement.
+the app to test a new config. The Overview screen shows `ads_profile`, the
+scenario the package picked and what it detected (`unknown` / `true` /
+`false`). **Marketing user** simulates an Adjust attribution and **Test ad
+device** a `native_check` headline; **Premium** disables every placement. The
+**Luồng nhận diện user** card lists, in ms from app start, each step of the
+user-group detection: what the app calls (`[app]`) and what the package reads
+or decides (`[pkg]`, copied from its debug log). Run
+with `--dart-define=DEMO_ADS_PROFILE=3` to let `native_check` run for real (an
+emulator gets Google's sample ads, so it becomes a test device and switches to
+`basic`).
 The example always resolves ad unit names to Google's test IDs, even when the
 export contains production-style IDs.
 
@@ -45,22 +52,15 @@ cover the remaining formats and page-based native placements. Only
 `ads_splash`, `inter_language`, and `inter_onboarding` bypass the FULL
 interstitial gap.
 
-For production, let the app determine acquisition source, test device status,
-and premium status, then select the scenario before passing the JSON to the package:
-
-```dart
-final scenario = selectAppAdScenario(
-  adConfigJson,
-  isMarketingUser: isMarketingUser,
-  isTestAdDevice: isGooglePlayTester || isAdMobTestDevice,
-  isPremium: isPremium,
-);
-final script = AdScript.parse(
-  adConfigJson,
-  scenario: scenario,
-  pagesJson: pagesRemoteJson,
-);
-```
+The package detects the user group itself (Install Referrer, Adjust
+attribution, `native_check`); the app only reports Premium and forwards Adjust
+attribution. `lib/ads/demo_adjust.dart` shows the Adjust part: run with
+`--dart-define=ADJUST_APP_TOKEN=<token>` and `main()` starts Adjust first
+(sandbox in debug), keeps the latest attribution `network` and hands it to
+`ads.onAdjustAttribution` once the controller exists. Without a
+token Adjust is not started and only the Install Referrer counts. The
+controller waits for the user source (`awaitAudience`, at most 2 s on a first
+install) before its first initialization, like a Splash screen would.
 
 `pagesJson` is a separate Remote Config value. For example:
 `{"native_language":2,"native_get_start":1,"native_onboarding":[2,4],"native_full_onboarding":[2]}`.

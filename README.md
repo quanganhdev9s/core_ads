@@ -198,8 +198,8 @@ awaiting it, then wait for that fetch to finish (success or failure) for at
 most 5 seconds before the first `applyRemoteJson`; the wait is part of the
 Splash minimum time. On failure or timeout use the value activated last time
 (Firebase keeps it on the device). An empty string means no config yet (a
-first install whose fetch failed): skip `AdScript.selectScenario` and
-`applyRemoteJson` (an empty string is invalid JSON), still call `initialize()`,
+first install whose fetch failed): skip `applyRemoteJson` (an empty string is
+invalid JSON), still call `initialize()`,
 and Splash goes on without ads. Applying too early leaves Splash on an empty
 config on a first install; applying an old value and then a new one a few
 seconds later reinitializes `CoreAds` and drops loaded ads. Steps and code:
@@ -220,6 +220,37 @@ abstract final class AdKeys {
 ```
 
 ```dart
+// Adjust (the app's own adjust_sdk; core_ads does not depend on it). Start it
+// first in main(), before any await: on a first install the attribution needs
+// a round trip to the Adjust server, so starting early shortens the Splash
+// wait. Keep the latest network until the ads controller exists.
+String? adjustNetwork;
+AdScenarioController? adsForAdjust;
+void onAdjustNetwork(String? network) {
+  if (network == null) return;
+  adjustNetwork = network;
+  adsForAdjust?.onAdjustAttribution(network);
+}
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final adjustConfig = AdjustConfig(
+    adjustAppToken,
+    // App config: where Adjust records data, not the attribution itself.
+    kReleaseMode ? AdjustEnvironment.production : AdjustEnvironment.sandbox,
+  );
+  // Attribution computed by the Adjust server: first result and later changes.
+  adjustConfig.attributionCallback = (a) => onAdjustNetwork(a.network);
+  Adjust.initSdk(adjustConfig);
+  // Later launches: the SDK already stored the attribution and the callback
+  // does not fire again, so read the stored value (no await needed).
+  Adjust.getAttribution().then((a) => onAdjustNetwork(a.network));
+  await Firebase.initializeApp();
+  // …
+}
+```
+
+```dart
 final ads = AdScenarioController(
   // No initialScript: the package bundles no default config, so there are
   // no ads until the first applyRemoteJson succeeds.
@@ -228,18 +259,19 @@ final ads = AdScenarioController(
     environment: AdsEnvironment.production,
     adUnitIds: ids,
   ),
+  isPremium: user.isPremium,
+  adjustEnabled: true, // the app forwards Adjust attribution
+  nativeCheckReuseKey: AdKeys.nativeHomeFeed, // optional, see "User groups"
 );
+// Hand the attribution kept since main() to the controller, then later ones.
+adsForAdjust = ads;
+if (adjustNetwork case final network?) ads.onAdjustAttribution(network);
+
+// Splash: on a first install wait up to 2 s for the user source.
+await ads.awaitAudience(source: remoteConfigJson);
 // Empty string = no config yet (see above): skip it, only initialize.
-if (remoteConfigJson.isNotEmpty) {
-  final scenario = AdScript.selectScenario(
-    remoteConfigJson,
-    isPremium: user.isPremium,
-    isMarketingUser: adjustAttribution.isPaid, // unknown source -> false
-    isTestDevice: isTestAdDevice,
-  );
-  // The first config needs an explicit scenario (`scenario_required` otherwise).
-  await ads.applyRemoteJson(remoteConfigJson, scenario: scenario);
-}
+// The package picks FULL / BASIC from ads_profile and the user group.
+if (remoteConfigJson.isNotEmpty) await ads.applyRemoteJson(remoteConfigJson);
 await ads.initialize();
 
 // At a screen's inline ad location:
@@ -288,9 +320,10 @@ final result = await ads.showFullscreenAds(
 ```
 
 - `ads_profile` picks who uses FULL: `0` off, `1` everyone, `2` marketing
-  (Adjust) users only, `3` everyone except test devices. Premium users never
-  see ads. `AdScript.selectScenario` / `AdsProfile.scenarioFor` apply this
-  rule; the app supplies the premium, attribution and test-device flags.
+  users only, `3` everyone except test devices. Premium users never see ads.
+  A missing or invalid value (not 0–3) counts as `1` and is logged, like the
+  Android base. The package detects the user group itself (see "User groups");
+  the app only reports Premium and forwards Adjust attribution.
 - Each profile is already merged (defaults + overrides). The parser reads only
   `profiles.<selected>`; every placement exists in both profiles and a
   placement that does not run has `enable: false`.
@@ -365,8 +398,9 @@ native view and the system bars.
 ### Validation
 
 Only file-level problems reject an update with `FormatException`: malformed
-JSON, a `version` other than 1, missing `profiles` or the selected profile,
-or an `ads_profile` outside 0–3. The previous script stays active.
+JSON, a `version` other than 1, missing `profiles` or the selected profile.
+The previous script stays active. An `ads_profile` outside 0–3 is logged and
+read as `1`.
 
 Anything else is logged as `[CORE_ADS][REMOTE_CONFIG_ERROR]` and handled
 locally: a placement with an unknown `type`/`ad_type`, a disallowed pair, a
@@ -709,25 +743,47 @@ switch (result.status) {
   While another fullscreen flow runs, it returns `unavailable` with
   `fullscreen_flow_active`.
 
+### User groups
+
+The controller detects the user group like the Android base (`AdAudience`,
+`InstallReferrerSource`, `NativeAds.preloadCheck`) and stores each result in
+SharedPreferences (`core_ads.*` keys), so later launches use it at once:
+
+- Marketing user (`ads_profile: 2`): the Play Install Referrer (Android, read
+  once; `gclid`, `gbraid`, `wbraid`, `adjust_reftag` or `adjust_tracker` means a
+  paid install) or the Adjust attribution the app forwards with
+  `onAdjustAttribution(network)` (a network containing "organic", or "Untrusted
+  Devices", is not marketing). A paid referrer always wins. Unknown → BASIC.
+  Pass `adjustEnabled: true` when the app uses Adjust; otherwise attribution is
+  treated as never coming and only the referrer counts.
+- Test device (`ads_profile: 3`): after `initialize()` succeeds the package
+  loads one native from the `native_check` placement of the JSON (`full`
+  first, then `basic`), once per app launch, through the network and backoff
+  gates, without retries. A headline starting with "Test Ad" (Google served a
+  sample ad; on iOS also "Test mode", the iOS SDK's label) means a test device
+  → BASIC; any other headline → FULL. No result
+  yet → FULL. With `nativeCheckReuseKey`, the first load of that native
+  placement takes the `native_check` ad instead of sending a request, and the
+  native view is re-rendered with that placement's template.
+- Premium: `isPremium` at construction, `setPremium(bool)` later.
+
+`awaitAudience({source})` is for Splash: it waits for the referrer, then for
+attribution only when the referrer is not paid, no attribution is known and
+`ads_profile` is 2 (or unknown), at most 2 seconds; it returns the time spent so
+the app can take it off the Splash minimum time. Later launches return at once.
+Results are readable at `ads.audience.isMarketingUser` /
+`ads.audience.isTestAdDevice` (`null` = unknown).
+
 ### Changing the user group mid-session
 
-```dart
-// Adjust attribution arrived, the user bought Premium, etc.
-await ads.updateAudience(
-  isPremium: user.isPremium,
-  isMarketingUser: attribution.isPaid,
-  isTestDevice: isTestAdDevice,
-);
-```
-
-`updateAudience` re-reads the current JSON with the scenario chosen by its
-`ads_profile` (for `ads_profile: 2`, a late marketing attribution moves the user
-from BASIC to FULL) and applies it in the same session: ad unit IDs, gaps and
-every `CoreAdSlot` switch to the new profile; `step` counts and the time of
-the last fullscreen ads (gaps) are kept. When a
-fullscreen flow or the Welcome Back screen is open, the switch happens right
-after it closes. `switchScenario(scenario)` does the same for an explicit
-scenario.
+When a result changes (late attribution moves `ads_profile: 2` users from BASIC
+to FULL, `native_check` moves test devices from FULL to BASIC, `setPremium`)
+the controller re-reads the current JSON with the new scenario and applies it
+in the same session: ad unit IDs, gaps and every `CoreAdSlot` switch to the new
+profile; `step` counts and the time of the last fullscreen ads (gaps) are kept.
+When a fullscreen flow or the Welcome Back screen is open, the switch happens
+right after it closes. A switch reinitializes `CoreAds`, so loaded ads
+(including the `native_check` ad) are dropped.
 
 A full-screen native counts `wait_ms` down in the top-right corner from the
 moment its first ad is rendered (2500 ms shows 3 for half a second, then 2 and
@@ -840,6 +896,29 @@ Limits:
 `bottom: true` by default. Set `safeAreaTop` or `safeAreaBottom` on the slot to
 override either inset.
 
+`onStatusChanged` reports the slot's `AdSlotStatus` whenever it changes,
+starting with the first one, so a screen can wait for its ad (for example an
+Onboarding Next button that waits for the page's native):
+
+- `pending`: ads are not usable yet (the package is initializing, or its
+  initialization failed and is waiting to retry), or the slot is waiting for
+  its screen to show. This is not "no ad": the slot loads by itself once it
+  can.
+- `loading`: a load started (first load, retry after a failure, refresh).
+- `loaded`: the ad loaded and is being drawn, but may not be on screen yet.
+  To wait until a native is on screen, wait for `shown` or `unavailable`.
+- `shown`: the native entered the visible area. Banners and collapsible
+  natives stop at `loaded`.
+- `unavailable`: no ad for now (placement off or missing, Premium, a plan that
+  cannot render inline, a failed load, no network, no-fill backoff). A later
+  retry reports `loading` again.
+
+The callback runs outside build (after the frame when the change happens
+during build), so it may call `setState`. The status already reflects the
+network: with no network at all the package sends no request and the slot
+reports `unavailable` at once; on Wi-Fi without internet the request still goes
+out and the slot stays `loading`, so a screen waiting on it keeps waiting.
+
 The slot takes its default native height from the selected factory. Pass
 `nativeHeight` or `collapsedNativeHeight` only when the screen needs an
 override.
@@ -887,37 +966,15 @@ and AdMob requires at least 30 seconds.
 
 The package bundles no default config. Without `initialScript` the controller
 starts with `AdScript.empty()`: no placements, so no ads, until the app
-applies a JSON. `initialize()` still sets up consent and the SDK. The first
-`applyRemoteJson` must pass `scenario` (usually `AdScript.selectScenario`);
-without it the call fails with `scenario_required`. `updateAudience` and
-`switchScenario` do nothing before the first config. Pass `initialScript` only
+applies a JSON. `initialize()` still sets up consent and the SDK.
+`applyRemoteJson` picks the scenario from the JSON's `ads_profile` and the
+current user group; before the first config, user group results are only
+stored. Pass `initialScript` only
 for a config the app keeps itself, for example the last Remote Config value it
 saved.
 
 `applyRemoteJson` parses a new script and, after initialization, reinitializes
 `CoreAds` with its new ID map before notifying slots. Call it at a safe point
-`onStatusChanged` reports the slot's `AdSlotStatus` whenever it changes,
-starting with the first one, so a screen can wait for its ad (for example an
-Onboarding Next button that waits for the page's native):
-
-- `pending`: ads are not usable yet (the package is initializing, or its
-  initialization failed and is waiting to retry), or the slot is waiting for
-  its screen to show. This is not "no ad": the slot loads by itself once it
-  can.
-- `loading`: a load started (first load, retry after a failure, refresh).
-- `loaded`: the ad loaded and is being drawn.
-- `shown`: the native entered the visible area. Banners and collapsible
-  natives stop at `loaded`.
-- `unavailable`: no ad for now (placement off or missing, Premium, a plan that
-  cannot render inline, a failed load, no network, no-fill backoff). A later
-  retry reports `loading` again.
-
-The callback runs outside build (after the frame when the change happens
-during build), so it may call `setState`. The status already reflects the
-network: with no network at all the package sends no request and the slot
-reports `unavailable` at once; on Wi-Fi without internet the request still goes
-out and the slot stays `loading`, so a screen waiting on it keeps waiting.
-
 when no ad is on screen. The app should dispose the controller and `CoreAds` at
 its chosen lifetime boundary. `AdScriptStore` is available for manual
 integration.
@@ -1492,8 +1549,8 @@ AdsConsentConfig(
 ```
 
 `resetOnInitialize` should only be used while testing consent flows. It resets
-consent on every initialization, including the re-initialization that
-`switchScenario` / `updateAudience` and `applyRemoteJson` run mid-session, so
+consent on every initialization, including the re-initialization that a user
+group switch and `applyRemoteJson` run mid-session, so
 the form shows again each time. Without it, those re-initializations ask UMP
 again but show the form only when UMP requires it.
 

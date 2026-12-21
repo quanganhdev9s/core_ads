@@ -7,6 +7,8 @@ import io.flutter.plugin.common.MethodChannel
 /** Flutter plugin entry point for the package's native view implementations. */
 class CoreAdsPlugin : FlutterPlugin {
     private var collapsibleChannel: MethodChannel? = null
+    private var nativeAdChannel: MethodChannel? = null
+    private var installReferrerChannel: MethodChannel? = null
     private var networkChannel: EventChannel? = null
     private var networkStream: AdsNetworkStream? = null
 
@@ -16,6 +18,38 @@ class CoreAdsPlugin : FlutterPlugin {
         networkStream = stream
         networkChannel = EventChannel(binding.binaryMessenger, "core_ads/network").apply {
             setStreamHandler(stream)
+        }
+        val context = binding.applicationContext
+        // Install Referrer cho AdAudience bên Dart.
+        installReferrerChannel = MethodChannel(binding.binaryMessenger, "core_ads/install_referrer").apply {
+            setMethodCallHandler { call, result ->
+                if (call.method == "read") InstallReferrerReader.read(context) { result.success(it) }
+                else result.notImplemented()
+            }
+        }
+        // Native đã tải: đọc headline (native_check), chuyển sang placement khác và vẽ lại bằng template của nó.
+        nativeAdChannel = MethodChannel(binding.binaryMessenger, "core_ads/native_ad").apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "headline" -> {
+                        val key = call.argument<String>("placementKey")
+                        if (key == null) result.error("invalid_arguments", "placementKey is required", null)
+                        else result.success(NativeCollapsibleState.headline(key))
+                    }
+                    "transfer" -> {
+                        val from = call.argument<String>("fromKey")
+                        val to = call.argument<String>("toKey")
+                        val factoryId = call.argument<String>("factoryId")
+                        if (from == null || to == null || factoryId == null) {
+                            result.error("invalid_arguments", "fromKey, toKey and factoryId are required", null)
+                        } else {
+                            val style = NativeAdStyle.fromOptions(call.argument<Any>(NativeAdStyleKeys.factoryOption))
+                            result.success(NativeCollapsibleState.transfer(from, to, factoryId, style))
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         }
         collapsibleChannel = MethodChannel(binding.binaryMessenger, "core_ads/collapsible_native").apply {
             setMethodCallHandler { call, result ->
@@ -53,6 +87,10 @@ class CoreAdsPlugin : FlutterPlugin {
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         collapsibleChannel?.setMethodCallHandler(null)
         collapsibleChannel = null
+        nativeAdChannel?.setMethodCallHandler(null)
+        nativeAdChannel = null
+        installReferrerChannel?.setMethodCallHandler(null)
+        installReferrerChannel = null
         networkChannel?.setStreamHandler(null)
         networkChannel = null
         networkStream?.dispose()

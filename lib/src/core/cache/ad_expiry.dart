@@ -19,6 +19,12 @@ final class AdExpiry {
   /// Ghi mốc ad vừa tải xong.
   void markLoaded() => _loadedAt = _now();
 
+  /// Ghi mốc tải của ad nhận lại từ chỗ khác (giữ giờ tải gốc).
+  void markLoadedAt(DateTime loadedAt) => _loadedAt = loadedAt;
+
+  /// Lúc ad đang giữ tải xong; null khi không giữ ad.
+  DateTime? get loadedAt => _loadedAt;
+
   /// Bỏ mốc: ad đã dùng, đã bỏ hoặc tải lỗi.
   void reset() => _loadedAt = null;
 

@@ -4,7 +4,10 @@ import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAd
 import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAdView
 import java.lang.ref.WeakReference
 
-/** Rebinds another layout to the same loaded NativeAd without requesting a new ad. */
+/**
+ * Rebinds another layout to the same loaded NativeAd without requesting a new ad: thu gọn / mở native collapsible, và
+ * chuyển ad của `native_check` sang placement dùng lại nó.
+ */
 internal object NativeCollapsibleState {
     private data class Desired(val collapsed: Boolean, val collapsedFactoryId: String?)
 
@@ -61,6 +64,35 @@ internal object NativeCollapsibleState {
     fun clearAll() {
         desiredByPlacement.clear()
         bindingsByPlacement.clear()
+    }
+
+    /** Headline của native đang gắn với [placementKey] (dùng cho `native_check`). */
+    fun headline(placementKey: String): String? {
+        val binding = bindingsByPlacement[placementKey] ?: return null
+        if (binding.view.get() == null) {
+            bindingsByPlacement.remove(placementKey)
+            return null
+        }
+        return binding.ad.headline
+    }
+
+    /**
+     * Chuyển native đã tải của [fromKey] sang [toKey]: vẽ lại cùng ad trên cùng view bằng template [factoryId] / style
+     * của placement nhận (google_mobile_ads giữ đúng view factory đã trả, nên không thay được view). Từ đây view
+     * thuộc [toKey], kể cả khi placement nhận là native collapsible.
+     */
+    fun transfer(fromKey: String, toKey: String, factoryId: String, style: NativeAdStyle?): Boolean {
+        val binding = bindingsByPlacement[fromKey] ?: return false
+        val view = binding.view.get() ?: run {
+            bindingsByPlacement.remove(fromKey)
+            return false
+        }
+        val template = NativeAdTemplate.entries.firstOrNull { it.factoryId == factoryId } ?: return false
+        binding.layouts.render(view, template, binding.ad, toKey, style)
+        bindingsByPlacement.remove(fromKey)
+        desiredByPlacement.remove(fromKey)
+        bind(toKey, view, binding.ad, template, binding.layouts, style)
+        return true
     }
 
     private fun applyToBinding(placementKey: String, desired: Desired) {

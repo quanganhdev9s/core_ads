@@ -1,5 +1,6 @@
 import '../ads/native/native_ad_template.dart';
 import '../ads/native/native_ad_type.dart';
+import 'ad_script_diagnostics.dart';
 
 export '../ads/banner/banner_ad_config.dart' show AdCollapsiblePosition;
 
@@ -15,43 +16,65 @@ enum AdsProfile {
   /// `1`: mọi user dùng FULL.
   fullAll(1),
 
-  /// `2`: user từ marketing (Adjust) dùng FULL, user tự nhiên / chưa rõ nguồn
-  /// dùng BASIC.
+  /// `2`: user từ quảng cáo (Install Referrer / Adjust) dùng FULL, user tự
+  /// nhiên / chưa rõ nguồn dùng BASIC.
   fullMarketing(2),
 
-  /// `3`: mọi user dùng FULL, riêng máy test dùng BASIC.
+  /// `3`: mọi user dùng FULL, riêng máy nhận quảng cáo mẫu của Google (check
+  /// bằng `native_check`) dùng BASIC.
   fullExceptTest(3);
 
   const AdsProfile(this.value);
   final int value;
 
-  /// Không có key thì dùng `1`; giá trị khác 0..3 là lỗi cấu hình.
+  /// Không có key hoặc giá trị khác 0..3 thì dùng `1`, như base Android
+  /// (giá trị sai được log).
   static AdsProfile fromJson(Object? value) {
     if (value == null) return fullAll;
-    if (value is num && value == value.roundToDouble()) {
+    final number = value is num ? value : num.tryParse(value.toString().trim());
+    if (number != null && number == number.roundToDouble()) {
       for (final profile in values) {
-        if (profile.value == value) return profile;
+        if (profile.value == number) return profile;
       }
     }
-    throw FormatException('ads_profile must be 0, 1, 2 or 3, got $value');
+    logAdScriptError(
+      'ads_profile',
+      'must be 0, 1, 2 or 3, got $value',
+      action: 'treated as 1 (full for all)',
+    );
+    return fullAll;
   }
 
-  /// Chọn bộ quảng cáo cho user hiện tại. User Premium luôn không có quảng cáo.
+  /// Chọn bộ quảng cáo cho user hiện tại, như `resolveAdProfile` của base
+  /// Android. User Premium luôn không có quảng cáo.
+  ///
+  /// [isMarketingUser] / [isTestAdDevice] = `null` khi chưa có kết quả:
+  /// `fullMarketing` chưa biết nguồn thì BASIC; `fullExceptTest` chưa check
+  /// thì FULL.
   AdScriptScenario scenarioFor({
     required bool isPremium,
-    required bool isMarketingUser,
-    required bool isTestDevice,
+    required bool? isMarketingUser,
+    required bool? isTestAdDevice,
   }) {
     if (isPremium) return AdScriptScenario.off;
     return switch (this) {
       off => AdScriptScenario.off,
       fullAll => AdScriptScenario.full,
       fullMarketing =>
-        isMarketingUser ? AdScriptScenario.full : AdScriptScenario.basic,
+        isMarketingUser == true
+            ? AdScriptScenario.full
+            : AdScriptScenario.basic,
       fullExceptTest =>
-        isTestDevice ? AdScriptScenario.basic : AdScriptScenario.full,
+        isTestAdDevice == true ? AdScriptScenario.basic : AdScriptScenario.full,
     };
   }
+
+  /// Splash cần chờ attribution Adjust không: chỉ khi bộ quảng cáo phụ thuộc
+  /// nguồn user.
+  bool get needsAttribution => this == fullMarketing;
+
+  /// Có chạy lượt check máy test (`native_check`) không.
+  bool get checksTestDevice => this == fullExceptTest;
 }
 
 /// Giá trị `type` của placement: loại vị trí quảng cáo trong app.

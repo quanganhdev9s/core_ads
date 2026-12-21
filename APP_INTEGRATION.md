@@ -13,7 +13,7 @@ cách… mà luôn gọi base. Placement tắt thì base tự không hiện gì.
 | Việc | Base (`core_ads`) | App |
 |---|---|---|
 | Lấy JSON | Parse, kiểm lỗi, mặc định, giữ bản cũ khi JSON hỏng; không đóng gói cấu hình mặc định | Fetch / activate Firebase Remote Config, đưa JSON vào base |
-| Chọn bộ FULL / BASIC | Luật `ads_profile` (`AdScript.selectScenario`, `updateAudience`) | Cung cấp `isPremium`, `isMarketingUser` (Adjust), `isTestDevice` |
+| Chọn bộ FULL / BASIC | Luật `ads_profile`; tự nhận diện user từ quảng cáo (Install Referrer, attribution Adjust) và máy test (`native_check`), lưu kết quả, tự đổi bộ giữa phiên | Chuyển attribution Adjust (`onAdjustAttribution`), báo Premium (`isPremium`, `setPremium`), chờ `awaitAudience` ở Splash |
 | Ad unit ID, waterfall, preload, cache | Có | Chỉ gọi preload đúng lúc |
 | `step`, `inter_gap_ms`, `open_gap_ms`, `open_inter_gap_ms`, `inter_gap_ignore`, `fallback`, `wait_ms` | Có | Không |
 | Luồng toàn màn hình theo `ad_type` | `showFullscreenAds`, `showSplashAds` | Gọi ở đâu / khi nào, điều hướng sau khi xong |
@@ -65,9 +65,8 @@ biểu tượng nằm góc trên phải, dưới nút X của widget Flutter.
      trước (Firebase giữ trên máy, `getString` đọc được sau
      `ensureInitialized()`); bản mới về sau thì áp ở bước 5.
    - Chưa có bản nào (lần cài đầu mà fetch lỗi / quá giờ, chuỗi rỗng): bỏ qua
-     `AdScript.selectScenario` và `applyRemoteJson` (chuỗi rỗng là JSON hỏng,
-     `selectScenario` báo `FormatException`), vẫn gọi `initialize()` để xin
-     đồng ý và khởi tạo SDK. Lần mở này Splash không có quảng cáo.
+     `applyRemoteJson` (chuỗi rỗng là JSON hỏng), vẫn gọi `initialize()` để
+     xin đồng ý và khởi tạo SDK. Lần mở này Splash không có quảng cáo.
 
    Vì sao phải chờ:
 
@@ -94,11 +93,32 @@ biểu tượng nằm góc trên phải, dưới nút X của widget Flutter.
 
    App tự lưu cấu hình theo cách riêng (không dùng bản Firebase giữ) thì
    truyền bản đó qua `initialScript`.
-2. Xác định nhóm user:
-   - `isPremium`: user Premium → không quảng cáo.
-   - `isMarketingUser`: Adjust ghi nhận user từ chiến dịch. **Chưa có
-     attribution thì truyền `false`** (spec: chưa rõ nguồn dùng BASIC).
-   - `isTestDevice`: máy test nội bộ.
+2. Nhóm user: package tự xác định như base Android, app không tự tính.
+   - Premium: app truyền `isPremium` khi tạo controller, đổi thì
+     `ads.setPremium(...)` (mục 9). Premium → không quảng cáo.
+   - User từ quảng cáo (`ads_profile: 2`): package đọc Play Install Referrer
+     (Android, một lần; có `gclid` / `gbraid` / `wbraid` / `adjust_reftag` /
+     `adjust_tracker` là user quảng cáo) và attribution Adjust do app chuyển
+     vào `ads.onAdjustAttribution(network)`: network chứa "organic" hoặc là
+     "Untrusted Devices" thì không phải. Referrer có quảng cáo thì luôn là user
+     quảng cáo. App có Adjust thì truyền `adjustEnabled: true` để Splash lần
+     cài đầu chờ attribution; không truyền thì package coi như không có Adjust,
+     chỉ dùng referrer. Chưa biết nguồn → BASIC. Cách lấy attribution: mục
+     "Adjust" ngay dưới ví dụ code của bước 3.
+   - Máy test (`ads_profile: 3`): sau khi khởi tạo xong, package tải 1 native
+     của placement `native_check` trong JSON (lấy ở bộ `full`, không có thì
+     `basic`), mỗi lần mở app 1 lần, không thử lại. Headline bắt đầu bằng
+     "Test Ad" (Google trả quảng cáo mẫu; iOS ghi "Test mode", package nhận cả
+     hai trên iOS) → máy test → BASIC; headline khác → FULL. Chưa kiểm tra được (mất mạng, tải lỗi) thì giữ kết quả lần trước,
+     chưa có thì FULL. Muốn ad đó không phí, truyền `nativeCheckReuseKey`: lần
+     tải đầu của placement native đó (vd `AdKeys.nativeHomeFeed`, như base
+     Android) lấy ad của `native_check` thay vì gửi request mới, vẽ theo
+     template của placement đó.
+   - Kết quả lưu trong SharedPreferences (key `core_ads.*`): lần mở sau dùng
+     ngay, không chờ. Xem kết quả: `ads.audience.isMarketingUser`,
+     `ads.audience.isTestAdDevice` (`null` là chưa biết).
+   - `ads_profile` thiếu hoặc sai (khác 0–3) thì coi là `1` và log
+     `[CORE_ADS][REMOTE_CONFIG_ERROR]`, như base Android.
 3. Tạo controller và khởi tạo:
 
 ```dart
@@ -119,24 +139,97 @@ final ads = AdScenarioController(
     // ),
     callbacks: AdsCallbacks(onPaid: logAdRevenue), // analytics của app
   ),
+  isPremium: user.isPremium,
+  adjustEnabled: adjustAppToken.isNotEmpty, // app có Adjust
+  // Tuỳ chọn: native chân màn Home dùng lại ad của native_check.
+  nativeCheckReuseKey: AdKeys.nativeHomeFeed,
 );
+
+// Adjust đã khởi tạo đầu tiên trong main() (mục "Adjust" bên dưới): chuyển
+// attribution đã giữ cho controller và các lần sau.
+AppAdjust.attach(ads);
+
+// Splash, sau khi chờ cấu hình (bước 1): lần cài đầu chờ nguồn user tối đa
+// 2 giây (Install Referrer, rồi attribution nếu ads_profile 2), trừ vào thời
+// gian tối thiểu của Splash. Lần mở sau đã có kết quả lưu nên không chờ.
+final waited = await ads.awaitAudience(source: json);
 // Chuỗi rỗng (chưa có cấu hình nào, xem bước 1) thì bỏ qua, chỉ khởi tạo.
-if (json.isNotEmpty) {
-  final scenario = AdScript.selectScenario(
-    json,
-    isPremium: user.isPremium,
-    isMarketingUser: adjust.isPaidInstall,
-    isTestDevice: isTestDevice,
-  );
-  // Lần đầu phải truyền scenario, thiếu thì lỗi `scenario_required`.
-  await ads.applyRemoteJson(json, scenario: scenario);
-}
-await ads.initialize();
+// Package chọn bộ FULL / BASIC theo ads_profile và nhóm user.
+if (json.isNotEmpty) await ads.applyRemoteJson(json);
+await ads.initialize(); // ads_profile 3: chạy native_check sau bước này
 ```
 
-Trước khi có JSON, `updateAudience` / `switchScenario` không làm gì (chưa có
-`ads_profile`); app chọn bộ bằng `AdScript.selectScenario` khi gọi
-`applyRemoteJson` lần đầu.
+**Adjust** (app có Adjust; package không phụ thuộc SDK Adjust): app thêm
+`adjust_sdk`, khởi tạo **đầu tiên** trong `main()` và chuyển `network` của
+attribution cho package.
+
+```dart
+import 'package:adjust_sdk/adjust.dart';
+import 'package:adjust_sdk/adjust_config.dart';
+
+/// Adjust của app: khởi tạo đầu tiên trong main(), giữ network mới nhất cho
+/// tới khi có controller quảng cáo.
+abstract final class AppAdjust {
+  static String? _network;
+  static AdScenarioController? _ads;
+
+  static void start() {
+    if (adjustAppToken.isEmpty) return;
+    final config = AdjustConfig(
+      adjustAppToken, // token của app trên dashboard Adjust
+      // Cấu hình của app: debug ghi dữ liệu vào sandbox, release vào production.
+      kReleaseMode ? AdjustEnvironment.production : AdjustEnvironment.sandbox,
+    );
+    // Server Adjust trả attribution lần đầu hoặc khi đổi.
+    config.attributionCallback = (a) => _deliver(a.network);
+    Adjust.initSdk(config);
+    // Lần mở sau SDK đã lưu attribution nên callback không gọi lại: đọc bản
+    // đã lưu. Không await, package tự chờ ở Splash.
+    Adjust.getAttribution().then((a) => _deliver(a.network));
+  }
+
+  /// Gọi ngay sau khi tạo controller: nhận bản đã giữ và các lần sau.
+  static void attach(AdScenarioController ads) {
+    _ads = ads;
+    if (_network case final network?) ads.onAdjustAttribution(network);
+  }
+
+  static void _deliver(String? network) {
+    if (network == null) return;
+    _network = network;
+    _ads?.onAdjustAttribution(network);
+  }
+}
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  AppAdjust.start(); // trước mọi await (Firebase, Remote Config…)
+  await Firebase.initializeApp();
+  // …
+}
+```
+
+- Attribution do server Adjust tính (ghép lượt cài với link tracker / chiến
+  dịch user đã bấm), SDK lưu trên máy; app không tự đặt. `AdjustEnvironment`
+  chỉ chọn nơi ghi dữ liệu, không quyết định organic hay quảng cáo. Cài thẳng
+  không qua link tracker thì attribution là "Organic".
+- Khởi tạo Adjust đầu tiên trong `main()`, trước mọi `await` (như base Android
+  khởi tạo trong `Application.onCreate`): lần cài đầu attribution cần 1 vòng
+  gửi–nhận với server Adjust (thường 1 đến vài giây), bắt đầu sớm thì Splash
+  ít phải chờ. Attribution về trước khi có controller thì `AppAdjust` giữ lại,
+  `attach` chuyển ngay; không giữ thì lần đó bị mất.
+- Chỉ truyền `adjustEnabled: true` khi app thật sự khởi tạo Adjust; bật mà
+  không chuyển attribution thì Splash lần cài đầu chờ đủ 2 giây vô ích.
+- Truyền nguyên `network`, app không tự phân loại: package tự phân loại và
+  lưu (`null` / rỗng thì bỏ qua).
+- Android: `adjust_sdk` cần Install Referrer (có sẵn trong core_ads) và
+  `play-services-ads-identifier` (có sẵn qua SDK AdMob), không phải khai báo
+  thêm. iOS: Swift Package Manager hoặc CocoaPods đều được.
+- Example: `example/lib/ads/demo_adjust.dart`, chạy với
+  `--dart-define=ADJUST_APP_TOKEN=<token>`.
+
+Chưa có JSON thì chưa có `ads_profile`: kết quả nhận diện vẫn được lưu, bộ
+quảng cáo được chọn khi `applyRemoteJson` lần đầu.
 
 Cờ tuổi: dùng `AdsRequestConfig.ageRestrictedTreatment`
 (`unspecified` / `teen` / `child`). Hai cờ cũ `tagForChildDirectedTreatment`,
@@ -195,30 +288,25 @@ abstract final class AdKeys {
    máy test của UMP, máy thật thì thêm `ADS_CONSENT_TEST_DEVICE_IDS`.
 
 5. Khi Remote Config có bản mới sau lần áp đầu (fetch về sau 5 giây ở bước 1,
-   hoặc bản cập nhật giữa phiên): gọi `ads.applyRemoteJson(json, scenario: ...)`
-   ở **thời điểm an toàn** (không có quảng cáo đang hiện, vd khi về màn Home).
-   Chưa áp bản nào (lần cài đầu, bước 1) thì lần này vẫn phải truyền
-   `scenario`. JSON hỏng thì base giữ bản cũ.
+   hoặc bản cập nhật giữa phiên): gọi `ads.applyRemoteJson(json)` ở **thời
+   điểm an toàn** (không có quảng cáo đang hiện, vd khi về màn Home). Package
+   chọn lại bộ theo `ads_profile` mới. JSON hỏng thì base giữ bản cũ.
 6. Đọc log `[CORE_ADS][REMOTE_CONFIG_ERROR]` trong debug console khi test
    cấu hình: placement sai bị tắt riêng, setting sai về mặc định.
 
 ## 2. Đổi nhóm user giữa phiên
 
-Gọi lại mỗi khi 1 trong 3 thông tin đổi; base tự đổi bộ quảng cáo ngay trong
-phiên (đang hiện quảng cáo toàn màn hình thì đổi ngay sau khi tắt):
+Package tự đổi bộ quảng cáo ngay trong phiên khi kết quả đổi (đang hiện quảng
+cáo toàn màn hình hoặc màn Welcome Back thì đổi ngay sau khi tắt):
 
-```dart
-await ads.updateAudience(
-  isPremium: user.isPremium,
-  isMarketingUser: adjust.isPaidInstall,
-  isTestDevice: isTestDevice,
-);
-```
+- Attribution Adjust về muộn, sau Splash (`ads_profile: 2`): BASIC → FULL.
+- `native_check` thấy quảng cáo mẫu (`ads_profile: 3`): FULL → BASIC.
+- App gọi `ads.setPremium(true / false)`: tắt / bật quảng cáo.
 
-Các lúc cần gọi: callback attribution của Adjust về (BASIC → FULL khi
-`ads_profile: 2`), user mua / hết hạn Premium, bật / tắt chế độ máy test.
-Đổi bộ (hoặc nhận JSON mới) giữa phiên giữ nguyên bộ đếm `step` và mốc thời
-gian của các ad toàn màn hình trước đó, nên khoảng cách vẫn tính tiếp.
+App chỉ cần chuyển attribution (mục 1) và báo Premium. Đổi bộ (hoặc nhận JSON
+mới) giữa phiên giữ nguyên bộ đếm `step` và mốc thời gian của các ad toàn màn
+hình trước đó, nên khoảng cách vẫn tính tiếp. Đổi bộ khởi tạo lại CoreAds nên
+các ad đã tải bị bỏ, kể cả ad của `native_check`.
 
 ## 3. Màn Splash
 
@@ -318,9 +406,12 @@ Tức là Next hiện ở max(`nextDelay`, min(native có kết quả, 3 giây))
 
 - Trang chờ native khi `ads.resolve(AdKeys.nativeOnboarding(N)).isEnabled`
   (không Premium, placement bật). Không thì chỉ chờ `nextDelay`.
-- Nghe native qua `CoreAdSlot(onStatusChanged: ...)` (mục 7): `loaded`,
-  `shown`, `unavailable` là có kết quả. `pending` (quảng cáo chưa dùng được)
-  và `loading` thì chưa.
+- Nghe native qua `CoreAdSlot(onStatusChanged: ...)` (mục 7): `shown`,
+  `unavailable` là có kết quả, như `onShown` / `onUnavailable` của base
+  Android. `loaded` chưa tính: ad tải xong nhưng chưa nằm trên màn, Next hiện
+  lúc đó sẽ hiện trước native. `pending` (quảng cáo chưa dùng được) và
+  `loading` cũng chưa. Banner và native thu gọn chỉ báo tới `loaded`, nên
+  trang dùng hai loại đó thì Next chờ đủ 3 giây.
 - Mạng chỉ tính qua trạng thái ô, app không tự kiểm mạng. Native đang tải
   thì Next chờ:
   - mất mạng hẳn (chế độ máy bay, tắt Wi-Fi và dữ liệu): package không gửi
@@ -334,8 +425,8 @@ Tức là Next hiện ở max(`nextDelay`, min(native có kết quả, 3 giây))
 - Hết `nextDelay` mà native chưa có kết quả: hiện vòng xoay ở chỗ nút tới khi
   native có kết quả hoặc đủ 3 giây.
 - Trang đã hiện Next một lần thì quay lại (vuốt lùi) hiện ngay.
-- Native trang N có kết quả (có ad) thì gọi `ads.preloadNative(nativeOnboarding(N + 1))`
-  để trang sau có sẵn, như base Android.
+- Native trang N đã hiện (`shown`) thì gọi `ads.preloadNative(nativeOnboarding(N + 1))`
+  để trang sau có sẵn. Base Android tải trước cả khi trang N không có native.
 
 Quảng cáo:
 
@@ -509,7 +600,7 @@ liệu cấu hình. Ví dụ v111:
 | `native_custom_inapp` | Màn Applied successfully, chân dialog xin quyền, Test keyboard |
 | `native_dialog` | Trên dialog |
 | `native_welcome_back` | Không đặt slot: base tự dùng (mục 8). Chỉ là native chân màn Welcome Back mặc định; native sau inter của `on_resume` dạng `inter_then_native` dùng `ad_ids.native` của chính `on_resume` |
-| `native_check` | App tự quyết vị trí (spec không mô tả) |
+| `native_check` | Không đặt slot: package tải để nhận diện máy test (mục 1, bước 2); ad được placement của `nativeCheckReuseKey` dùng lại, vẽ theo template của placement đó |
 
 - Kích thước: slot tự lấy chiều cao theo template; chỉ truyền `nativeHeight`
   khi màn cần khác. Banner (`banner`, `banner_collapsible`) mặc định là banner
@@ -525,6 +616,23 @@ liệu cấu hình. Ví dụ v111:
   dưới, ô không đổi chiều cao); Tiny1 và dải thu gọn có nút chữ để biểu tượng
   trong ô riêng cạnh nút CTA. Ad test không vẽ biểu tượng này, chỉ ad thật mới
   thấy. App không cần làm gì.
+- Trạng thái của ô: `CoreAdSlot(onStatusChanged: (status) { ... })` báo
+  `AdSlotStatus` mỗi khi đổi, kể cả trạng thái đầu. Dùng khi màn cần chờ ad,
+  vd nút Next của Onboarding (mục 5):
+  - `pending`: quảng cáo chưa dùng được (đang khởi tạo / chờ thử lại khởi
+    tạo), hoặc ô đang chờ màn hiện mới tải. Chưa phải "không có ad": dùng được
+    thì ô tự tải.
+  - `loading`: đang tải (lần đầu, thử lại sau lỗi, refresh).
+  - `loaded`: tải xong, đang vẽ, chưa chắc đã nằm trên màn. Màn cần chờ
+    native hiện thì chờ `shown` hoặc `unavailable`.
+  - `shown`: native đã vào vùng nhìn thấy. Banner và native thu gọn chỉ báo
+    tới `loaded`.
+  - `unavailable`: không có ad: placement tắt / thiếu, Premium, tải lỗi, mất
+    mạng, đang nghỉ sau no-fill. Ô tự thử lại thì báo `loading` lần nữa.
+
+  Callback chạy ngoài lượt build nên gọi `setState` trong đó được. Trạng thái
+  đã tính mạng: mất mạng hẳn thì không gửi request, báo `unavailable` ngay;
+  Wi-Fi không ra internet thì request vẫn gửi, ô ở `loading`.
 - Mất mạng: tới `refresh_ms` thì ô giữ ad đang hiện; ô trống vì tải lỗi tự
   tải lại ngay khi có mạng. App không cần làm gì.
 - Vừa không có ad (no-fill): ô trống thử lại sau cái dài hơn giữa
@@ -613,22 +721,6 @@ ListenableBuilder(
   Màn mẫu: `example/lib/pages/scripted/anchored_banner_screen.dart`.
 
 - **1 placement dùng ở nhiều màn:** app cứ đặt slot bình thường. Hai màn cùng
-- Trạng thái của ô: `CoreAdSlot(onStatusChanged: (status) { ... })` báo
-  `AdSlotStatus` mỗi khi đổi, kể cả trạng thái đầu. Dùng khi màn cần chờ ad,
-  vd nút Next của Onboarding (mục 5):
-  - `pending`: quảng cáo chưa dùng được (đang khởi tạo / chờ thử lại khởi
-    tạo), hoặc ô đang chờ màn hiện mới tải. Chưa phải "không có ad": dùng được
-    thì ô tự tải.
-  - `loading`: đang tải (lần đầu, thử lại sau lỗi, refresh).
-  - `loaded`: tải xong, đang vẽ.
-  - `shown`: native đã vào vùng nhìn thấy. Banner và native thu gọn chỉ báo
-    tới `loaded`.
-  - `unavailable`: không có ad: placement tắt / thiếu, Premium, tải lỗi, mất
-    mạng, đang nghỉ sau no-fill. Ô tự thử lại thì báo `loading` lần nữa.
-
-  Callback chạy ngoài lượt build nên gọi `setState` trong đó được. Trạng thái
-  đã tính mạng: mất mạng hẳn thì không gửi request, báo `unavailable` ngay;
-  Wi-Fi không ra internet thì request vẫn gửi, ô ở `loading`.
   nằm trong stack (vd My theme → Preview, cả 2 dùng `native_inapp`), các tab,
   hay dialog dùng chung placement: base tự giao ad cho chỗ ở route đang current
   (tab đang chọn), chỗ còn lại để trống đúng kích thước; quay lại thì ad trở về,
@@ -750,19 +842,27 @@ App phải:
 
 ## 9. Premium và tắt quảng cáo
 
-- User mua Premium: `ads.updateAudience(isPremium: true, ...)`; mọi slot ẩn,
-  không còn quảng cáo toàn màn hình hay resume.
+- User mua Premium: `ads.setPremium(true)`; mọi slot ẩn, không còn quảng cáo
+  toàn màn hình hay resume. Hết Premium: `ads.setPremium(false)`. Mở app đã là
+  Premium thì truyền `isPremium: true` khi tạo controller.
 - UI của app không cần kiểm Premium trước khi gọi base.
 
 ## 10. Checklist trước khi release
 
 - [ ] Fetch Remote Config ngay khi app mở; mọi lần mở chờ fetch tối đa 5 giây
       trước `applyRemoteJson` lần đầu, quá giờ thì dùng bản lần trước, chưa có
-      bản nào thì bỏ qua (vẫn `initialize()`). `applyRemoteJson` lần đầu có
-      `scenario`, các lần sau ở chỗ an toàn. Không nhúng JSON mặc định vào app.
+      bản nào thì bỏ qua (vẫn `initialize()`). `applyRemoteJson` các lần sau ở
+      chỗ an toàn. Không nhúng JSON mặc định vào app.
 - [ ] Tên placement khai báo 1 chỗ (`AdKeys`), đúng tên web xuất; không còn
       lời gọi base nào gõ chuỗi key tại chỗ.
-- [ ] `isMarketingUser` lấy từ Adjust; `updateAudience` khi attribution về.
+- [ ] Có Adjust: khởi tạo đầu tiên trong `main()` (trước mọi `await`), giữ
+      attribution tới khi có controller, `adjustEnabled: true`, chuyển
+      attribution vào `onAdjustAttribution` (callback và
+      `Adjust.getAttribution()`); Splash
+      gọi `awaitAudience` trước `applyRemoteJson` lần đầu; Premium qua
+      `isPremium` / `setPremium`.
+- [ ] `ads_profile: 3`: JSON có placement `native_check` (native, có
+      `ad_ids.native`); muốn dùng lại ad thì truyền `nativeCheckReuseKey`.
 - [ ] Splash dùng `showSplashAds` với `readyTimeout` = `splash_timeout_ms` và
       `preloadSplashFallback: !setupCompleted`; preload native cho Language /
       Onboarding.

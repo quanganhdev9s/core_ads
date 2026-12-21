@@ -351,7 +351,7 @@ void main() {
   );
 
   testWidgets('without an initial config there are no ads until the app '
-      'applies one with a scenario', (tester) async {
+      'applies one', (tester) async {
     final configs = <AdsConfig>[];
     final ads = AdScenarioController(
       resolveAdUnitIds: (name, type) => [name],
@@ -366,34 +366,20 @@ void main() {
     expect(ads.script.placements, isEmpty);
     expect((await ads.initialize()).isSuccess, isTrue);
     expect(ads.isInitialized, isTrue);
-    // Chưa có ads_profile: đổi nhóm user không làm gì.
-    expect(
-      (await ads.updateAudience(
-        isPremium: false,
-        isMarketingUser: true,
-        isTestDevice: false,
-      )).isSuccess,
-      isTrue,
-    );
+    // Chưa có ads_profile: kết quả nhận diện / Premium đổi không làm gì.
+    ads.onAdjustAttribution('Facebook Installs');
+    expect((await ads.setPremium(false)).isSuccess, isTrue);
+    await tester.pump();
     expect(ads.script.isEmpty, isTrue);
+    expect(configs, hasLength(1));
 
     final source = adConfigJson(
       full: {
         'native_result': {'type': 'native', 'ad_type': 'native'},
       },
     );
-    final missingScenario = await ads.applyRemoteJson(source);
-    expect(missingScenario.isSuccess, isFalse);
-    expect(ads.lastError?.code, 'scenario_required');
-    expect(ads.script.isEmpty, isTrue);
-
-    expect(
-      (await ads.applyRemoteJson(
-        source,
-        scenario: AdScriptScenario.full,
-      )).isSuccess,
-      isTrue,
-    );
+    expect((await ads.applyRemoteJson(source)).isSuccess, isTrue);
+    expect(ads.script.scenario, AdScriptScenario.full);
     expect(ads.resolve('native_result').isEnabled, isTrue);
     expect(configs, hasLength(2));
     ads.dispose();
@@ -657,8 +643,9 @@ void main() {
     ads.dispose();
   });
 
-  test('app can switch full to basic when applying remote JSON', () async {
+  test('a test device result switches full to basic', () async {
     final source = adConfigJson(
+      adsProfile: 3,
       full: {
         'banner_home': {'type': 'banner', 'ad_type': 'native_as_banner'},
       },
@@ -670,15 +657,14 @@ void main() {
     expect(ads.script.scenario, AdScriptScenario.full);
     expect(ads.resolve('banner_home').inlineMode, AdInlineMode.native);
 
-    expect(
-      (await ads.applyRemoteJson(
-        source,
-        scenario: AdScriptScenario.basic,
-      )).isSuccess,
-      isTrue,
-    );
+    ads.audience.onCheckNativeHeadline('Test Ad : Google Ads');
+    await pumpEventQueue();
     expect(ads.script.scenario, AdScriptScenario.basic);
     expect(ads.resolve('banner_home').inlineMode, AdInlineMode.banner);
+
+    // JSON mới vẫn theo kết quả đã có.
+    expect((await ads.applyRemoteJson(source)).isSuccess, isTrue);
+    expect(ads.script.scenario, AdScriptScenario.basic);
     ads.dispose();
   });
 
@@ -2100,15 +2086,8 @@ void main() {
     );
     final configs = <AdsConfig>[];
     final ads = AdScenarioController(
-      initialScript: AdScript.parse(
-        source,
-        scenario: AdScript.selectScenario(
-          source,
-          isPremium: false,
-          isMarketingUser: false,
-          isTestDevice: false,
-        ),
-      ),
+      initialScript: AdScript.parse(source, scenario: AdScriptScenario.basic),
+      adjustEnabled: true,
       resolveAdUnitIds: (name, type) => [name],
       buildAdsConfig: (ids) =>
           AdsConfig(environment: AdsEnvironment.test, adUnitIds: ids),
@@ -2121,23 +2100,26 @@ void main() {
     expect(ads.script.scenario, AdScriptScenario.basic);
     expect(ads.resolve('banner_home').inlineMode, AdInlineMode.banner);
 
-    Future<AdResult<void>> audience({bool premium = false}) =>
-        ads.updateAudience(
-          isPremium: premium,
-          isMarketingUser: true,
-          isTestDevice: false,
-        );
-    expect((await audience()).isSuccess, isTrue);
+    // Attribution organic: vẫn BASIC, không khởi tạo lại.
+    ads.onAdjustAttribution('Organic');
+    await pumpEventQueue();
+    expect(ads.script.scenario, AdScriptScenario.basic);
+    expect(configs, hasLength(1));
+
+    ads.onAdjustAttribution('Facebook Installs');
+    await pumpEventQueue();
+    expect(ads.audience.isMarketingUser, isTrue);
     expect(ads.script.scenario, AdScriptScenario.full);
     expect(ads.resolve('banner_home').inlineMode, AdInlineMode.native);
     expect(configs, hasLength(2));
 
     // Cùng bộ: không khởi tạo lại.
-    expect((await audience()).isSuccess, isTrue);
+    ads.onAdjustAttribution('Google Ads ACI');
+    await pumpEventQueue();
     expect(configs, hasLength(2));
 
     // Mua Premium: tắt quảng cáo ngay.
-    expect((await audience(premium: true)).isSuccess, isTrue);
+    expect((await ads.setPremium(true)).isSuccess, isTrue);
     expect(ads.script.scenario, AdScriptScenario.off);
     expect(ads.resolve('banner_home').isEnabled, isFalse);
     ads.dispose();
@@ -2170,19 +2152,9 @@ void main() {
     await tester.pump();
     expect(ads.isFullscreenFlowActive, isTrue);
 
-    AdResult<void>? switched;
-    unawaited(
-      ads
-          .updateAudience(
-            isPremium: false,
-            isMarketingUser: true,
-            isTestDevice: false,
-          )
-          .then((result) => switched = result),
-    );
+    ads.onAdjustAttribution('Facebook Installs');
     await tester.pump();
     expect(ads.script.scenario, AdScriptScenario.basic);
-    expect(switched, isNull);
 
     repository
       ..completeLoad()
@@ -2191,7 +2163,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(ads.isFullscreenFlowActive, isFalse);
     expect(ads.script.scenario, AdScriptScenario.full);
-    expect(switched?.isSuccess, isTrue);
 
     await tester.pumpWidget(const SizedBox.shrink());
     ads.dispose();

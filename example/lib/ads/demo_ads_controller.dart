@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import '../app/example_navigator.dart';
 import '../pages/scripted/welcome_back_screen.dart';
 import 'demo_ad_config.dart';
+import 'demo_adjust.dart';
+import 'demo_audience_timeline.dart';
 import 'scripted_demo_ads.dart';
 import 'demo_ad_keys.dart';
 
@@ -15,6 +17,9 @@ class DemoAdsController extends ChangeNotifier {
   /// Đăng ký nhận sự kiện tải quảng cáo ngay khi controller được tạo.
   DemoAdsController() {
     CoreAds.addLoadListener(_onAdLoad);
+    // Adjust đã khởi tạo trong main(): nhận các attribution về từ giờ; bản về
+    // trước đó được chuyển khi tạo controller (initialize).
+    DemoAdjust.listen(_onAdjustNetwork);
     // Soi lifecycle khi quảng cáo toàn màn phủ lên app (FullscreenCoverWatch
     // coi app rời `resumed` là đã phủ).
     _lifecycle = AppLifecycleListener(
@@ -29,11 +34,13 @@ class DemoAdsController extends ChangeNotifier {
 
   late final AppLifecycleListener _lifecycle;
 
+  /// Luồng nhận diện user hiện ở Overview.
+  DemoAudienceTimeline get timeline => DemoAudienceTimeline.instance;
+
   AdScenarioController? _ads;
   bool _disposed = false;
-  bool isMarketingUser = false;
-  bool isTestAdDevice = false;
-  bool isPremium = false;
+  bool _premium = false;
+  AdScriptScenario? _lastScenario;
   bool isInitializing = false;
   bool isBusy = false;
   String? error;
@@ -49,13 +56,15 @@ class DemoAdsController extends ChangeNotifier {
   /// Cho biết đã có cấu hình ads sẵn sàng để các màn hình sử dụng.
   bool get isReady => _ads != null && !isInitializing;
 
-  /// Bộ quảng cáo cho nhóm user đang giả lập, theo `ads_profile` của JSON.
-  AdScriptScenario _scenario() => AdScript.selectScenario(
-    demoAdConfigJson,
-    isPremium: isPremium,
-    isMarketingUser: isMarketingUser,
-    isTestDevice: isTestAdDevice,
-  );
+  /// User từ quảng cáo theo package (Install Referrer / attribution); null là
+  /// chưa biết.
+  bool? get isMarketingUser => _ads?.audience.isMarketingUser;
+
+  /// Máy test theo `native_check` của package; null là chưa kiểm tra.
+  bool? get isTestAdDevice => _ads?.audience.isTestAdDevice;
+
+  /// Premium giả lập của example.
+  bool get isPremium => _premium;
 
   /// Nạp config, khởi tạo lại CoreAds và đặt lại log/bộ đếm test.
   Future<void> initialize() async {
@@ -65,18 +74,72 @@ class DemoAdsController extends ChangeNotifier {
     rewardCount = 0;
     events.clear();
     final previous = _ads;
+    if (previous != null) timeline.app('— tải lại cấu hình —');
     _ads = null;
     _notify();
-    previous?.dispose();
+    previous
+      ?..removeListener(_onAdsChanged)
+      ..dispose();
 
     AdScenarioController? loaded;
     try {
-      loaded = ScriptedDemoAds.loadConfig(_scenario());
+      loaded = ScriptedDemoAds.loadConfig(isPremium: _premium);
+      final profile = loaded.script.profile;
+      timeline.app(
+        'tạo AdScenarioController: ads_profile=${profile.value}, '
+        'adjustEnabled=${DemoAdjust.enabled}, Premium=$_premium '
+        '(package bắt đầu đọc bản lưu + Install Referrer)',
+      );
+      await loaded.audience.loadStored();
+      timeline.package(
+        'đọc bản lưu: nguồn user=${_text(loaded.audience.isMarketingUser)}, '
+        'máy test=${_text(loaded.audience.isTestAdDevice)}',
+      );
+      // Controller mới: chuyển attribution Adjust đã giữ (nếu có).
+      if (DemoAdjust.network case final network?) {
+        timeline.app(
+          'chuyển attribution đã giữ "$network" → onAdjustAttribution',
+        );
+        loaded.onAdjustAttribution(network);
+      }
+      // Như Splash của app thật: lần cài đầu chờ nguồn user (tối đa 2 giây)
+      // trước khi chọn bộ quảng cáo; lần sau đã có kết quả lưu nên ~0.
+      timeline.app(
+        'Splash: awaitAudience() — chờ Install Referrer'
+        '${profile.needsAttribution && DemoAdjust.enabled ? ', rồi attribution Adjust nếu chưa có' : ''}'
+        ' (tối đa 2 s)',
+      );
+      final waited = await loaded.awaitAudience();
+      log(
+        'audience after ${waited.inMilliseconds} ms: '
+        'marketing=${loaded.audience.isMarketingUser}, '
+        'testDevice=${loaded.audience.isTestAdDevice}',
+      );
+      if (_disposed) {
+        loaded.dispose();
+        return;
+      }
+      // initialize() chọn bộ theo kết quả hiện có rồi mới khởi tạo SDK.
+      final chosen = profile.scenarioFor(
+        isPremium: _premium,
+        isMarketingUser: loaded.audience.isMarketingUser,
+        isTestAdDevice: loaded.audience.isTestAdDevice,
+      );
+      timeline.app(
+        'initialize(): chọn bộ (ads_profile=${profile.value}, '
+        'Premium=$_premium, nguồn user=${_text(loaded.audience.isMarketingUser)}, '
+        'máy test=${_text(loaded.audience.isTestAdDevice)} → ${chosen.name}), '
+        'rồi xin UMP + khởi tạo SDK',
+      );
       final result = await loaded.initialize();
       if (_disposed) {
         loaded.dispose();
         return;
       }
+      timeline.package(
+        'initialize() xong, bộ đang chạy: ${loaded.script.scenario.name}'
+        '${profile.checksTestDevice ? '' : '; native_check không chạy (chỉ khi ads_profile = 3)'}',
+      );
       if (result case AdFailed<void>(failure: final failure)) {
         loaded.dispose();
         error = 'Initialize: ${failure.code} — ${failure.message}';
@@ -90,6 +153,8 @@ class DemoAdsController extends ChangeNotifier {
             DemoWelcomeBackScreen(ads: this, request: request),
       );
       _ads = loaded;
+      _lastScenario = loaded.script.scenario;
+      loaded.addListener(_onAdsChanged);
       log(
         'Loaded config ${ads.script.configVersion}: '
         '${ads.script.placements.length} placements',
@@ -103,27 +168,60 @@ class DemoAdsController extends ChangeNotifier {
     }
   }
 
-  /// Đổi nhóm user giả lập (attribution Adjust về, mua Premium, máy test).
-  /// Package đổi bộ quảng cáo ngay trong phiên, giữ bộ đếm `step`.
-  Future<void> setAudience({
-    bool? marketing,
-    bool? testDevice,
-    bool? premium,
-  }) async {
-    if (isBusy || isInitializing) return;
-    isMarketingUser = marketing ?? isMarketingUser;
-    isTestAdDevice = testDevice ?? isTestAdDevice;
-    isPremium = premium ?? isPremium;
-    if (!isReady) {
-      await initialize();
-      return;
+  /// Package tự chọn bộ quảng cáo; đổi bộ (attribution về, kết quả
+  /// `native_check`, Premium) thì ghi log và vẽ lại.
+  void _onAdsChanged() {
+    final scenario = _ads?.script.scenario;
+    if (scenario != _lastScenario) {
+      _lastScenario = scenario;
+      log('scenario → ${scenario?.name}');
+      timeline.package(
+        'kết quả đổi → đổi bộ sang ${scenario?.name} '
+        '(nguồn user=${_text(_ads?.audience.isMarketingUser)}, '
+        'máy test=${_text(_ads?.audience.isTestAdDevice)}; khởi tạo lại CoreAds)',
+      );
     }
-    final result = await ads.updateAudience(
-      isPremium: isPremium,
-      isMarketingUser: isMarketingUser,
-      isTestDevice: isTestAdDevice,
+    _notify();
+  }
+
+  /// Attribution thật của Adjust ([DemoAdjust], khi chạy có token).
+  void _onAdjustNetwork(String? network) {
+    log('adjust attribution: $network');
+    final ads = _ads;
+    timeline.app(
+      ads == null
+          ? 'Adjust trả attribution "$network" (chưa có controller, giữ lại)'
+          : 'Adjust trả attribution "$network" → onAdjustAttribution',
     );
-    log('audience → ${ads.script.scenario.name}: ${_resultText(result)}');
+    ads?.onAdjustAttribution(network);
+  }
+
+  /// Giả lập attribution của Adjust về (chạy không có token Adjust, hoặc để
+  /// thử đổi bộ). Kết quả được package lưu cho lần mở sau như thật: xoá dữ
+  /// liệu app để về lại như cài mới.
+  void simulateAttribution({required bool marketing}) {
+    if (!isReady) return;
+    final network = marketing ? 'Demo Paid Network' : 'Organic';
+    timeline.app('giả lập attribution "$network" → onAdjustAttribution');
+    ads.onAdjustAttribution(network);
+  }
+
+  /// Giả lập kết quả `native_check` (headline "Test Ad" là máy test). Chạy
+  /// thật: `--dart-define=DEMO_ADS_PROFILE=3`.
+  void simulateTestAdDevice(bool value) {
+    if (!isReady) return;
+    final headline = value ? 'Test Ad : demo' : 'Demo ad';
+    timeline.app('giả lập headline native_check "$headline"');
+    ads.audience.onCheckNativeHeadline(headline);
+  }
+
+  /// Mua / hết Premium giả lập; package tắt / bật quảng cáo ngay trong phiên.
+  Future<void> setPremium(bool value) async {
+    _premium = value;
+    if (!isReady) return;
+    timeline.app('setPremium($value)');
+    final result = await ads.setPremium(value);
+    log('premium=$value → ${ads.script.scenario.name}: ${_resultText(result)}');
   }
 
   /// Áp dụng lại config mà vẫn giữ bộ đếm gọi inter của phiên hiện tại.
@@ -133,10 +231,7 @@ class DemoAdsController extends ChangeNotifier {
     isBusy = true;
     _notify();
     try {
-      final result = await ads.applyRemoteJson(
-        demoAdConfigJson,
-        scenario: _scenario(),
-      );
+      final result = await ads.applyRemoteJson(demoAdConfigSource);
       if (result.isFailure) {
         log('Apply config: ${_resultText(result)}');
         return;
@@ -207,8 +302,10 @@ class DemoAdsController extends ChangeNotifier {
   /// (Marketing user, không Premium): `on_resume` inter_then_native,
   /// `custom_ui: false`; chưa ở bộ đó thì chuyển sang trước.
   Future<void> showWelcomeBackNow() async {
-    if (!isMarketingUser || isPremium) {
-      await setAudience(marketing: true, premium: false);
+    if (isMarketingUser != true) simulateAttribution(marketing: true);
+    if (isPremium || ads.script.scenario != AdScriptScenario.full) {
+      // Chờ package đổi xong bộ (đổi bộ do attribution chạy nền).
+      await setPremium(false);
     }
     await showResumeNow();
   }
@@ -351,8 +448,19 @@ class DemoAdsController extends ChangeNotifier {
   }
 
   /// Chuyển sự kiện tải của CoreAds thành dòng log dễ đọc trong example.
-  void _onAdLoad(AdsLoadEvent event) =>
-      log('${event.placement.key}: ${event.status.name}');
+  void _onAdLoad(AdsLoadEvent event) {
+    log('${event.placement.key}: ${event.status.name}');
+    if (event.placement.key == AdScenarioCoordinator.nativeCheckPlacementKey) {
+      timeline.package(switch (event.status) {
+        AdLoadStatus.loading => 'native_check: tải 1 native để kiểm tra máy',
+        AdLoadStatus.ready => 'native_check: tải xong, đọc headline',
+        AdLoadStatus.failed => 'native_check: tải lỗi, giữ kết quả cũ',
+        AdLoadStatus.idle => 'native_check: ad đã được dùng lại',
+      });
+    }
+  }
+
+  static String _text(bool? value) => value?.toString() ?? 'unknown';
 
   /// Rút gọn kết quả quảng cáo thành success hoặc mã lỗi để ghi log.
   String _resultText(AdResult<void> result) => switch (result) {
@@ -404,9 +512,12 @@ class DemoAdsController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    DemoAdjust.listen(null);
     _lifecycle.dispose();
     CoreAds.removeLoadListener(_onAdLoad);
-    _ads?.dispose();
+    _ads
+      ?..removeListener(_onAdsChanged)
+      ..dispose();
     unawaited(CoreAds.dispose());
     super.dispose();
   }

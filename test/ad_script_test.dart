@@ -61,16 +61,16 @@ void main() {
     test('ads_profile 2 picks FULL only for marketing users', () {
       AdScriptScenario select({
         bool premium = false,
-        bool marketing = false,
-        bool testDevice = false,
-      }) => AdScript.selectScenario(
-        v111,
+        bool? marketing,
+        bool? testDevice,
+      }) => AdScript.readProfile(v111).scenarioFor(
         isPremium: premium,
         isMarketingUser: marketing,
-        isTestDevice: testDevice,
+        isTestAdDevice: testDevice,
       );
       expect(select(marketing: true), AdScriptScenario.full);
       expect(select(), AdScriptScenario.basic);
+      expect(select(marketing: false), AdScriptScenario.basic);
       expect(select(testDevice: true), AdScriptScenario.basic);
       expect(select(marketing: true, premium: true), AdScriptScenario.off);
     });
@@ -264,7 +264,7 @@ void main() {
       expect(() => AdScript.parse('{invalid'), throwsFormatException);
     });
 
-    test('rejects a missing selected profile and a wrong ads_profile', () {
+    test('rejects a missing selected profile', () {
       expect(
         () => AdScript.parse(
           '{"version":1,"profiles":{"full":{}}}',
@@ -273,12 +273,27 @@ void main() {
         throwsFormatException,
       );
       expect(
-        () => AdScript.parse(adConfigJson(adsProfile: 5)),
-        throwsFormatException,
-      );
-      expect(
         AdScript.parse('{"profiles":{"full":{}}}').profile,
         AdsProfile.fullAll,
+      );
+    });
+
+    test('a wrong ads_profile is logged and read as 1, like base Android', () {
+      for (final value in <Object>[5, -1, 2.5, '"abc"', 'true']) {
+        late AdScript script;
+        final errors = captureConfigErrors(() {
+          script = AdScript.parse(
+            '{"version":1,"ads_profile":$value,"profiles":{"full":{}}}',
+          );
+        });
+        expect(script.profile, AdsProfile.fullAll, reason: '$value');
+        expect(errors.single, contains('ads_profile'), reason: '$value');
+      }
+      expect(
+        AdScript.parse(
+          '{"version":1,"ads_profile":"3","profiles":{"full":{}}}',
+        ).profile,
+        AdsProfile.fullExceptTest,
       );
     });
 
@@ -325,12 +340,12 @@ void main() {
       AdScriptScenario pick(
         AdsProfile profile, {
         bool premium = false,
-        bool marketing = false,
-        bool testDevice = false,
+        bool? marketing,
+        bool? testDevice,
       }) => profile.scenarioFor(
         isPremium: premium,
         isMarketingUser: marketing,
-        isTestDevice: testDevice,
+        isTestAdDevice: testDevice,
       );
       expect(pick(AdsProfile.off, marketing: true), AdScriptScenario.off);
       expect(pick(AdsProfile.fullAll), AdScriptScenario.full);
@@ -342,7 +357,15 @@ void main() {
       );
       expect(pick(AdsProfile.fullExceptTest), AdScriptScenario.full);
       expect(
+        pick(AdsProfile.fullExceptTest, testDevice: false),
+        AdScriptScenario.full,
+      );
+      expect(
         pick(AdsProfile.fullExceptTest, testDevice: true),
+        AdScriptScenario.basic,
+      );
+      expect(
+        pick(AdsProfile.fullMarketing, marketing: false),
         AdScriptScenario.basic,
       );
     });

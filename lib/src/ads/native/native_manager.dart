@@ -18,11 +18,17 @@ class NativeManager implements AdManager {
     required this.placement,
     Duration expiration = AdExpiry.defaultTtl,
     DateTime Function()? now,
+    this.takeReusable,
   }) : _expiry = AdExpiry(ttl: expiration, now: now);
 
   final AdsService service;
   final ConsentManager consentManager;
   final AdPlacement placement;
+
+  /// Lấy ad đã tải sẵn ở chỗ khác trước khi gửi request (ad của
+  /// `native_check`). Trả giờ tải gốc của ad nhận được, null = không có ad để
+  /// lấy, tải như thường.
+  final Future<DateTime?> Function()? takeReusable;
 
   final AdExpiry _expiry;
 
@@ -48,6 +54,17 @@ class NativeManager implements AdManager {
   /// Ad đã gắn vào widget không tính hạn: bỏ nó sẽ làm mất ad đang hiện.
   bool get isExpired =>
       _status == AdLoadStatus.ready && !_rendered && _expiry.isExpired;
+
+  /// Lúc ad đang giữ tải xong; null khi không có ad sẵn.
+  DateTime? get loadedAt => hasCachedNativeAd ? _expiry.loadedAt : null;
+
+  /// Ad đang giữ đã chuyển sang placement khác: không giữ nữa nhưng không huỷ
+  /// ad của SDK (chỗ nhận giữ nó).
+  void markTransferred() {
+    _status = AdLoadStatus.idle;
+    _rendered = false;
+    _expiry.reset();
+  }
 
   /// Ghi nhận ad đang giữ được đưa cho widget hiển thị; từ đây ad không còn
   /// tính hạn dùng.
@@ -93,6 +110,22 @@ class NativeManager implements AdManager {
     _status = AdLoadStatus.loading;
     _rendered = false;
     _expiry.reset();
+    if (takeReusable case final take?) {
+      final loadedAt = await take();
+      if (_disposed) {
+        return const AdResult.failure(
+          AdFailure(
+            code: 'load_cancelled',
+            message: 'Native ad load cancelled',
+          ),
+        );
+      }
+      if (loadedAt != null) {
+        _status = AdLoadStatus.ready;
+        _expiry.markLoadedAt(loadedAt);
+        return const AdResult.success(null);
+      }
+    }
     final result = await service.load(placement);
     if (_disposed) {
       return const AdResult.failure(

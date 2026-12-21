@@ -34,6 +34,7 @@ dùng quyết).
 | 16 | Phần bung ra của banner collapsible nằm trên dialog / màn app tự mở | (không có) | - | xong (huỷ banner + hit test) |
 | 17 | Android chỉ chạy Next-Gen SDK 1.7.0 | 6 | - | xong |
 | 18 | Biểu tượng AdChoices ở góc trên trái (Android, iOS) | 4 | - | xong |
+| 19 | Package tự nhận diện user từ quảng cáo và máy test (`native_check`) | (có từ trước) | - | xong |
 
 ---
 
@@ -719,6 +720,8 @@ nghe trạng thái native của ô. Package chỉ thêm những gì app không t
         trên native, chấm trái, Next phải.
       - Next giữ chỗ khi chưa hiện; chờ native thì có vòng xoay ở chỗ nút.
       - Next hiện ở max(`next_delay_ms`, min(native có kết quả, 3 giây)).
+        Native có kết quả là `shown` hoặc `unavailable`, như `onShown` /
+        `onUnavailable` của Android; `loaded` chưa tính (ad chưa nằm trên màn).
       - Mạng chỉ tính qua trạng thái ô (quyết định 21/12/2026: native đang tải
         thì Next phải chờ). Mất mạng hẳn: không gửi request, ô báo
         `unavailable` ngay, Next chỉ chờ `next_delay_ms`. Wi-Fi không ra
@@ -729,7 +732,7 @@ nghe trạng thái native của ô. Package chỉ thêm những gì app không t
       - Trang đã hiện Next thì quay lại hiện ngay. Chỉ vuốt được khi Next của
         trang đang xem đã hiện. Vuốt tới cũng chèn native toàn màn như bấm
         Next.
-      - Native trang N có ad thì tải trước native trang N + 1. Ô native giữ
+      - Native trang N đã hiện thì tải trước native trang N + 1. Ô native giữ
         tối thiểu 120 khi trang có native.
 - [x] Tài liệu: `README.md` (CoreAdSlot, `showOnboardingAds`, Settings),
       `APP_INTEGRATION.md` (mục 5: quy tắc Next; mục 7: trạng thái ô; mục 10).
@@ -1917,6 +1920,228 @@ Trạng thái: **xong** (18/12/2026)
 
 ---
 
+## 19. Package tự nhận diện user từ quảng cáo và máy test (`native_check`)
+
+Trạng thái: **xong** (21/12/2026, chưa commit; yêu cầu: chuyển từ app vào
+package, logic như base Android)
+
+**Android** (`b32653f` attribution Adjust, `9e47179` `native_check`, `74bc97e`
+Install Referrer và chờ ở Splash, `de4080e` không có token Adjust). Làm ở tầng
+base (`core/ads`), màn của app con không làm gì:
+
+- Nguồn user (`AdAudience.kt`, `InstallReferrerSource.kt`):
+  - Play Install Referrer, đọc trên máy: có tham số khác rỗng `gclid` /
+    `gbraid` / `wbraid` (Google Ads) hoặc `adjust_reftag` / `adjust_tracker`
+    (link tracker Adjust) thì là user từ quảng cáo. Giải mã URL, tách theo `&`
+    và `?`, tên tham số không phân biệt hoa thường.
+  - Đọc một lần: OK thì lưu `isPaidReferrer`; máy không có Play
+    (`FEATURE_NOT_SUPPORTED`) thì lưu `false`; lỗi khác / mất kết nối dịch vụ
+    thì không lưu, lần mở sau đọc lại.
+  - Attribution Adjust (lấy bằng `Adjust.getAttribution` lúc khởi tạo và
+    listener attribution): network rỗng thì bỏ qua; chứa "organic" (không phân
+    biệt hoa thường) hoặc bằng "Untrusted Devices" thì không phải marketing;
+    còn lại là marketing. Lưu `isMarketingUser`.
+  - Không có token Adjust (`adjustEnabled = false`): coi như attribution đã có,
+    chỉ còn Install Referrer.
+  - Kết quả: referrer cho thấy quảng cáo thì `true`, còn lại theo Adjust
+    (`true` / `false` / `null` = chưa biết).
+  - Splash gọi `awaitAudience(2 giây)`, trả số ms đã chờ để trừ vào thời gian
+    tối thiểu: chờ referrer; rồi nếu nguồn user còn `null` và (`ads_profile = 2`
+    hoặc chưa có cấu hình) thì chờ attribution. Lần sau có kết quả lưu nên
+    không chờ.
+- Máy test (`NativeAds.preloadCheck`, `AdAudience.onCheckNativeLoaded`):
+  - Chỉ chạy khi `ads_profile = 3`, không Premium, native được phép, SDK sẵn
+    sàng; mỗi lần mở app một lần (Splash gọi, SDK chưa dùng được thì chờ tới
+    khi dùng được).
+  - ID: `native_check` của bộ full nếu bật và có ID native, không thì bộ basic
+    (`AdConfigDocument.nativeCheckIds`). Không theo bộ của user, vì bộ đó lại
+    phụ thuộc kết quả check.
+  - Tải đúng 1 native (unit không bidding), qua cổng mạng và nghỉ sau no-fill
+    như mọi lượt tải (`mayLoad`); không tải bù, không tải lại.
+  - Headline (bỏ khoảng trắng đầu) bắt đầu bằng "Test Ad", không phân biệt hoa
+    thường, thì là máy test; headline khác thì không; headline rỗng thì bỏ qua.
+    Tải lỗi giữ kết quả cũ. Lưu `isTestAdDevice`.
+  - Ad không bỏ phí: `native_home_feed` lấy nó trước chuỗi ID riêng; không ai
+    lấy thì nằm trong kho tới hết hạn.
+- Chọn bộ (`resolveAdProfile`): Premium thì off; `ads_profile = 2`: marketing
+  `true` thì full, còn lại (kể cả chưa biết) basic; `ads_profile = 3`: máy test
+  `true` thì basic, còn lại (kể cả chưa check) full. `AdPolicy.profile` tính lại
+  mỗi lần đọc nên kết quả mới áp ngay.
+- Ba kết quả lưu trong `AppPreferences` (`isPaidReferrer`, `isMarketingUser`,
+  `isTestAdDevice`, kiểu `Boolean?`).
+
+**core_ads trước khi làm:** chỉ có luật chọn bộ (`AdsProfile.scenarioFor`,
+`AdScript.selectScenario`, `updateAudience`) nhận `isMarketingUser` /
+`isTestDevice` kiểu `bool` từ app; app tự tính, tự chờ, tự lưu. Không xử lý
+`native_check`. `ads_profile` sai thì cả file bị từ chối.
+
+**Đã làm:**
+
+Nguồn user (`lib/src/audience/`):
+
+- `InstallReferrerSource`: chép từ Android (`isGoogleAds`, `isAdjustTracker`,
+  `isPaid`, `source`).
+- `AdAudience` (`ChangeNotifier`): lưu 3 giá trị `bool?` trong
+  SharedPreferences (`core_ads.is_paid_referrer`, `core_ads.is_marketing_user`,
+  `core_ads.is_test_ad_device`); kết quả nhận được trong lần mở này thắng bản
+  lưu. `start()` đọc bản lưu rồi đọc referrer một lần (OK lưu, không hỗ trợ lưu
+  `false`, lỗi không lưu). `loadStored()` chỉ chờ bản lưu. `onAdjustAttribution`
+  phân loại như Android; `onCheckNativeHeadline` đọc "Test Ad" (iOS thêm
+  "Test mode", điểm đã chốt 5). Kết quả đổi thì
+  báo listener.
+- `awaitAudience(timeout 2 giây, needsAttribution)`: chờ referrer, rồi chờ
+  attribution nếu nguồn còn `null` và cần; trả thời gian đã chờ.
+- Plugin Android: `com.android.installreferrer:installreferrer:2.2`,
+  `InstallReferrerReader.kt` (trả một lần, luôn `endConnection`), channel
+  `core_ads/install_referrer`. iOS không có referrer (Dart trả `null`, coi như
+  đã đọc).
+- Package không phụ thuộc SDK Adjust: app chuyển network vào
+  `ads.onAdjustAttribution(network)`. `adjustEnabled` (mặc định `false`): app
+  không có Adjust thì không chờ attribution.
+
+Chọn bộ:
+
+- `AdsProfile.scenarioFor(isPremium, isMarketingUser: bool?, isTestAdDevice:
+  bool?)`, `fromJson` lỏng như Android: thiếu / sai thì `1` (sai thì log
+  `[CORE_ADS][REMOTE_CONFIG_ERROR]`), nhận cả số dạng chuỗi.
+- Bỏ `AdScript.selectScenario`, `AdScenarioController.updateAudience`,
+  `switchScenario` công khai và tham số `scenario` của `applyRemoteJson`; bỏ lỗi
+  `scenario_required`.
+- `AdScenarioController`: tham số mới `isPremium`, `adjustEnabled`,
+  `nativeCheckReuseKey`; hàm `awaitAudience({source})`, `onAdjustAttribution`,
+  `setPremium` (Future xong khi đã đổi bộ, kể cả khi phải chờ luồng đang chạy);
+  `audience` để đọc kết quả. Kết quả đổi thì tự đổi bộ (đang bận / có luồng
+  toàn màn / Welcome Back thì đổi sau). `applyRemoteJson` chọn bộ theo
+  `ads_profile` của JSON mới.
+- `initialize()` lần đầu chờ đọc xong bản lưu (chỉ SharedPreferences, không chờ
+  referrer) rồi mới chọn bộ: thử trên máy ảo thấy nếu không chờ thì app có
+  `initialScript` khởi tạo bộ FULL rồi đổi sang BASIC ngay (khởi tạo 2 lần, lượt
+  `native_check` bị huỷ và tải lại).
+
+`native_check`:
+
+- `AdScript.nativeCheck`: placement `native_check` của bộ full (bật, có
+  `ad_ids.native`), không thì bộ basic, không theo bộ đang chạy.
+- `AdScenarioCoordinator.nativeCheckStep`: chỉ khi `ads_profile = 3` và bộ
+  không off; placement riêng `native_check.check`, template của `native_check`.
+- Controller tải sau khi `initialize()` (hoặc `applyRemoteJson` sau khởi tạo)
+  thành công, mỗi lần mở app một lần, qua cổng mạng và nghỉ no-fill; lỗi thì
+  thôi, chỉ chạy lại khi lượt tải bị huỷ vì khởi tạo lại (`load_cancelled`).
+- Headline đọc ở tầng native (`NativeCollapsibleState.headline`, Kotlin /
+  Swift; channel `core_ads/native_ad`), vì factory chạy trước khi Dart nhận
+  `onAdLoaded` và Dart của `google_mobile_ads` không đọc được headline.
+- Dùng lại ad: `nativeCheckReuseKey` (vd `native_home_feed`). `NativeManager`
+  của placement thuộc key đó, trước khi gửi request, lấy ad check
+  (`NativeAdTransfer.transferNative`): tầng native vẽ lại chính `NativeAdView`
+  theo factory / style của placement nhận và gắn sang key mới; impression /
+  click / paid báo theo placement nhận; hạn dùng tính từ lúc ad check tải.
+  Chuyển lỗi thì bỏ ad check, tải như thường. `MemoryAdsService` có bản giả để
+  test.
+
+Tài liệu, example:
+
+- `APP_INTEGRATION.md` (bảng mục 0, mục 1 bước 1–5, mục 2, bảng vị trí mục 7,
+  mục 9, checklist), `README.md` (ví dụ khởi tạo, `ads_profile`, Validation,
+  mục mới "User groups", "Changing the user group mid-session", "Updating the
+  script", consent), `ADS_LOAD_AND_CACHE.md` (lượt tải `native_check`, dùng
+  lại ad, cache native). `ADS_SHOW.md` không đổi.
+- Example: `demo_ad_config.dart` thêm `native_check` (2 bộ, `Tiny1`) và
+  `--dart-define=DEMO_ADS_PROFILE=<0..3>` để đổi `ads_profile`;
+  `ScriptedDemoAds` truyền `isPremium`, `nativeCheckReuseKey:
+  native_home_feed`; chip ở Overview hiện kết quả của package (`unknown` /
+  `true` / `false`) và giả lập attribution / headline / Premium qua API thật.
+- Adjust (theo yêu cầu bổ sung): example thêm `adjust_sdk` 5.9.0 (chỉ
+  example, package không phụ thuộc), `lib/ads/demo_adjust.dart` khởi tạo
+  đầu tiên trong `main()` khi chạy với `--dart-define=ADJUST_APP_TOKEN=<token>`
+  (debug: sandbox), giữ `network` của `attributionCallback` /
+  `Adjust.getAttribution()` tới khi có controller rồi chuyển cho controller;
+  controller gọi `awaitAudience` trước lần khởi tạo đầu.
+  APP_INTEGRATION mục 1 bước 3 có `AppAdjust` (khởi tạo đầu tiên trong
+  `main()` như `Application.onCreate` của base Android, giữ attribution tới
+  khi `attach(ads)`), giải thích attribution / `AdjustEnvironment`;
+  README và `example/README.md` cập nhật theo. Android không phải khai báo
+  thêm: Install Referrer có trong core_ads, `play-services-ads-identifier` có
+  qua SDK AdMob.
+
+**Đã chốt** (21/12/2026):
+
+1. Lưu dữ liệu: thêm `shared_preferences`.
+2. API: bỏ hẳn `isMarketingUser` / `isTestDevice`. Example muốn giả lập thì
+   tự sửa biến sau.
+3. `native_check` là placement trong JSON như các ad khác (`type` / `ad_type`
+   `native`, `ad_ids.native`, `template` riêng). Nơi dùng lại ad check để hiện
+   thì vẽ bằng template của placement đó (vd dùng ở màn home thì vẽ bằng
+   template native của màn home).
+4. `ads_profile` sai (không phải 0–3): theo Android, coi như `1`.
+5. iOS: headline "Test mode" cũng là máy test (quảng cáo mẫu của SDK iOS ghi
+   "Test mode: …", không phải "Test Ad: …"). Android giữ đúng luật base.
+
+**Test:**
+
+- `flutter analyze` (package, example) sạch; `dart format` không đổi file nào;
+  `flutter test` 386 pass; test của example 3 pass.
+- Unit mới:
+  - `test/ad_audience_test.dart` (14): `InstallReferrerSource` (Google Ads,
+    Adjust tracker, mã hoá URL, chữ hoa, giá trị rỗng, organic, null);
+    attribution (Organic, "… Organic …", Untrusted Devices, rỗng giữ kết quả);
+    referrer quảng cáo thắng Adjust organic; kết quả referrer OK / không hỗ trợ
+    / lỗi; lưu và đọc lại ở lần mở sau; kết quả trong lần mở thắng bản lưu;
+    headline "Test Ad" / "  test ad" / khác / rỗng; "Test mode" là máy test chỉ
+    trên iOS; listener chỉ báo khi đổi;
+    `awaitAudience` (đồng hồ giả): chờ referrer rồi attribution, không chờ
+    khi không cần / referrer quảng cáo / không có Adjust, hết 2 giây, có bản
+    lưu thì không chờ.
+  - `test/native_check_test.dart` (11, có iOS "Test mode" → basic): ID bộ full trước, basic khi full
+    thiếu / tắt / không có ID; chỉ `ads_profile = 3` và bộ không off; headline
+    "Test Ad" thì đổi sang basic (khởi tạo lại, check không chạy lại); headline
+    khác giữ full và `native_home_feed` lấy ad check không gửi request mới, lượt
+    sau mới tải; không có key thì không cho ad; profile 1 / 2 / Premium không
+    check; mất mạng không tải, không chạy lại trong lần mở; cấu hình về sau
+    khởi tạo vẫn check đúng 1 lần; bản lưu "máy test" chọn basic ngay lần khởi
+    tạo đầu (1 lần khởi tạo).
+  - `ad_script_test.dart`: luật chọn bộ với `bool?`; `ads_profile` sai (5, -1,
+    2.5, chuỗi, bool) log và đọc là 1, "3" dạng chuỗi đọc được.
+  - `ad_scenario_controller_test.dart`: bỏ API cũ; attribution về muộn đổi
+    BASIC → FULL (Organic không đổi, cùng bộ không khởi tạo lại), Premium tắt
+    quảng cáo; đổi bộ chờ luồng toàn màn xong; kết quả máy test đổi FULL →
+    BASIC và JSON mới vẫn theo kết quả đó.
+- Build: APK debug (Next-Gen) và app iOS simulator đều qua.
+- Emulator Android (Pixel 10 Pro, `DEMO_ADS_PROFILE=3`, xoá dữ liệu app):
+  - referrer `utm_source=google-play&utm_medium=organic` → không phải quảng
+    cáo, nguồn user `unknown`;
+  - `native_check` tải ID test, headline "Test Ad: Flood-It!" → máy test, tự
+    đổi sang basic;
+  - mở lại app: chỉ khởi tạo 1 lần với basic (sau khi sửa `initialize()`),
+    check chạy 1 lần, cùng kết quả;
+  - dùng lại ad: build tạm đổi tiền tố "Test Ad" để headline mẫu bị coi là ad
+    thật (đã trả lại, bản cài trên máy ảo là bản thường): mở Home thì
+    `native_home_feed` lấy ad check (log "moved / reused", không có request
+    `native_home_feed`), vẽ theo `dark_card` của Home thay vì `Tiny1`,
+    impression báo cho `native_home_feed`.
+- Simulator iOS (iPhone 17 Pro, `DEMO_ADS_PROFILE=3`, cài mới): không có
+  referrer; `native_check` tải, đọc được headline qua Swift; mở Home thì
+  `native_home_feed` lấy ad check (không request mới, impression đúng), vẽ
+  giống hệt lượt tải thường của `native_home_feed` trên iOS. AdMob native ad
+  validator: "No implementation issues found". Sau khi thêm "Test mode" (cài
+  mới lại): headline "Test mode: Flood–It!" → máy test, tự đổi sang basic.
+
+**Phát hiện / chưa kiểm:**
+
+- iOS: native mẫu của Google có headline "Test mode: …" (Android là
+  "Test Ad: …"), nên theo đúng luật Android thì iOS không bao giờ nhận ra máy
+  test. Đã thêm "Test mode" cho iOS (điểm đã chốt 5). Chưa kiểm ad thật của
+  unit thật trả cho máy test iOS (chỉ kiểm ID mẫu của Google).
+- iOS: `native_home_feed` (`dark_card`: nền tối, CTA vàng) hiện nền trắng, CTA
+  xanh ngay cả với lượt tải thường, không liên quan mục này; chưa tìm nguyên
+  nhân.
+- Referrer có `gclid` / `adjust_reftag` thật: chỉ kiểm được khi cài từ Play qua
+  link có tham số; chưa kiểm (đã có unit test).
+- Attribution Adjust thật: example không tích hợp Adjust, chỉ giả lập qua
+  `onAdjustAttribution`.
+- Máy thật.
+
+---
+
 ## Không cần làm trong package
 
 - **Đã có:**
@@ -1942,7 +2167,11 @@ Trạng thái: **xong** (18/12/2026)
 - [ ] `CHANGELOG.md`: thêm mục 1.0.1 (tiếng Anh, tóm tắt từ file này). Ghi rõ
       thay đổi phá vỡ: Android bắt buộc build với `USE_NEXT_GEN_SDK=true`
       (mục 17); mã lỗi tải trên iOS đổi (no-fill ra `no_fill` thay vì
-      `invalid_request`, mục 2).
+      `invalid_request`, mục 2); package tự nhận diện nguồn user / máy test,
+      bỏ `AdScript.selectScenario`, `updateAudience`, `switchScenario` công
+      khai và tham số `scenario` của `applyRemoteJson`, thêm `isPremium` /
+      `setPremium` / `onAdjustAttribution` / `awaitAudience`; `ads_profile` sai
+      đọc là 1 thay vì từ chối file (mục 19).
 - [ ] Cập nhật `README.md`, `APP_INTEGRATION.md`, `ADS_LOAD_AND_CACHE.md`,
       `ADS_SHOW.md` theo các mục đã làm.
 - [ ] `flutter analyze` sạch, `flutter test` pass, `dart format` không đổi file

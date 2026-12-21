@@ -40,6 +40,8 @@ android {
 
 dependencies {
     implementation project(':google_mobile_ads')
+    // Play Install Referrer: nhận diện user cài từ quảng cáo (gclid, tracker Adjust), như base Android.
+    implementation 'com.android.installreferrer:installreferrer:2.2'
 }
 
 // core_ads trên Android chỉ chạy với GMA Next-Gen SDK. google_mobile_ads chỉ dùng Next-Gen khi app build với

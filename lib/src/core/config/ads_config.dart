@@ -5,6 +5,7 @@ import 'ads_consent_config.dart';
 import 'ads_request_config.dart';
 import 'ad_unit_ids.dart';
 import 'ads_environment.dart';
+import 'native_check_config.dart';
 
 /// Runtime configuration for the ads package.
 class AdsConfig {
@@ -19,6 +20,7 @@ class AdsConfig {
     this.callbacks = const AdsCallbacks(),
     this.enableDebugLogs = false,
     this.retryInitOnNetworkRestore = true,
+    this.nativeCheck,
   });
 
   /// The active environment.
@@ -54,6 +56,10 @@ class AdsConfig {
   /// cũ: lỗi thì phiên đó không có quảng cáo.
   final bool retryInitOnNetworkRestore;
 
+  /// Lượt tải `native_check` và placement dùng lại ad của nó. Do
+  /// `AdScenarioController` đặt (xem [withNativeCheck]); null = không check.
+  final NativeCheckConfig? nativeCheck;
+
   /// Whether this config is using test behavior.
   bool get isTest => environment == AdsEnvironment.test;
 
@@ -69,5 +75,20 @@ class AdsConfig {
         callbacks: callbacks,
         enableDebugLogs: enableDebugLogs,
         retryInitOnNetworkRestore: retryInitOnNetworkRestore,
+        nativeCheck: nativeCheck,
       );
+
+  /// Cùng cấu hình, với lượt tải `native_check` [nativeCheck].
+  AdsConfig withNativeCheck(NativeCheckConfig? nativeCheck) => AdsConfig(
+    environment: environment,
+    adUnitIds: adUnitIds,
+    network: network,
+    consent: consent,
+    request: request,
+    fullscreenCooldown: fullscreenCooldown,
+    callbacks: callbacks,
+    enableDebugLogs: enableDebugLogs,
+    retryInitOnNetworkRestore: retryInitOnNetworkRestore,
+    nativeCheck: nativeCheck,
+  );
 }

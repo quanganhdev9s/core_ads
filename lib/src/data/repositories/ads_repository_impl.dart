@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
 import '../../core/config/ad_placement.dart';
@@ -24,6 +26,7 @@ import '../../ads/rewarded/reward_manager.dart';
 import '../../ads/rewarded_interstitial/rewarded_interstitial_manager.dart';
 import '../../consent/consent_manager.dart';
 import '../../services/ads_service.dart';
+import '../../services/native_ad_transfer.dart';
 
 /// Default repository that coordinates app calls with ad managers.
 class AdsRepositoryImpl implements AdsRepository {
@@ -68,6 +71,8 @@ class AdsRepositoryImpl implements AdsRepository {
   _rewardedInterstitialManagers = {};
   final Map<AdPlacement, AppOpenManager> _appOpenManagers = {};
   final Map<AdPlacement, NativeManager> _nativeManagers = {};
+
+  late final AdsLogger _logger = AdsLogger(enabled: config.enableDebugLogs);
 
   @override
   Future<AdResult<void>> initialize() async {
@@ -389,8 +394,41 @@ class AdsRepositoryImpl implements AdsRepository {
         service: _managerService,
         consentManager: consentManager,
         placement: placement,
+        takeReusable: config.nativeCheck?.reusesFor(placement) ?? false
+            ? () => _takeNativeCheck(placement)
+            : null,
       ),
     );
+  }
+
+  /// Headline của native đang giữ cho [placement] (dùng cho `native_check`).
+  Future<String?> nativeHeadline(AdPlacement placement) async {
+    final Object transfer = service;
+    if (transfer is! NativeAdTransfer) return null;
+    if (!(_nativeManagers[placement]?.hasCachedNativeAd ?? false)) return null;
+    return transfer.nativeHeadline(placement);
+  }
+
+  /// [to] lấy ad của `native_check` nếu còn sẵn, chưa quá hạn và chưa ai
+  /// lấy, như `native_home_feed` của base Android. Trả giờ tải gốc, null =
+  /// không lấy được (tự tải như thường).
+  Future<DateTime?> _takeNativeCheck(AdPlacement to) async {
+    final check = config.nativeCheck;
+    final Object transfer = service;
+    if (check == null || transfer is! NativeAdTransfer) return null;
+    final from = check.placement;
+    final manager = _nativeManagers[from];
+    final loadedAt = manager?.loadedAt;
+    if (manager == null || loadedAt == null) return null;
+    // Giữ chỗ trước khi chờ chuyển, để hai slot cùng lúc không lấy cùng ad.
+    manager.markTransferred();
+    final moved = await transfer.transferNative(from: from, to: to);
+    if (!moved) {
+      unawaited(service.clear(from));
+      return null;
+    }
+    _logger.log('${to.key}: reused native_check ad');
+    return loadedAt;
   }
 
   AdResult<void> _invalidPlacement(AdPlacement placement, AdType expectedType) {

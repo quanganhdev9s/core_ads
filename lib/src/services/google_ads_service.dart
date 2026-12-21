@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
@@ -22,9 +23,10 @@ import '../ads/banner/banner_ad_config.dart';
 import 'ad_error_codes.dart';
 import '../ads/native/native_ad_style.dart';
 import 'ads_service.dart';
+import 'native_ad_transfer.dart';
 
 /// Google Mobile Ads implementation of [AdsService].
-class GoogleAdsService implements AdsService {
+class GoogleAdsService implements AdsService, NativeAdTransfer {
   /// Creates a Google Mobile Ads service.
   GoogleAdsService({this.adRequest});
 
@@ -41,6 +43,13 @@ class GoogleAdsService implements AdsService {
   final Map<AdPlacement, AppOpenAd> _appOpenAds = {};
   final Map<AdPlacement, NativeAd> _nativeAds = {};
   final Map<AdPlacement, Object> _nativeRequests = {};
+
+  /// Placement nhận sự kiện của native đã chuyển chỗ ([transferNative]).
+  final Expando<AdPlacement> _nativeOwners = Expando('native owner');
+
+  /// Kênh tới factory native của package: đọc headline, vẽ lại ad đã tải bằng
+  /// template khác.
+  static const _nativeChannel = MethodChannel('core_ads/native_ad');
 
   static const _nativeLoadCancelled = AdFailure(
     code: 'load_cancelled',
@@ -281,6 +290,54 @@ class GoogleAdsService implements AdsService {
   }
 
   @override
+  Future<String?> nativeHeadline(AdPlacement placement) async {
+    if (_nativeAds[placement] == null) return null;
+    try {
+      return await _nativeChannel.invokeMethod<String>('headline', {
+        'placementKey': placement.key,
+      });
+    } catch (error) {
+      _logger.log('${placement.key}: cannot read native headline: $error');
+      return null;
+    }
+  }
+
+  @override
+  Future<bool> transferNative({
+    required AdPlacement from,
+    required AdPlacement to,
+  }) async {
+    final ad = _nativeAds[from];
+    final factoryId = to.nativeFactoryId;
+    if (ad == null || factoryId == null || factoryId.isEmpty) return false;
+    bool moved;
+    try {
+      moved =
+          await _nativeChannel.invokeMethod<bool>('transfer', {
+            'fromKey': from.key,
+            'toKey': to.key,
+            'factoryId': factoryId,
+            if (to.nativeStyle case final style?)
+              NativeAdStyleKeys.factoryOption: style.values,
+          }) ??
+          false;
+    } catch (error) {
+      _logger.log('${from.key} → ${to.key}: cannot move native ad: $error');
+      moved = false;
+    }
+    if (!moved || !identical(_nativeAds[from], ad)) return false;
+    _nativeAds.remove(from);
+    _nativeRequests.remove(from);
+    _nativeAds.remove(to)?.dispose();
+    _nativeRequests.remove(to);
+    _nativeAds[to] = ad;
+    _nativeOwners[ad] = to;
+    _logger.log('${from.key} native moved to ${to.key}');
+    _emitLoaded(to);
+    return true;
+  }
+
+  @override
   Future<void> clear(AdPlacement placement) async {
     switch (placement.type) {
       case AdType.banner:
@@ -498,10 +555,15 @@ class GoogleAdsService implements AdsService {
           final failure = _mapAdError(error);
           _completeLoad(completer, AdResult.failure(failure));
         },
-        onAdImpression: (_) => _emitImpression(placement),
-        onAdClicked: (_) => _emitClicked(placement),
-        onPaidEvent: (ad, valueMicros, precision, currencyCode) =>
-            _emitPaid(placement, ad, valueMicros, precision, currencyCode),
+        onAdImpression: (ad) => _emitImpression(_nativeOwners[ad] ?? placement),
+        onAdClicked: (ad) => _emitClicked(_nativeOwners[ad] ?? placement),
+        onPaidEvent: (ad, valueMicros, precision, currencyCode) => _emitPaid(
+          _nativeOwners[ad] ?? placement,
+          ad,
+          valueMicros,
+          precision,
+          currencyCode,
+        ),
       ),
     );
 

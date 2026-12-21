@@ -212,6 +212,16 @@ class CoreAds {
     return repository.handleAppResume(placement);
   }
 
+  /// Headline của native đã tải cho [placement] (đọc ở factory native của
+  /// package). Dùng cho `native_check`; null khi không có ad hoặc service
+  /// không đọc được.
+  static Future<String?> nativeHeadline(AdPlacement placement) async {
+    final repository = _repository;
+    return repository is AdsRepositoryImpl
+        ? repository.nativeHeadline(placement)
+        : null;
+  }
+
   /// Requests loading an ad for [placement].
   ///
   /// This is mainly useful for explicit preloading in advanced flows.

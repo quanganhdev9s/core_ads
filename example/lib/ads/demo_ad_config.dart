@@ -1,3 +1,15 @@
+/// JSON example đang chạy: [demoAdConfigJson], `ads_profile` đổi được bằng
+/// `--dart-define=DEMO_ADS_PROFILE=<0..3>` (3 để thử `native_check` thật: máy
+/// ảo nhận quảng cáo mẫu nên package coi là máy test, đổi sang BASIC).
+String get demoAdConfigSource {
+  const profile = String.fromEnvironment('DEMO_ADS_PROFILE');
+  if (profile.isEmpty) return demoAdConfigJson;
+  return demoAdConfigJson.replaceFirst(
+    '"ads_profile": 2,',
+    '"ads_profile": $profile,',
+  );
+}
+
 /// Cấu hình quảng cáo dùng để sửa và test trực tiếp trong example.
 ///
 /// Cùng cấu trúc với file JSON trên Remote Config (version 1). Khi cần test
@@ -22,6 +34,9 @@ const String demoAdConfigJson = r'''
     "onboarding_show_dots": true,
     "onboarding_indicator_position": "above",
     "onboarding_pages": {
+      "2": {
+        "next_delay_ms": 500
+      },
       "4": {
         "next_style": "text",
         "indicator_position": "below"
@@ -230,6 +245,17 @@ const String demoAdConfigJson = r'''
             2,
             4
           ]
+        },
+        "native_check": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": true,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Tiny1"
         },
         "native_home_feed": {
           "type": "native",
@@ -638,6 +664,17 @@ const String demoAdConfigJson = r'''
               "ca-app-pub-3940256099942544/6300978111"
             ]
           }
+        },
+        "native_check": {
+          "type": "native",
+          "ad_type": "native",
+          "enable": true,
+          "ad_ids": {
+            "native": [
+              "ca-app-pub-3940256099942544/2247696110"
+            ]
+          },
+          "template": "Tiny1"
         },
         "native_home_feed": {
           "type": "native",
