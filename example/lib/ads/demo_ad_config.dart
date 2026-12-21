@@ -34,9 +34,6 @@ const String demoAdConfigJson = r'''
     "onboarding_show_dots": true,
     "onboarding_indicator_position": "above",
     "onboarding_pages": {
-      "2": {
-        "next_delay_ms": 500
-      },
       "4": {
         "next_style": "text",
         "indicator_position": "below"
