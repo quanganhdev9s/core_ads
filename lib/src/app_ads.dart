@@ -129,6 +129,12 @@ class CoreAds {
   static set debugNetworkSimulation(AdsNetworkSimulation value) =>
       AdsNetwork.instance.simulation = value;
 
+  /// Mạng có ra được internet không, như `NetworkState.isOnline` của base
+  /// Android. Để app ghi log / hiển thị (vd log thời gian chờ ở Splash,
+  /// Onboarding); việc có chờ ad hay gửi request không thì package tự quyết
+  /// theo mạng, app không cần kiểm trước khi gọi.
+  static bool get isOnline => AdsNetwork.instance.isOnline;
+
   /// Shows an interstitial ad for [placement] if one is ready.
   /// [onShown] runs for this show when the SDK confirms the ad is visible.
   /// [ignoreCooldown] skips the fullscreen gaps for this show only (the

@@ -350,6 +350,7 @@ class DemoAdsController extends ChangeNotifier {
     if (!isReady || isBusy) return;
     isBusy = true;
     _notify();
+    final clock = Stopwatch()..start();
     try {
       final result = await ads.showSplashAds(
         context,
@@ -357,8 +358,11 @@ class DemoAdsController extends ChangeNotifier {
         loading: const AdLoadingView(),
         readyTimeout: ads.script.settings.splashTimeout,
       );
+      // Như log `AdsSplash` của base Android: Splash chuyển màn sau bao lâu,
+      // ad nào đã hiện, có mạng không.
       log(
-        'ads_splash: ${result.adShown ? 'shown' : 'not shown'}'
+        'splash: moved on after ${clock.elapsedMilliseconds} ms · '
+        'ad: ${_shownAds(result)} · online=${CoreAds.isOnline}'
         '${ads.isSplashFallbackPending ? ' → splash_fallback pending' : ''}',
       );
       if (context.mounted) onComplete?.call();
@@ -368,6 +372,16 @@ class DemoAdsController extends ChangeNotifier {
       isBusy = false;
       _notify();
     }
+  }
+
+  /// Các ad user đã thấy trong một luồng toàn màn (cho log).
+  static String _shownAds(AdScenarioShowResult result) {
+    final shown = [
+      if (result.fullscreenResult?.isSuccess == true)
+        result.plan.interstitial != null ? 'inter' : 'app_open',
+      if (result.nativeAdShown) 'native',
+    ];
+    return shown.isEmpty ? 'none' : shown.join(' + ');
   }
 
   /// Hiện reward / reward_inter qua `showRewardAds`: chưa có ad sẵn thì

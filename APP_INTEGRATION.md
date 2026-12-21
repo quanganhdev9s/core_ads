@@ -293,6 +293,16 @@ abstract final class AdKeys {
    chọn lại bộ theo `ads_profile` mới. JSON hỏng thì base giữ bản cũ.
 6. Đọc log `[CORE_ADS][REMOTE_CONFIG_ERROR]` trong debug console khi test
    cấu hình: placement sai bị tắt riêng, setting sai về mặc định.
+7. Thời gian chờ ad (như log `AdsSplash` / `AdsOnboarding` của base Android):
+   bật `enableDebugLogs` (nên chỉ ở bản debug) thì mỗi lần luồng toàn màn hoặc
+   reward chờ tải ad xong, package ghi một dòng, vd `[App Ads]
+   ads_splash.inter: waited 2609 ms (limit 8000 ms) → ready · online=true`.
+   Kết quả: `ready`, `timeout` (hết `readyTimeout`), `offline`, mã lỗi tải
+   (`no_fill`, `backing_off`…) hoặc `stopped` (luồng kết thúc khi còn chờ, vd
+   user đóng màn chờ reward). Ad đã tải sẵn thì không chờ nên không ghi. Thời
+   gian Splash chuyển màn và lúc Next của Onboarding hiện là của màn app: app
+   tự ghi nếu cần, đọc mạng bằng `CoreAds.isOnline` (example:
+   `splash: moved on after …`, `intro N: Next after …`).
 
 ## 2. Đổi nhóm user giữa phiên
 

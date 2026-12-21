@@ -76,6 +76,7 @@ extension _RewardFlow on AdScenarioController {
     final placement = step.placement;
     final wait = _ReadyWait(
       readyTimeout == Duration.zero ? null : readyTimeout,
+      logger: _logger,
     );
     _FullscreenLoadingRoute? loadingRoute;
     AppLifecycleListener? coverWatch;
@@ -88,6 +89,7 @@ extension _RewardFlow on AdScenarioController {
         loadingRoute = _openLoadingRoute(context, loading, interactive: true);
         final loaded = await _loadOnScreen(
           wait,
+          placement,
           (_) => _startLoad(placement),
           prompt: loadingRoute?.prompt,
         );

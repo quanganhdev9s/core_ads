@@ -563,6 +563,18 @@ for the native shares the same limit; the native after a shown interstitial
 gets a new one. `preloadNextAd` (default true) loads the following native
 while the interstitial or App Open ad is showing; `skipInterstitial` drops only
 the interstitial step.
+
+With debug logs on (`enableDebugLogs`), every wait of these flows and of
+`showRewardAds` logs one line when it ends, like the Splash / Onboarding timing
+logs of the Android base: the placement, how long it waited, the limit, the
+outcome and whether the network reaches the internet, for example
+`ads_splash.inter: waited 2609 ms (limit 8000 ms) → ready · online=true`. The
+outcome is `ready`, `timeout` (`readyTimeout` passed), `offline`, the load's
+failure code (`no_fill`, `backing_off`, ...) or `stopped` (the flow ended while
+waiting, for example the user closed the reward loading screen). An ad that was
+already loaded logs nothing: there was no wait. `CoreAds.isOnline` gives the
+app the same network state for its own logs; the example logs how long Splash
+took to move on and when each Onboarding page showed Next.
 Call `preloadScenario(key)` to load every enabled step of a placement, or
 `preloadNative(key)` to load only its enabled native steps.
 `coordinator.showInterstitial(key)` is a lower-level call that only applies

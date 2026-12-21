@@ -133,9 +133,11 @@ class _IntroScreenState extends State<IntroScreen> {
     _revealTimer?.cancel();
     if (!mounted || page != _page || _revealed.contains(page)) return;
     final waited = _clock.elapsed - _pageEnteredAt;
+    // Như log `AdsOnboarding` của base Android.
     widget.ads.log(
-      'intro $page: Next after ${waited.inMilliseconds} ms · native: '
-      '${_nativeStatus[page]?.name ?? '-'}',
+      'intro $page: Next after ${waited.inMilliseconds} ms · next_delay_ms: '
+      '${_settings.onboardingPage(page).nextDelay.inMilliseconds} · native: '
+      '${_nativeStatus[page]?.name ?? '-'} · online=${CoreAds.isOnline}',
     );
     setState(() {
       _revealed.add(page);

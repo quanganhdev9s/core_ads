@@ -25,6 +25,7 @@ import '../core/enums/ad_load_status.dart';
 import '../core/fullscreen/fullscreen_ad_cooldown_config.dart';
 import '../core/init/ads_init_retry.dart';
 import '../core/l10n/ad_strings.dart';
+import '../core/logging/ads_logger.dart';
 import '../core/network/ads_network.dart';
 import '../core/results/ad_failure.dart';
 import '../core/results/ad_result.dart';
@@ -147,6 +148,10 @@ final class AdScenarioController extends ChangeNotifier {
   final AdInterstitialCallCounter _callCounter = AdInterstitialCallCounter();
   bool _splashFallbackPending = false;
   bool _flowActive = false;
+
+  // Log debug theo `AdsConfig.enableDebugLogs` của lần khởi tạo gần nhất:
+  // thời gian chờ ad của luồng toàn màn và reward ([_ReadyWait]).
+  AdsLogger _logger = const AdsLogger(enabled: false);
 
   // Đổi bộ quảng cáo chờ luồng toàn màn hình kết thúc.
   AdScriptScenario? _pendingScenario;
@@ -662,6 +667,7 @@ final class AdScenarioController extends ChangeNotifier {
   }
 
   Future<AdResult<void>> _initializeWith(AdsConfig config) async {
+    _logger = AdsLogger(enabled: config.enableDebugLogs);
     _busy = true;
     try {
       final result = await _initializeAds(config);
