@@ -381,7 +381,7 @@ Gioi han:
   Android 9, cua so mat cung luc voi ban khong an; chi tren may cham popup moi
   thoi nhan cham som hon 0,1-0,5 giay. Loi ich nho, lai phu thuoc ten lop noi
   bo cua SDK va reflection tren Android 7-9, nen da go (`UPDATE_1.0.1.md`
-  muc 16).
+  muc 15).
 - Khong tinh: UI khong nhan cham (toast `IgnorePointer`), UI chi de mot phan
   dai banner, o nam ngoai Navigator mo route (o o khung `ShellRoute` ma sheet
   mo tren Navigator long).
