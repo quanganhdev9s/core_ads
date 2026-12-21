@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
@@ -18,6 +19,7 @@ import '../core/results/ad_failure.dart';
 import '../core/results/ad_result.dart';
 import '../ads/banner/anchored_adaptive_size.dart';
 import '../ads/banner/banner_ad_config.dart';
+import 'ad_error_codes.dart';
 import '../ads/native/native_ad_style.dart';
 import 'ads_service.dart';
 
@@ -1027,20 +1029,17 @@ class GoogleAdsService implements AdsService {
   }
 
   AdFailure _mapAdError(AdError error) {
-    final code = error.code.toString();
     final message = error.message;
 
     if (_isMissingNativeAdFactoryMessage(message)) {
       return AdFailure.missingNativeAdFactory(message, error);
     }
 
-    return switch (code) {
-      '0' => AdFailure(code: 'internal_error', message: message, cause: error),
-      '1' => AdFailure(code: 'invalid_request', message: message, cause: error),
-      '2' => AdFailure(code: 'network_error', message: message, cause: error),
-      '3' => AdFailure(code: 'no_fill', message: message, cause: error),
-      _ => AdFailure(code: code, message: message, cause: error),
-    };
+    return AdFailure(
+      code: adLoadErrorCode(error.code, defaultTargetPlatform),
+      message: message,
+      cause: error,
+    );
   }
 
   AdFailure _mapNativeLoadException(Object error) {

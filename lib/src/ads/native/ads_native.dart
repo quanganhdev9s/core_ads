@@ -31,6 +31,10 @@ import 'native_ad_shimmer.dart';
 /// - Mất mạng (mạng chưa ra internet): hết [refreshRate] thì không xoá ad, ô
 ///   giữ ad đang hiện và hẹn lại sau [refreshRate]. Ô đang trống vì tải lỗi
 ///   thì tải lại ngay khi có mạng lại, không chờ [refreshRate].
+/// - Nghỉ sau no-fill ([CoreAds.loadBackoffRemaining]): tải lỗi thì thử lại
+///   sau cái dài hơn giữa [refreshRate] và khoảng nghỉ còn lại. Hết
+///   [refreshRate] mà chuỗi ID đang nghỉ thì giữ ad đang hiện, hẹn lại lúc hết
+///   nghỉ.
 /// - `open_ad_on_clicks` không thuộc widget này. [AdsCollapsibleNative] nhận các
 ///   lần bấm cần bỏ qua qua `collapseClickCounts` và quản lý nút thu gọn.
 class AdsNative extends StatefulWidget {
@@ -298,8 +302,11 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
 
   void _startFailureRetryTimer() {
     _cancelFailureRetry();
-    final delay = widget.refreshRate;
-    if (delay == null || delay <= Duration.zero) return;
+    final rate = widget.refreshRate;
+    if (rate == null || rate <= Duration.zero) return;
+    // Chuỗi ID đang nghỉ sau no-fill: thử lại lúc hết nghỉ nếu lâu hơn.
+    final backoff = CoreAds.loadBackoffRemaining(widget.placement);
+    final delay = backoff > rate ? backoff : rate;
     _failureRetryTimer = Timer(delay, () {
       _failureRetryTimer = null;
       if (!mounted) return;
@@ -331,6 +338,12 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
   /// [_scheduleVisibilityCheck] (route hiện lại, app resume) gọi lại.
   void _retryAfterFailureIfShowing() {
     if (!_failureRetryDue || !mounted || !isAdHostShowing(context)) return;
+    // Còn nghỉ sau no-fill (vd ô khác cùng chuỗi ID vừa lỗi): tải lúc này
+    // chắc chắn bị chặn, hẹn lại thay vì gửi lượt tải chỉ để báo lỗi.
+    if (CoreAds.loadBackoffRemaining(widget.placement) > Duration.zero) {
+      _startFailureRetryTimer();
+      return;
+    }
     _reload(afterFailure: true);
   }
 
@@ -383,7 +396,9 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
     return true;
   }
 
-  void _startRefreshTimer() {
+  /// Hẹn refresh sau [AdsNative.refreshRate] tính từ lúc ad hiện, hoặc sau
+  /// [after] nếu có (chờ hết nghỉ sau no-fill).
+  void _startRefreshTimer({Duration? after}) {
     _refreshTimer?.cancel();
     final delay = widget.refreshRate;
     final lastVisibleAt = _lastVisibleAt;
@@ -393,7 +408,7 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
         lastVisibleAt == null) {
       return;
     }
-    final remaining = delay - DateTime.now().difference(lastVisibleAt);
+    final remaining = after ?? delay - DateTime.now().difference(lastVisibleAt);
     _refreshTimer = Timer(
       remaining > Duration.zero ? remaining : Duration.zero,
       () async {
@@ -407,6 +422,14 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
         if (!AdsNetwork.instance.isOnline) {
           _lastVisibleAt = DateTime.now();
           _startRefreshTimer();
+          return;
+        }
+        // Chuỗi ID đang nghỉ sau no-fill (ô khác cùng ID, lượt tải sẵn vừa
+        // lỗi): tải lại lúc này trả lỗi ngay, xoá ad cũ chỉ làm ô trống. Giữ
+        // ad đang hiện, hẹn lại lúc hết nghỉ.
+        final backoff = CoreAds.loadBackoffRemaining(widget.placement);
+        if (backoff > Duration.zero) {
+          _startRefreshTimer(after: backoff);
           return;
         }
         await CoreAds.clear(widget.placement);

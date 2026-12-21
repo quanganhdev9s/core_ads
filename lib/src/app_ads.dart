@@ -2,12 +2,14 @@ import 'package:flutter/widgets.dart';
 
 import 'core/config/ads_config.dart';
 import 'core/config/ad_placement.dart';
+import 'core/config/ad_unit_ids.dart';
 import 'core/consent/ads_consent_notifier.dart';
 import 'core/enums/ad_load_status.dart';
 import 'core/enums/ad_type.dart';
 import 'core/fullscreen/fullscreen_ad_controller.dart';
 import 'core/fullscreen/fullscreen_ad_cooldown_config.dart';
 import 'core/load/ads_load_notifier.dart';
+import 'core/load/load_backoff.dart';
 import 'core/logging/ads_logger.dart';
 import 'core/network/ads_network.dart';
 import 'core/reload/ads_reload_notifier.dart';
@@ -26,6 +28,9 @@ class CoreAds {
   CoreAds._();
 
   static AdsRepository? _repository;
+
+  /// ID quảng cáo của cấu hình đang dùng, để tra khoảng nghỉ sau no-fill.
+  static AdUnitIds? _adUnitIds;
 
   /// Adds a listener for placement load operation progress.
   ///
@@ -103,6 +108,10 @@ class CoreAds {
     }
 
     _repository = nextRepository;
+    _adUnitIds = config.adUnitIds;
+    // Khoảng nghỉ sau no-fill giữ qua lần khởi tạo lại; chuỗi ID không còn
+    // dùng thì bỏ.
+    AdsLoadBackoff.instance.retainChainsOf(config.adUnitIds);
     if (!identical(previousRepository, nextRepository)) {
       await previousRepository?.dispose();
     }
@@ -248,6 +257,16 @@ class CoreAds {
         _ => null,
       };
 
+  /// Còn bao lâu nữa [placement] mới được tải lại sau một lượt không ra ad
+  /// (no-fill); [Duration.zero] là tải được ngay. Trong lúc nghỉ, [load] trả
+  /// ngay lỗi `backing_off` mà không gửi request. Khoảng nghỉ dùng chung cho
+  /// các placement cùng chuỗi ID; reward và rewarded interstitial luôn là 0.
+  static Duration loadBackoffRemaining(AdPlacement placement) {
+    final ids = _adUnitIds?.idsFor(placement);
+    if (ids == null) return Duration.zero;
+    return AdsLoadBackoff.instance.remaining(placement.type, ids);
+  }
+
   /// Updates fullscreen ad cooldown rules after initialization.
   static void updateFullscreenCooldown(FullscreenAdCooldownConfig cooldown) {
     _repository?.updateFullscreenCooldown(cooldown);
@@ -308,9 +327,11 @@ class CoreAds {
     AdsReloadNotifier.instance.notifyType(type);
   }
 
-  /// Disposes ads resources.
+  /// Disposes ads resources, khoảng nghỉ sau no-fill cũng bỏ.
   static Future<void> dispose() async {
     await _repository?.dispose();
     _repository = null;
+    _adUnitIds = null;
+    AdsLoadBackoff.instance.clear();
   }
 }

@@ -898,6 +898,7 @@ CoreAds.initialize(config);
 CoreAds.addConsentListener((event) {});
 CoreAds.removeConsentListener(listener);
 CoreAds.load(placement);
+CoreAds.loadBackoffRemaining(placement); // wait left after a no fill
 CoreAds.canShow(placement);
 CoreAds.updateFullscreenCooldown(cooldown);
 CoreAds.banner(placement);
@@ -1363,6 +1364,45 @@ CoreAds.debugNetworkSimulation = AdsNetworkSimulation.off;        // real networ
 Release builds ignore it. The example app has these switches on its overview
 screen.
 
+## Backoff After No Fill
+
+Like `LoadBackoff` of the base Android app, a placement whose whole ID chain
+returned no ad waits before it requests again, so reopening a screen, a
+preload or a slot reload does not send the whole chain again at once. Each
+retry is a few more unmatched requests and drags the match rate down when fill
+is low.
+
+- **Waits:** 30, 60, 120, then 300 seconds for each failure in a row (the last
+  one repeats); a loaded ad resets it. Counted on a monotonic clock, so
+  changing the device time has no effect.
+- **What counts:** a waterfall that ends with `no_fill`, `invalid_request` or
+  `internal_error`. `offline`, `network_error`, time-outs and cancelled loads
+  do not count, so a slot still reloads as soon as the network is back. A
+  wrong ad unit ID is not backed off either: on Android the Next-Gen SDK
+  reports it as `network_error` (the server answers HTTP 400 / 403) within a
+  second. Catch it in QA: with debug logs on, `code=network_error` right after
+  `START LOAD` while the network is fine.
+- **While waiting:** every load of that chain fails at once with
+  `backing_off` and the SDK is not called. Flows that wait for that ad
+  (`showFullscreenAds`, `showOnboardingAds`, `showSplashAds`, resume) do not
+  open the `loading` screen or the native backdrop for it; an interstitial
+  that is ready still shows and the native after it is skipped. Resume opens
+  nothing when every resume ad is waiting and none is loaded.
+- **Shared:** placements with the same ad type and the same IDs share one
+  wait. The waits survive `CoreAds.initialize` with a new script; chains that
+  are no longer configured are dropped. `CoreAds.dispose` drops them all.
+- **Rewarded and rewarded interstitial never wait:** the user asked for them.
+- **Banner and native slots:** after a failed load a slot with `refresh_ms`
+  retries after `refresh_ms` or the wait left, whichever is longer. When
+  `refresh_ms` comes due while the chain is waiting, the slot keeps the ad it
+  shows and tries again when the wait ends.
+- `CoreAds.loadBackoffRemaining(placement)` returns the wait left
+  (`Duration.zero` means it can load now).
+
+SDK error codes differ by platform (no fill is 3 on Android and 1 on iOS); the
+package maps both to the same `AdFailure.code`. Before 1.0.1 an iOS no fill was
+reported as `invalid_request`.
+
 ## Request Configuration
 
 `AdsConfig.request` is applied with `MobileAds.updateRequestConfiguration`
@@ -1489,6 +1529,8 @@ Every operation returns `AdResult<void>`. Important failure codes:
   stopped because the network cannot reach the internet (see Offline). Not a
   no fill: the next load after the network is back goes out at once.
 - `no_fill`: the ad network returned no fill.
+- `backing_off`: the placement's ID chain returned no ad a moment ago and is
+  waiting (see Backoff After No Fill); no request was sent.
 - `expired`: the loaded ad was kept past its expiry (app open 60 minutes;
   interstitial, rewarded and rewarded interstitial 1 hour) and was released.
 - `fullscreen_not_covered`: an interstitial or App Open ad was shown but did

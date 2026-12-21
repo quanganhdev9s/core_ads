@@ -151,10 +151,17 @@ extension _FullscreenFlow on AdScenarioController {
     // Lượt tải native dùng chung cho tải trước (lúc inter hiện) và lần chờ
     // native; bản thân lượt tải không có hạn nên hết giờ chờ vẫn tải tiếp.
     Future<AdResult<void>>? nativeLoading;
-    Future<AdResult<void>> startNativeLoad() =>
-        nativeLoading ??= _isLoaded(native!.placement)
-        ? Future.value(const AdResult.success(null))
-        : _startLoad(native.placement);
+    // Kết quả của lượt đó khi đã xong (vd lỗi `backing_off` trả ngay).
+    AdResult<void>? nativeLoadResult;
+    Future<AdResult<void>> startNativeLoad() => nativeLoading ??=
+        (_isLoaded(native!.placement)
+                ? Future.value(const AdResult<void>.success(null))
+                : _startLoad(native.placement))
+            .then((result) {
+              nativeLoadResult = result;
+              return result;
+            });
+    bool nativeFailed() => nativeLoadResult?.isFailure ?? false;
     void preloadFollowingNative() {
       if (preloadNextAd && native != null) unawaited(startNativeLoad());
     }
@@ -177,7 +184,11 @@ extension _FullscreenFlow on AdScenarioController {
 
     void onFullscreenShown(_FullscreenLoadingRoute? loadingRoute) {
       loadingRoute?.close();
-      if (context.mounted) {
+      // Native đã tải lỗi hoặc đang nghỉ sau no-fill: không có gì để hiện
+      // sau quảng cáo, không mở màn nền.
+      if (context.mounted &&
+          !nativeFailed() &&
+          !(native != null && _backingOff(native.placement))) {
         openBreak(landscape: interLandscape ?? _isLandscape(context));
       }
     }
@@ -190,7 +201,12 @@ extension _FullscreenFlow on AdScenarioController {
           final interReady = ignoreCooldown
               ? _isLoaded(inter.placement)
               : CoreAds.canShow(inter.placement);
-          if (!interReady || !_isLoaded(native.placement)) {
+          final missing = [
+            if (!interReady) inter.placement,
+            if (!_isLoaded(native.placement)) native.placement,
+          ];
+          // Một trong hai đang nghỉ sau no-fill thì kết quả là bỏ qua ngay.
+          if (missing.isNotEmpty && !missing.any(_backingOff)) {
             loadingRoute = _openLoadingRoute(context, loading);
           }
           final loaded = await Future.wait([
@@ -212,7 +228,9 @@ extension _FullscreenFlow on AdScenarioController {
             inter,
             loadIfNeeded: true,
             loadAd: (placement) {
-              loadingRoute ??= _openLoadingRoute(context, loading);
+              if (!_backingOff(placement)) {
+                loadingRoute ??= _openLoadingRoute(context, loading);
+              }
               return load(placement);
             },
             onShown: () => onFullscreenShown(loadingRoute),
@@ -226,7 +244,9 @@ extension _FullscreenFlow on AdScenarioController {
           );
         } else if (appOpen != null && context.mounted) {
           if (!CoreAds.canShow(appOpen.placement)) {
-            loadingRoute ??= _openLoadingRoute(context, loading);
+            if (!_backingOff(appOpen.placement)) {
+              loadingRoute ??= _openLoadingRoute(context, loading);
+            }
             final loaded = await load(appOpen.placement);
             if (loaded.isFailure) fullscreenResult = loaded;
           }
@@ -280,6 +300,10 @@ extension _FullscreenFlow on AdScenarioController {
       } else if (!AdsNetwork.instance.isOnline) {
         // Mạng chưa ra internet: không chờ, không mở màn loading. Lượt tải
         // vẫn đi nếu còn đường mạng; ad về thì để cho lần sau.
+        nativeResult = await wait.forLoad(startNativeLoad());
+      } else if (nativeFailed() || _backingOff(native.placement)) {
+        // Native đã tải lỗi, hoặc đang nghỉ sau no-fill (lượt tải trả
+        // `backing_off` ngay): không mở màn nền / màn loading chỉ để đóng lại.
         nativeResult = await wait.forLoad(startNativeLoad());
       } else if (loading != null) {
         // Chờ ngay trên màn nền (chưa có thì mở) với màn loading của app: tải
@@ -437,6 +461,12 @@ extension _FullscreenFlow on AdScenarioController {
 
   bool _isLoaded(AdPlacement placement) =>
       CoreAds.getStatus(placement) == AdLoadStatus.ready;
+
+  /// [placement] chưa có ad và chuỗi ID của nó đang nghỉ sau no-fill: tải lúc
+  /// này trả ngay `backing_off`, không có gì để chờ.
+  bool _backingOff(AdPlacement placement) =>
+      !_isLoaded(placement) &&
+      CoreAds.loadBackoffRemaining(placement) > Duration.zero;
 
   /// Bắt đầu tải [placement]; lỗi bất ngờ trả về thành [AdFailure].
   Future<AdResult<void>> _startLoad(AdPlacement placement) async {

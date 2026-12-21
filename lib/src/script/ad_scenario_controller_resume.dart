@@ -26,6 +26,17 @@ extension _ResumeFlow on AdScenarioController {
     return native != null && _isLoaded(native.placement);
   }
 
+  /// Mọi ad của resume đang nghỉ sau no-fill: lượt tải nào cũng trả
+  /// `backing_off` ngay.
+  bool _resumeBackingOff(AdScenarioPlan plan) {
+    final placements = [
+      plan.interstitial?.placement,
+      plan.appOpen?.placement,
+      plan.native?.placement,
+    ].nonNulls;
+    return placements.isNotEmpty && placements.every(_backingOff);
+  }
+
   Future<AdScenarioShowResult?> _showResumeAds() async {
     if (!_initialized || _flowActive || _welcomeBackOpen) return null;
     final key = script.resumeKey;
@@ -45,6 +56,9 @@ extension _ResumeFlow on AdScenarioController {
       if (network.hasInternet) unawaited(preloadScenario(key));
       return null;
     }
+    // Chưa có ad sẵn và mọi ad của resume đang nghỉ sau no-fill: cũng không
+    // có gì để chờ. Hết nghỉ thì lần quay lại sau tải như thường.
+    if (!_resumeAdReady(plan) && _resumeBackingOff(plan)) return null;
     // `aoa`: không có màn Welcome Back, App Open hiện ngay.
     if (plan.format == AdConfigFormat.aoa) {
       return showFullscreenAds(

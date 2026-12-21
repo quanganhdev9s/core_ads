@@ -13,6 +13,8 @@ này trong cùng thay đổi:
 - `AdsRepository.load`, `AdsRepository.getStatus`
 - các manager trong `lib/src/ads/**`
 - `GoogleAdsService.load`, `_loadWaterfall`, `clear`, `clearType`
+- `NetworkGatedAdsService`, `AdsLoadBackoff` (chặn request khi mất mạng / đang
+  nghỉ sau no-fill)
 - `AdPlacement.preloadAfterShow`
 - `AdUnitId`, `AdUnitIds`
 - retry hoặc `clearOnDispose` của `AdsBanner`, `AdsNative`, `AdsCollapsibleNative`
@@ -65,7 +67,9 @@ Luồng hiện tại:
 4. Repository chọn manager theo `placement.type`.
 5. Manager kiểm tra điều kiện load.
 6. Manager gọi `AdsService.load` qua lớp bọc `NetworkGatedAdsService`: máy
-   chắc chắn mất mạng thì trả `offline` ngay, không gọi SDK (mục Mất Mạng).
+   chắc chắn mất mạng thì trả `offline` ngay, chuỗi ID đang nghỉ sau no-fill
+   thì trả `backing_off` ngay; cả hai không gọi SDK (mục Mất Mạng, mục Nghỉ Sau
+   No-Fill).
 7. `GoogleAdsService` load theo ad unit id hoặc waterfall.
 8. Repository emit:
    - `AdLoadStatus.ready` nếu result success.
@@ -171,6 +175,44 @@ Giả lập (chỉ bản debug), như `ad_sim` của base Android:
 `CoreAds.debugNetworkSimulation = AdsNetworkSimulation.offline` (như máy
 bay) hoặc `.noInternet` (Wi-Fi không ra internet: `isOnline` sai, lượt tải treo
 20 giây rồi trả `network_error`). Example có công tắc ở màn Overview.
+
+### Nghỉ Sau No-Fill
+
+Như `LoadBackoff` của base Android: cả chuỗi ID không ra ad thì chuỗi đó nghỉ
+một lúc, để các lần gọi kế tiếp (mở lại màn, tải sẵn, hẹn giờ tải lại của ô)
+không gửi lại cả chuỗi ngay. Mỗi lần thử lại là thêm vài request không khớp,
+kéo match rate xuống khi fill thấp.
+
+- Mốc nghỉ: 30 → 60 → 120 → 300 giây theo số lần lỗi liên tiếp, mốc cuối lặp
+  lại. Tải được ad thì về 0. Đếm bằng đồng hồ không lùi (`Stopwatch`), chỉnh
+  giờ máy không ảnh hưởng.
+- Khoá theo loại ad + danh sách ID (`AdsLoadBackoff`,
+  `lib/src/core/load/load_backoff.dart`): các placement cùng chuỗi ID dùng chung
+  một khoảng nghỉ, kể cả banner (base Android giữ khoảng nghỉ banner theo từng
+  ô).
+- Tính vào khoảng nghỉ: lượt waterfall lỗi với `no_fill`, `invalid_request`,
+  `internal_error` (AdMob nhận request mà không trả ad). Không tính: `offline`
+  (không gửi request), `network_error`, mã hết giờ, `load_cancelled`, lỗi cấu
+  hình / plugin. Base Android tính mọi lượt lỗi đã gửi request; core_ads bỏ lỗi
+  mạng để ô trống vẫn tải ngay khi có mạng lại (mục Mất Mạng).
+- ID sai không bị nghỉ: Android (Next-Gen SDK) báo ID sai là `network_error`
+  (server trả HTTP 400 / 403), lỗi về trong chưa tới 1 giây. Bắt lúc QA qua log
+  debug: mạng bình thường mà `code=network_error` ngay sau `START LOAD`.
+- Trong lúc nghỉ, `NetworkGatedAdsService.load` trả `AdFailure.backingOff()`
+  (`backing_off`) ngay, không gọi SDK; manager ghi `failed`, chỗ đang chờ đi
+  tiếp. Mất mạng kiểm trước: vừa mất mạng vừa đang nghỉ thì trả `offline`.
+- Reward và rewarded interstitial không nghỉ: user tự bấm xem.
+- `CoreAds.loadBackoffRemaining(placement)` trả thời gian còn nghỉ
+  (`Duration.zero` là tải được ngay); ô banner / native dùng để hẹn giờ.
+- Khoảng nghỉ giữ qua `CoreAds.initialize` (JSON mới, đổi FULL / BASIC); chuỗi
+  không còn trong cấu hình mới thì bị bỏ. `CoreAds.dispose` bỏ hết.
+- Bật log debug thì thấy `no ad (no_fill), backing off 30s` lúc bắt đầu nghỉ
+  và `no ad last time, backing off Ns more, request not sent` lúc bị chặn.
+
+Mã lỗi của SDK: plugin trả nguyên mã từng nền tảng, hai bên đánh số khác nhau
+(Android 3 = no fill; iOS 1 = no fill, 3 = lỗi máy chủ). `adLoadErrorCode`
+(`lib/src/services/ad_error_codes.dart`) đổi theo nền tảng; trước bản 1.0.1,
+no-fill trên iOS bị ghi thành `invalid_request`.
 
 ### Hạn Dùng
 
@@ -341,6 +383,20 @@ ticker bật (không ở tab đang ẩn) và không nằm trong `Offstage`.
 - `CoreAds.clear` do app gọi vẫn xoá như thường.
 - Hạn chế: máy có internet mà hệ thống không bao giờ xác nhận được thì ô không
   refresh (giống base Android).
+
+### Ô Banner / Native Khi Đang Nghỉ Sau No-Fill
+
+- Tới `refreshRate` mà chuỗi ID của ô đang nghỉ (ô khác cùng ID, lượt tải sẵn
+  vừa lỗi): không `CoreAds.clear`, ô giữ ad đang hiện, hẹn lại lúc hết nghỉ
+  (không theo `refreshRate`). Áp dụng cho `AdsNative`, `AdsBanner`, khung thu
+  gọn của `AdsCollapsibleNative` và `AdsFullScreenNative`.
+- `AdsNative` tải lỗi: thử lại sau cái dài hơn giữa `refreshRate` và khoảng
+  nghỉ còn lại. Tới hạn mà vẫn còn nghỉ (vd chuỗi vừa lỗi thêm ở ô khác) thì
+  hẹn lại, không gửi lượt tải chỉ để báo lỗi. `AdsBanner` tới hạn lúc đang nghỉ
+  cũng hẹn lại lúc hết nghỉ.
+- Không có `refreshRate` thì ô không tự thử lại, như trước.
+- `CoreAds.clear` do app gọi vẫn xoá; lượt tải sau đó trả `backing_off` nếu
+  còn nghỉ (giống khi mất mạng).
 
 ### Waterfall Không Phải Retry
 
@@ -526,4 +582,7 @@ không bị `ready` chạy trước `loading`.
 - Banner/native dùng `AdWidget`; không share cùng placement cho nhiều widget đồng thời.
 - Chặn request theo `AdsNetwork.hasInternet` (chỉ khi chắc chắn mất mạng);
   thôi chờ ad và quyết định refresh ô theo `AdsNetwork.isOnline`.
+- Chặn request khi chuỗi ID đang nghỉ sau no-fill (`AdsLoadBackoff`); chỗ tự
+  tải lại (ô, luồng chờ) hỏi `CoreAds.loadBackoffRemaining` trước để không mở
+  màn chờ / xoá ad đang hiện chỉ để nhận `backing_off`.
 - Khi thay đổi load/cache/preload/retry/waterfall, cập nhật file này.

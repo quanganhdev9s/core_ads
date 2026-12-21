@@ -223,12 +223,14 @@ class _AdsFullScreenNativeState extends State<AdsFullScreenNative>
     _closeTimer = Timer(hold, () => _countdown(remaining - hold));
   }
 
-  void _startRefreshTimer() {
+  /// Hẹn refresh sau `refreshRate` tính từ lúc ad hiện, hoặc sau [after]
+  /// nếu có (chờ hết nghỉ sau no-fill).
+  void _startRefreshTimer({Duration? after}) {
     _refreshTimer?.cancel();
     final delay = widget.step.refreshRate;
     if (!_appResumed || delay == null || delay <= Duration.zero) return;
     final elapsed = DateTime.now().difference(_lastVisibleAt!);
-    final remaining = delay - elapsed;
+    final remaining = after ?? delay - elapsed;
     _refreshTimer = Timer(
       remaining > Duration.zero ? remaining : Duration.zero,
       () async {
@@ -239,6 +241,13 @@ class _AdsFullScreenNativeState extends State<AdsFullScreenNative>
             !AdsNetwork.instance.isOnline) {
           _lastVisibleAt = DateTime.now();
           _startRefreshTimer();
+          return;
+        }
+        // Chuỗi ID đang nghỉ sau no-fill: giữ ad đang hiện, hẹn lại lúc hết
+        // nghỉ.
+        final backoff = CoreAds.loadBackoffRemaining(widget.step.placement);
+        if (backoff > Duration.zero) {
+          _startRefreshTimer(after: backoff);
           return;
         }
         await CoreAds.clear(widget.step.placement);

@@ -17,7 +17,7 @@ dùng quyết).
 | # | Việc | Mục của bản update Android | Ưu tiên | Trạng thái |
 |---|---|---|---|---|
 | 1 | Xử lý offline | 3 | 1 | xong |
-| 2 | Nghỉ sau no-fill | 2 | 1 | chưa làm |
+| 2 | Nghỉ sau no-fill | 2 | 1 | xong |
 | 3 | Không bỏ phí ad đã tải | 1, 2 | 2 | chưa làm |
 | 4 | Màn chờ App Open dạng lớp mờ | 1 | 3 | chưa làm |
 | 5 | Lên `google_mobile_ads` 9.3.0 | 6 | 3 | xong |
@@ -194,7 +194,8 @@ Trạng thái: **xong** (17/12/2026)
 
 ## 2. Nghỉ sau no-fill
 
-Trạng thái: **chưa làm**
+Trạng thái: **xong** (21/12/2026; đã chạy trên emulator Android, chưa chạy
+iOS). Đã chốt không tính `network_error` (xem cuối mục).
 
 **Android** (`9f89c1c`, `3bf361a`):
 
@@ -208,23 +209,144 @@ Trạng thái: **chưa làm**
   nghỉ; lệnh tải lại tay bị bỏ qua khi còn nghỉ.
 - Reward không nghỉ, vì người dùng tự bấm xem.
 
-**core_ads hiện tại:** không có. Tải lỗi xong thì lần gọi sau (mở lại màn, tải
-sẵn, hẹn giờ tải lại của slot) gửi lại cả chuỗi waterfall ngay
+**core_ads trước khi sửa:** không có. Tải lỗi xong thì lần gọi sau (mở lại màn,
+tải sẵn, hẹn giờ tải lại của slot) gửi lại cả chuỗi waterfall ngay
 (`_loadWaterfall` trong `lib/src/services/google_ads_service.dart`).
 
-**Cần làm:**
+**Khác Android:**
 
-- [ ] Lớp `LoadBackoff` (thuần Dart, đồng hồ truyền vào được) với 30 / 60 / 120 /
-      300 giây, khoá theo danh sách ID của placement.
-- [ ] Chỉ tính khi waterfall ra no-fill; mất mạng (mục 1) không tính.
-- [ ] Trong lúc nghỉ, load trả lỗi `AdFailure(code: 'backing_off')` ngay.
-- [ ] Slot tự tải lại: hẹn theo `max(refresh_ms, thời gian còn nghỉ)`.
-- [ ] Reward và rewarded interstitial không nghỉ.
-- [ ] Khi đổi bộ ID (JSON mới, đổi FULL / BASIC) thì xoá khoảng nghỉ của chuỗi
-      không còn dùng.
+- Tính vào khoảng nghỉ: waterfall lỗi với `no_fill`, `invalid_request`,
+  `internal_error`. Android tính mọi lượt lỗi đã gửi request; core_ads không
+  tính `network_error`, hết giờ, lượt bị huỷ, để ô trống vẫn tải ngay khi có
+  mạng lại (đã chốt ở mục 1).
+- Banner dùng chung khoảng nghỉ theo chuỗi ID như native (Android giữ theo từng
+  ô).
+- `CoreAds.clear` do app gọi vẫn xoá như khi mất mạng (mục 1); core_ads không
+  có lệnh tải lại tay riêng để bỏ qua.
 
-**Test:** chuỗi mốc 30 → 60 → 120 → 300 → 300; tải được thì về 0; không gửi
-request trong lúc nghỉ; reward không bị chặn.
+**Lỗi tìm thấy khi làm:** `_mapAdError` đọc mã lỗi theo kiểu Android cho cả
+iOS. iOS đánh số khác (`GADErrorCode`: 0 invalid request, 1 no fill, 2 network,
+3 server error, 9 mediation no fill, 11 internal), nên no-fill trên iOS bị ghi
+thành `invalid_request`. Đã sửa: `adLoadErrorCode`
+(`lib/src/services/ad_error_codes.dart`) đổi theo nền tảng. Mã Android lấy từ
+`LoadAdError.ErrorCode` của Next-Gen SDK 1.7.0 (0 internal, 1 invalid request,
+2 network, 3 no fill), giữ như cũ. Đây là thay đổi app có thể thấy (mã lỗi iOS
+trong `onFailed` / analytics), cần ghi vào CHANGELOG.
+
+**Đã làm:**
+
+- [x] `LoadBackoff` và `AdsLoadBackoff` (`lib/src/core/load/load_backoff.dart`):
+      30 / 60 / 120 / 300 giây, đồng hồ `Stopwatch` (test thay bằng
+      `debugNow`), khoá theo loại ad + danh sách ID.
+- [x] `NetworkGatedAdsService.load`: mất mạng → `offline`; đang nghỉ →
+      `AdFailure.backingOff()` (mã `backing_off`, mới), không gọi SDK; ghi kết
+      quả từng lượt vào `AdsLoadBackoff`. Reward và rewarded interstitial không
+      nghỉ.
+- [x] `CoreAds.loadBackoffRemaining(placement)` (API mới). `CoreAds.initialize`
+      bỏ khoảng nghỉ của chuỗi không còn trong cấu hình mới, giữ chuỗi còn
+      dùng; `CoreAds.dispose` bỏ hết.
+- [x] Slot: `AdsNative` tải lỗi thì thử lại sau `max(refresh_ms, còn nghỉ)`,
+      tới hạn mà còn nghỉ thì hẹn lại. Tới `refresh_ms` mà chuỗi đang nghỉ thì
+      giữ ad, hẹn lại lúc hết nghỉ: `AdsNative`, `AdsBanner`, khung thu gọn của
+      `AdsCollapsibleNative`, `AdsFullScreenNative`.
+- [x] Luồng (`AdScenarioController`): không mở màn `loading` cho inter / App
+      Open / `fallback: skip` đang nghỉ; không mở màn nền native dưới inter và
+      không chờ native trên màn nền khi native đang nghỉ hoặc đã tải lỗi (inter
+      vẫn hiện, `nativeLoadFailure` = `backing_off`); resume không mở màn chờ /
+      Welcome Back khi mọi ad đang nghỉ và chưa có ad sẵn. Lý do: route mở rồi
+      đóng ngay vẫn bị observer của app đếm, màn nền còn khoá chiều xoay.
+- [x] Sửa mã lỗi iOS (trên).
+- [x] Tài liệu: `README.md` (Backoff After No Fill, `backing_off`, Public API),
+      `ADS_LOAD_AND_CACHE.md` (Nghỉ Sau No-Fill, Ô Banner / Native Khi Đang
+      Nghỉ Sau No-Fill), `ADS_SHOW.md`, `APP_INTEGRATION.md` (mục 6, 7, 8).
+
+**Test** (`test/load_backoff_test.dart`, nhóm `nghỉ sau no-fill` trong
+`test/ad_widgets_test.dart`):
+
+- Mốc 30 → 60 → 120 → 300 → 300; tải được thì về 0; còn nghỉ giảm theo đồng hồ.
+- Banner, inter, native, App Open: no-fill thì lượt sau trả `backing_off`,
+  không gọi `AdsService.load`; hết nghỉ thì gửi lại, lỗi tiếp nghỉ 60 giây.
+- Reward / rewarded interstitial không bị chặn; lỗi mạng, mất mạng, lượt bị
+  huỷ, mã hết giờ không tính; `invalid_request`, `internal_error` có tính.
+- Placement cùng chuỗi ID dùng chung; khác loại ad thì không.
+- `loadBackoffRemaining`; khởi tạo lại giữ / bỏ đúng chuỗi; `dispose` bỏ hết.
+- Mã lỗi Android / iOS.
+- Luồng: inter đang nghỉ không mở route nào, không gửi request; inter rồi
+  native với native đang nghỉ thì inter hiện, không mở màn nền; App Open và
+  `fallback: skip` đang nghỉ không mở route; resume `aoa` / `inter` đang nghỉ
+  không mở gì.
+- Slot: native thử lại lúc hết nghỉ (`refresh_ms` 7 giây, nghỉ 30 giây); native,
+  banner, native toàn màn, native thu gọn giữ ad khi tới hạn lúc đang nghỉ.
+- Đã thử bỏ từng chỗ sửa (14 chỗ): test đều bắt được.
+
+**Chạy trên máy** (21/12/2026, emulator Pixel 10 Pro, Android 17, Next-Gen SDK
+1.7.0; example ở bộ FULL qua nút Marketing user):
+
+- ID sai trên Android **không ra `no_fill` / `invalid_request` mà ra
+  `network_error`** (mã 2). Server trả HTTP 400 với
+  `ca-app-pub-3940256099942544/1111111111`, HTTP 403 với ID banner dùng cho
+  native (`.../6300978111`); `invalid-ad-unit-id` cũng ra `network_error`. Theo
+  luật hiện tại, core_ads không nghỉ với ID sai, còn base Android (tính mọi lượt
+  lỗi đã gửi request) thì có nghỉ.
+- Để chạy được luồng nghỉ, đã tạm tính cả `network_error` trong `_noAdCodes`,
+  tạm đổi ID native của example sang ID sai; chạy xong đã trả lại cả hai.
+
+Log `[App Ads]` (bỏ bớt dòng):
+
+```
+10:28:49 inter_test_native_full.native_inter: no ad (network_error), backing off 30s
+10:28:54 inter_test_native_full.native_inter: no ad last time, backing off 25s more, request not sent
+10:29:21 ... waterfall index=0 START LOAD ...            (hết 30 giây: gửi lại)
+10:29:21 inter_test_native_full.native_inter: no ad (network_error), backing off 60s
+10:29:38 inter_test_orientation.native_inter: no ad last time, backing off 44s more, request not sent
+10:30:19 on_resume.native_inter: no ad last time, backing off 3s more, request not sent
+10:30:19 native_welcome_back.native: no ad last time, backing off 3s more, request not sent
+10:30:51 on_resume.native_inter: no ad (network_error), backing off 120s
+10:31:31 native_test_collap_bottom.native_collap: no ad last time, backing off 80s more, request not sent
+10:32:51 native_test_collap_bottom.native_collap: no ad (network_error), backing off 300s
+```
+
+Kết quả:
+
+- [x] Mốc 30 → 60 → 120 → 300 giây đúng thứ tự; trong lúc nghỉ không gửi
+      request (`request not sent`, không có `START LOAD`).
+- [x] Mọi placement native dùng chung chuỗi ID (`native_inter` của các luồng,
+      `native_welcome_back`, `native_collap`) chịu chung một khoảng nghỉ.
+- [x] Inter → native (`inter_test_orientation`) khi native đang nghỉ: inter
+      hiện, không có màn nền native; đóng inter thì về thẳng màn trước.
+- [x] Resume `inter_then_native`: Welcome Back mở, ô native dưới màn để trống
+      (`native_welcome_back` không có `refresh_ms` nên không thử lại); bấm
+      Continue thì inter hiện; native sau inter tải lại vì vừa hết nghỉ, lỗi
+      tiếp thì nghỉ 120 giây; đóng inter không hiện native.
+- [x] Ô native thu gọn `native_test_collap_bottom` (`refresh_ms` 30 giây) vào
+      màn lúc còn nghỉ 80 giây: không gửi request, thử lại đúng lúc hết nghỉ
+      (10:32:51), không theo mốc 30 giây.
+
+**Chưa thử trên máy:**
+
+- Ô đang có ad giữ ad khi tới hạn lúc chuỗi đang nghỉ: cần chuỗi tải được rồi
+  mới lỗi; example dùng chung một ID cho mọi native. Đã có test widget.
+- Tải được thì về 0: đã có test.
+- iOS: mã lỗi iOS mới kiểm bằng test theo bảng mã của SDK.
+
+**Đã chốt với người dùng (21/12/2026): không tính `network_error`**, giữ như
+trên. Lý do:
+
+- Bước kiểm trước khi gửi request chỉ chặn khi `hasInternet` sai (chắc chắn
+  mất mạng). `isOnline` sai (Wi-Fi không ra internet, bắt đăng nhập) vẫn gửi,
+  nên `network_error` còn gồm lỗi mạng thật: Wi-Fi không ra internet, mạng rớt
+  giữa lúc request đang chạy.
+- Tính lỗi đó thì hỏng quyết định ở mục 1 (ô trống tải ngay khi `isOnline` về
+  đúng): lượt tải lúc có mạng lại bị chặn `backing_off`; ô có `refresh_ms` chờ
+  hết nghỉ, ô không có `refresh_ms` trống tới khi mở lại màn. Mạng xấu kéo dài
+  đẩy khoảng nghỉ lên 300 giây cho mọi placement cùng chuỗi ID.
+- Cái được chỉ rơi vào ID sai / chặn quảng cáo: lỗi về dưới 1 giây, ô vốn
+  trống; request không tới AdMob thì không ảnh hưởng match rate (lý do gốc của
+  khoảng nghỉ bên Android).
+- ID sai bắt lúc QA qua log debug (`code=network_error` ngay sau `START LOAD`
+  khi mạng bình thường); đã ghi vào `ADS_LOAD_AND_CACHE.md` và `README.md`.
+- Phương án đã cân nhắc, không làm: chỉ tính `network_error` khi lúc lỗi
+  `isOnline` đúng.
 
 ## 3. Không bỏ phí ad đã tải
 
@@ -1703,7 +1825,8 @@ Trạng thái: **xong** (18/12/2026)
 - [ ] `pubspec.yaml`: `version: 1.0.1`.
 - [ ] `CHANGELOG.md`: thêm mục 1.0.1 (tiếng Anh, tóm tắt từ file này). Ghi rõ
       thay đổi phá vỡ: Android bắt buộc build với `USE_NEXT_GEN_SDK=true`
-      (mục 17).
+      (mục 17); mã lỗi tải trên iOS đổi (no-fill ra `no_fill` thay vì
+      `invalid_request`, mục 2).
 - [ ] Cập nhật `README.md`, `APP_INTEGRATION.md`, `ADS_LOAD_AND_CACHE.md`,
       `ADS_SHOW.md` theo các mục đã làm.
 - [ ] `flutter analyze` sạch, `flutter test` pass, `dart format` không đổi file

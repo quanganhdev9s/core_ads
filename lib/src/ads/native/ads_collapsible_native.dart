@@ -573,8 +573,9 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative>
 
   /// Thu gọn sang banner / native nhỏ: native lớn không còn trên màn nên widget
   /// tự đếm hạn refresh (tính từ lúc native hiện). Dùng chung native thì
-  /// [AdsNative] vẫn trên màn và tự đếm.
-  void _startCollapsedRefresh() {
+  /// [AdsNative] vẫn trên màn và tự đếm. [after]: hẹn sau khoảng này (chờ
+  /// hết nghỉ sau no-fill).
+  void _startCollapsedRefresh({Duration? after}) {
     _collapsedRefreshTimer?.cancel();
     _collapsedRefreshDue = false;
     final rate = widget.nativeRefreshRate;
@@ -582,9 +583,9 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative>
       return;
     }
     final shownAt = _nativeVisibleAt;
-    var remaining = shownAt == null
-        ? rate
-        : rate - DateTime.now().difference(shownAt);
+    var remaining =
+        after ??
+        (shownAt == null ? rate : rate - DateTime.now().difference(shownAt));
     // Quá hạn (lúc mở rộng ad không hiện đủ lâu để refresh): đếm lại từ đầu
     // để không mở rộng ngay sau khi user vừa thu gọn.
     if (remaining <= Duration.zero) remaining = rate;
@@ -607,6 +608,13 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative>
     if (!AdsNetwork.instance.isOnline) {
       _nativeVisibleAt = null;
       _startCollapsedRefresh();
+      return;
+    }
+    // Chuỗi ID của native đang nghỉ sau no-fill: native mới chắc không về.
+    // Giữ khung thu gọn, hẹn lại lúc hết nghỉ.
+    final backoff = CoreAds.loadBackoffRemaining(widget.nativePlacement);
+    if (backoff > Duration.zero) {
+      _startCollapsedRefresh(after: backoff);
       return;
     }
     await CoreAds.clear(widget.nativePlacement);

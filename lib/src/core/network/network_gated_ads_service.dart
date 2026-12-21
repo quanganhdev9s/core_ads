@@ -5,26 +5,38 @@ import '../../services/ads_service.dart';
 import '../config/ad_placement.dart';
 import '../config/ads_config.dart';
 import '../enums/ad_type.dart';
+import '../load/load_backoff.dart';
 import '../logging/ads_logger.dart';
 import '../results/ad_failure.dart';
 import '../results/ad_result.dart';
 import 'ads_network.dart';
 
-/// Bọc [AdsService] cho các manager: không gửi request khi chắc chắn mất
-/// mạng ([AdsNetwork.hasInternet] sai), như base Android.
+/// Bọc [AdsService] cho các manager, quyết định có gửi request hay không,
+/// như base Android:
 ///
-/// Lượt tải đó trả ngay [AdFailure.offline] để chỗ đang chờ đi tiếp; manager
-/// ghi như một lần tải lỗi. Ad đã tải sẵn vẫn hiện được: chỉ chặn request,
-/// không chặn hiện. Mọi lệnh khác chuyển thẳng cho service bên trong.
+/// - chắc chắn mất mạng ([AdsNetwork.hasInternet] sai): trả ngay
+///   [AdFailure.offline];
+/// - chuỗi ID của placement đang nghỉ sau một lượt không ra ad
+///   ([AdsLoadBackoff]): trả ngay [AdFailure.backingOff]. Kết quả mỗi lượt
+///   tải được ghi vào [AdsLoadBackoff] ở đây.
+///
+/// Chỗ đang chờ nhận lỗi đó và đi tiếp; manager ghi như một lần tải lỗi. Ad đã
+/// tải sẵn vẫn hiện được: chỉ chặn request, không chặn hiện. Mọi lệnh khác
+/// chuyển thẳng cho service bên trong.
 final class NetworkGatedAdsService implements AdsService {
-  /// Bọc [inner]; trạng thái mạng đọc từ [AdsNetwork.instance].
+  /// Bọc [inner]; trạng thái mạng đọc từ [AdsNetwork.instance], chuỗi ID của
+  /// placement đọc từ [adUnitIdsFor].
   NetworkGatedAdsService(
     this.inner, {
+    required this.adUnitIdsFor,
     this.logger = const AdsLogger(enabled: false),
   });
 
   /// Service gọi SDK thật.
   final AdsService inner;
+
+  /// Chuỗi ID (waterfall) của placement, khoá của khoảng nghỉ.
+  final List<String> Function(AdPlacement placement) adUnitIdsFor;
 
   /// Log khi chặn request.
   final AdsLogger logger;
@@ -38,16 +50,43 @@ final class NetworkGatedAdsService implements AdsService {
       logger.log('${placement.key}: offline, request not sent');
       return const AdResult.failure(AdFailure.offline());
     }
+    final ids = adUnitIdsFor(placement);
+    final backoff = AdsLoadBackoff.instance;
+    final wait = backoff.remaining(placement.type, ids);
+    if (wait > Duration.zero) {
+      logger.log(
+        '${placement.key}: no ad last time, backing off '
+        '${_seconds(wait)}s more, request not sent',
+      );
+      return const AdResult.failure(AdFailure.backingOff());
+    }
+    final AdResult<void> result;
     if (AdsNetwork.instance.simulatesHangingLoads) {
       // Giả lập Wi-Fi không ra internet: SDK treo tới hết giờ rồi mới lỗi.
       logger.log('${placement.key}: simulated network without internet');
       await Future<void>.delayed(AdsNetwork.simulatedHang);
-      return const AdResult.failure(
+      result = const AdResult.failure(
         AdFailure.network('Simulated network without internet'),
       );
+    } else {
+      result = await inner.load(placement, bannerConfig: bannerConfig);
     }
-    return inner.load(placement, bannerConfig: bannerConfig);
+    switch (result) {
+      case AdSuccess<void>():
+        backoff.onLoaded(placement.type, ids);
+      case AdFailed<void>(:final failure):
+        final next = backoff.onFailed(placement.type, ids, failure);
+        if (next != null) {
+          logger.log(
+            '${placement.key}: no ad (${failure.code}), '
+            'backing off ${_seconds(next)}s',
+          );
+        }
+    }
+    return result;
   }
+
+  static int _seconds(Duration wait) => (wait.inMilliseconds + 999) ~/ 1000;
 
   @override
   Future<AdResult<void>> initialize(AdsConfig config) =>

@@ -25,6 +25,13 @@ class AdFailure {
   const AdFailure.offline([String message = 'No network connection'])
     : this(code: 'offline', message: message);
 
+  /// Chuỗi ID của placement vừa tải không ra ad (no-fill) và đang nghỉ trước
+  /// khi tải lại (30 → 60 → 120 → 300 giây): không gửi request. Reward và
+  /// rewarded interstitial không nghỉ.
+  const AdFailure.backingOff([
+    String message = 'No ad: backing off after a no-fill',
+  ]) : this(code: 'backing_off', message: message);
+
   /// Production config is using a Google sample ad unit ID.
   const AdFailure.testAdUnitInProduction([
     String message = 'Test ad unit ID cannot be used in production',

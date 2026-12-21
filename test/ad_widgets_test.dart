@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:core_ads/core_ads.dart';
+import 'package:core_ads/src/core/load/load_backoff.dart';
 import 'package:core_ads/src/core/network/ads_network.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -2059,6 +2060,233 @@ void main() {
 
       AdsNetwork.instance.debugOverride(AdsNetworkStatus.online);
       await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(find.byType(AdsBanner), findsNothing);
+      expect(repository.loadedNativePlacements.length, 2);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
+
+  group('nghỉ sau no-fill', () {
+    tearDown(AdsLoadBackoff.instance.reset);
+
+    /// Khoảng nghỉ đếm theo đồng hồ giả của test; đặt chuỗi [id] vào nghỉ
+    /// 30 giây kể từ bây giờ. Repository giả không qua lớp chặn request nên
+    /// test tự ghi lượt no-fill.
+    void backOff(WidgetTester tester, AdType type, String id) {
+      final backoff = AdsLoadBackoff.instance;
+      if (backoff.debugNow == null) {
+        final start = tester.binding.clock.now();
+        backoff.debugNow = () => tester.binding.clock.now().difference(start);
+      }
+      backoff.onFailed(type, [id], const AdFailure.noFill());
+    }
+
+    testWidgets('native tải lỗi: thử lại lúc hết nghỉ, không theo refresh_ms', (
+      tester,
+    ) async {
+      final repository = _FakeAdsRepository()
+        ..nextNativeLoad = Future.value(
+          const AdResult.failure(AdFailure.noFill()),
+        );
+      await CoreAds.initialize(_config(), repository: repository);
+      backOff(tester, AdType.native, 'native-a');
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: AdsNative(
+              placement: _nativeA,
+              // Không chia hết 30 giây: thử lại theo refresh_ms thì lệch.
+              refreshRate: Duration(seconds: 7),
+              error: Text('native error'),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(repository.nativeLoadCount, 1);
+
+      await tester.pump(const Duration(seconds: 29));
+      expect(repository.nativeLoadCount, 1);
+      await tester.pump(const Duration(seconds: 1));
+      expect(repository.nativeLoadCount, 2);
+      await tester.pump();
+      expect(find.text('native error'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('native tới hạn refresh lúc chuỗi ID đang nghỉ: giữ ad, hết '
+        'nghỉ mới refresh', (tester) async {
+      final repository = _FakeAdsRepository();
+      await CoreAds.initialize(_config(), repository: repository);
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: AdsNative(
+              placement: _nativeA,
+              refreshRate: Duration(seconds: 2),
+              error: Text('native error'),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      // Ô khác cùng chuỗi ID vừa không ra ad.
+      await tester.pump(const Duration(seconds: 1));
+      backOff(tester, AdType.native, 'native-a');
+
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(repository.clearedPlacements, isEmpty);
+      expect(find.text('native error'), findsNothing);
+      expect(find.byType(NativeAdShimmer), findsNothing);
+
+      // Hẹn lại lúc hết nghỉ (còn 29 giây), không theo refresh_ms.
+      await tester.pump(const Duration(seconds: 28));
+      expect(repository.clearedPlacements, isEmpty);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(repository.clearedPlacements, [_nativeA]);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('banner tải lỗi: hẹn tải lại theo khoảng nghỉ nếu dài hơn', (
+      tester,
+    ) async {
+      final repository = _FakeAdsRepository()
+        ..nextBannerLoad = Future.value(
+          const AdResult.failure(AdFailure.noFill()),
+        );
+      await CoreAds.initialize(_config(), repository: repository);
+      backOff(tester, AdType.banner, 'banner-a');
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: AdsBanner(
+              placement: _bannerA,
+              refreshRate: Duration(seconds: 2),
+              error: Text('banner error'),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(repository.bannerLoadCount, 1);
+
+      await tester.pump(const Duration(seconds: 29));
+      expect(repository.bannerLoadCount, 1);
+      await tester.pump(const Duration(seconds: 1));
+      expect(repository.bannerLoadCount, greaterThan(1));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('banner tới hạn refresh lúc đang nghỉ: giữ banner', (
+      tester,
+    ) async {
+      final repository = _FakeAdsRepository();
+      await CoreAds.initialize(_config(), repository: repository);
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: AdsBanner(
+              placement: _bannerA,
+              refreshRate: Duration(seconds: 2),
+              error: Text('banner error'),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      backOff(tester, AdType.banner, 'banner-a');
+
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(repository.clearedPlacements, isEmpty);
+      expect(repository.bannerLoadCount, 1);
+      expect(find.text('banner error'), findsNothing);
+
+      await tester.pump(const Duration(seconds: 27));
+      expect(repository.clearedPlacements, isEmpty);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(repository.clearedPlacements, [_bannerA]);
+      expect(repository.bannerLoadCount, greaterThan(1));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('native toàn màn tới hạn refresh lúc đang nghỉ: giữ ad', (
+      tester,
+    ) async {
+      final repository = _FakeAdsRepository();
+      await CoreAds.initialize(_config(), repository: repository);
+      const step = AdScenarioStep(
+        branch: 'native_inter',
+        placement: _nativeA,
+        ids: ['native-a'],
+        waitTime: Duration.zero,
+        refreshRate: Duration(seconds: 2),
+        collapseClickCounts: {},
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AdsFullScreenNative(step: step, onClose: () {}),
+          ),
+        ),
+      );
+      await tester.pump();
+      backOff(tester, AdType.native, 'native-a');
+
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(repository.clearedPlacements, isEmpty);
+
+      await tester.pump(const Duration(seconds: 28));
+      await tester.pump();
+      expect(repository.clearedPlacements, [_nativeA]);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('native đang thu gọn tới hạn refresh lúc đang nghỉ: giữ khung '
+        'thu gọn', (tester) async {
+      final repository = _FakeAdsRepository();
+      await CoreAds.initialize(_config(), repository: repository);
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: AdsCollapsibleNative(
+              nativePlacement: _nativeA,
+              bannerPlacement: _bannerA,
+              nativeHeight: 120,
+              nativeRefreshRate: Duration(seconds: 2),
+              closeButton: SizedBox.square(
+                dimension: 24,
+                child: Text('collapse'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.text('collapse'));
+      await tester.pump();
+      expect(find.byType(AdsBanner), findsOneWidget);
+      final clearedAtCollapse = [...repository.clearedPlacements];
+      backOff(tester, AdType.native, 'native-a');
+
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(find.byType(AdsBanner), findsOneWidget);
+      expect(repository.clearedPlacements, clearedAtCollapse);
+      expect(repository.loadedNativePlacements.length, 1);
+
+      await tester.pump(const Duration(seconds: 27));
       await tester.pump();
       expect(find.byType(AdsBanner), findsNothing);
       expect(repository.loadedNativePlacements.length, 2);

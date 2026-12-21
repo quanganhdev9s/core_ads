@@ -39,6 +39,7 @@ class AdsRepositoryImpl implements AdsRepository {
            FullscreenAdController(cooldown: config.fullscreenCooldown),
        _managerService = NetworkGatedAdsService(
          service,
+         adUnitIdsFor: config.adUnitIds.idsFor,
          logger: AdsLogger(enabled: config.enableDebugLogs),
        ) {
     this.fullscreenAdController.updateCooldown(config.fullscreenCooldown);
@@ -50,7 +51,8 @@ class AdsRepositoryImpl implements AdsRepository {
   /// SDK-facing ads service.
   final AdsService service;
 
-  /// [service] cho các manager: chặn request khi mất mạng.
+  /// [service] cho các manager: chặn request khi mất mạng hoặc khi chuỗi ID
+  /// đang nghỉ sau no-fill.
   final AdsService _managerService;
 
   /// Consent lifecycle manager.

@@ -282,6 +282,10 @@ Flow resume:
 - da co ad tai san: mo va hien nhu thuong;
 - Welcome Back mac dinh khong cho 3 giay khi `isOnline` sai.
 
+Chua co ad tai san va moi ad cua resume (inter / App Open / native) dang nghi
+sau no-fill (`CoreAds.loadBackoffRemaining` > 0): cung khong mo man cho / Welcome
+Back, khong gui request. Het nghi thi lan quay lai sau tai nhu thuong.
+
 Han cho mac dinh (`readyTimeout`): `showFullscreenAds` va `showOnboardingAds`
 5 giay (`defaultFullscreenReadyTimeout`), resume 5 giay, `showRewardAds` 15
 giay, `showSplashAds` 0 (app truyen `splash_timeout_ms`). `Duration.zero` = cho
@@ -291,6 +295,14 @@ Moi luot cho ad cua `showFullscreenAds` / `showSplashAds` /
 `showOnboardingAds` / resume (`_ReadyWait`) khong mo man `loading` khi
 `isOnline` sai va dung ngay khi mang mat giua chung, tra `offline`. Luot tai
 van chay tiep neu con duong mang.
+
+Ad can cho dang nghi sau no-fill (xem `ADS_LOAD_AND_CACHE.md`, muc Nghi Sau
+No-Fill): luot tai tra `backing_off` ngay, khong gui request. Luong khong mo man
+`loading` cho ad do (inter, App Open, `fallback: skip` khi mot trong hai ad dang
+nghi), khong mo man nen native duoi inter / App Open va khong cho native tren
+man nen khi native dang nghi hoac da tai loi: inter van hien, native bo qua
+(`nativeLoadFailure` = `backing_off`). Tranh mo roi dong route ngay (observer
+dem man cua app, khoa chieu xoay cua man nen).
 
 ## Man Ad Toan Man Nam Tren Cung
 
@@ -490,6 +502,8 @@ thuc te. Khong phai moi ad/show deu bat buoc co du tat ca event.
   khong phu man (adapter loi). Ad da duoc giai phong.
 - `offline`: khong cho ad vi mang chua ra internet (luong `AdScenarioController`),
   hoac lan tai truoc do bi chan vi mat mang.
+- `backing_off`: chuoi ID cua placement vua khong ra ad va dang nghi
+  (30 / 60 / 120 / 300 giay), khong gui request. Reward khong bao gio nghi.
 - `unknown`: SDK throw hoac loi show khong map duoc.
 
 ## Nguyen Tac Khi Sua Show Logic

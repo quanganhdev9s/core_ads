@@ -58,6 +58,11 @@ class AdsBanner extends StatefulWidget {
   /// ngay. Tới hạn mà mạng chưa ra internet thì không tải lại: ô giữ banner
   /// đang hiện, hẹn lại sau khoảng này. Ô đang trống vì tải lỗi thì tải lại
   /// ngay khi có mạng lại (màn đang ẩn thì chờ màn hiện).
+  ///
+  /// Chuỗi ID vừa không ra ad thì nghỉ ([CoreAds.loadBackoffRemaining]): sau
+  /// lượt lỗi, ô hẹn tải lại theo cái dài hơn giữa khoảng này và khoảng nghỉ
+  /// còn lại; tới hạn mà vẫn còn nghỉ thì giữ banner đang hiện, hẹn lại lúc
+  /// hết nghỉ.
   final Duration? refreshRate;
 
   /// Whether to show a small default retry button when loading fails.
@@ -343,11 +348,13 @@ class _AdsBannerState extends State<AdsBanner> with WidgetsBindingObserver {
     });
   }
 
-  void _scheduleRefresh(BannerAdConfig config) {
+  /// Hẹn tải lại sau [AdsBanner.refreshRate], hoặc sau [after] nếu có (chờ
+  /// hết nghỉ sau no-fill).
+  void _scheduleRefresh(BannerAdConfig config, {Duration? after}) {
     _refreshTimer?.cancel();
     final rate = widget.refreshRate;
     if (rate == null || rate <= Duration.zero) return;
-    _refreshTimer = Timer(rate, () {
+    _refreshTimer = Timer(after ?? rate, () {
       if (!mounted || _resolvedConfig != config) return;
       // Màn không hiện: không tải banner không ai xem, chờ màn hiện lại.
       if (!_showing) {
@@ -360,10 +367,16 @@ class _AdsBannerState extends State<AdsBanner> with WidgetsBindingObserver {
 
   /// Tới hạn refresh lúc màn đang hiện: bỏ banner cũ, tải banner mới. Mạng
   /// chưa ra internet thì giữ banner đang hiện (ô trống thì giữ trống, có mạng
-  /// lại sẽ tự tải) và hẹn lại sau refreshRate.
+  /// lại sẽ tự tải) và hẹn lại sau refreshRate. Chuỗi ID đang nghỉ sau
+  /// no-fill thì cũng giữ, hẹn lại lúc hết nghỉ.
   void _refreshNow(BannerAdConfig config, {required bool rebuild}) {
     if (!AdsNetwork.instance.isOnline) {
       _scheduleRefresh(config);
+      return;
+    }
+    final backoff = CoreAds.loadBackoffRemaining(widget.placement);
+    if (backoff > Duration.zero) {
+      _scheduleRefresh(config, after: backoff);
       return;
     }
     CoreAds.clear(widget.placement);

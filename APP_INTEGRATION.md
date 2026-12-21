@@ -413,6 +413,10 @@ if (context.mounted) navigateNext();
 - Mất mạng: base không gửi request, không mở màn `loading` và trả về ngay
   (`offline`); mạng mất giữa lúc chờ thì đóng `loading` ngay. App không cần tự
   kiểm mạng trước khi gọi.
+- Vừa không có ad (no-fill): chuỗi ID đó nghỉ 30 → 60 → 120 → 300 giây (tải
+  được thì về 0), như base Android. Trong lúc nghỉ base không gửi request,
+  không mở màn `loading` cho ad đó và trả về ngay (`backing_off`); inter đã tải
+  sẵn vẫn hiện, native sau nó thì bỏ. Reward không nghỉ. App không cần làm gì.
 - Ad tải sẵn quá 1 giờ chưa dùng (App Open: 60 phút) thì base bỏ và tải lại,
   app không cần làm gì.
 - Luôn `await` rồi mới điều hướng; kết quả `result.adShown` cho biết user có
@@ -475,6 +479,10 @@ liệu cấu hình. Ví dụ v111:
   thấy. App không cần làm gì.
 - Mất mạng: tới `refresh_ms` thì ô giữ ad đang hiện; ô trống vì tải lỗi tự
   tải lại ngay khi có mạng. App không cần làm gì.
+- Vừa không có ad (no-fill): ô trống thử lại sau cái dài hơn giữa
+  `refresh_ms` và khoảng nghỉ còn lại (30 → 60 → 120 → 300 giây); tới
+  `refresh_ms` mà chuỗi ID đang nghỉ (ô khác cùng ID vừa lỗi) thì ô giữ ad đang
+  hiện, hết nghỉ mới tải lại. App không cần làm gì.
 - `refresh_ms` chỉ tải lại khi màn chứa ô đang hiện: tới hạn lúc màn bị che
   (màn khác, dialog, ad toàn màn) hay app ở nền thì ô chờ, màn hiện lại mới tải.
   App không cần làm gì.
@@ -654,6 +662,10 @@ lần quay lại sau hiện ngay.
 Quay lại app lúc mạng chưa ra internet mà chưa có ad tải sẵn thì base không mở
 màn `loading` hay Welcome Back; máy còn đường mạng thì ad vẫn tải chạy nền cho
 lần quay lại sau. Có ad tải sẵn thì hiện như thường.
+
+Mọi ad của resume vừa không có ad (đang nghỉ sau no-fill) mà chưa có ad tải
+sẵn thì cũng không mở gì, không gửi request; hết nghỉ thì lần quay lại sau như
+thường.
 
 App phải:
 
