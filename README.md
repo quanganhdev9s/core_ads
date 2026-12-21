@@ -713,26 +713,39 @@ final result = await ads.showRewardAds(
 );
 switch (result.status) {
   case AdRewardStatus.rewarded:    // the SDK confirmed the reward
-  case AdRewardStatus.skipped:     // closed before the reward
+  case AdRewardStatus.skipped:     // closed the ad before the reward, or closed the loading screen
   case AdRewardStatus.unavailable: // see result.failure; Premium users land here too
 }
 ```
 
 - An ad already loaded shows at once.
 - Otherwise the ad starts loading and `loading` (default `AdLoadingView`)
-  covers the whole screen, like the interstitial flow. Back does not close it
-  and there is no cancel button. The wait lasts at most `readyTimeout`
-  (default 15 seconds, `Duration.zero` = until the load ends). A failed load,
-  the timeout, or a network that cannot reach the internet closes the loading
-  screen and returns `unavailable` with `failure` (`no_fill`, `not_ready`,
-  `offline`...). The loading screen is not opened while the network is not
-  online. A load still running is not cancelled: the ad waits for the next
-  tap.
+  covers the whole screen, like the interstitial flow. Back does not close it.
+  Like the reward dialog of the Android base, only this loading screen gets
+  extras from the package, around the app's own `loading` widget too:
+  - a close button (X) at the top end, always shown: the user stops waiting
+    and the call returns `skipped`;
+  - a failed load (no fill, network error), the end of `readyTimeout`
+    (default 15 seconds, `Duration.zero` = until the load ends), or a network
+    that is lost or cannot reach the internet does not close the screen: it
+    turns into "Couldn't load ad" with a **Try again** button. Without
+    internet the screen opens and shows this at once. Try again loads again
+    and restarts the wait; closing returns `skipped`;
+  - these texts follow the app's language like `AdLoadingView` (same 67
+    languages, `lib/src/core/l10n/ad_strings.dart`);
+  - only a configuration error (consent denied, a test ad unit ID in
+    production) closes the screen at once and returns `unavailable` with
+    that `failure`.
+
+  A load still running is not cancelled when the user closes the screen: the
+  ad waits for the next tap, which shows it at once.
 - The loading screen stays under the ad until the ad covers the app, so the
   previous screen does not flash before the ad.
 - `unavailable` with no `failure` means the placement is off (`enable: false`,
   missing from the script, Premium or `ads_profile` off). The app decides
-  whether to grant the reward anyway or ask the user to try later.
+  whether to grant the reward anyway or ask the user to try later. A load
+  that failed is not `unavailable`: the user already saw "Couldn't load ad"
+  and closed it (`skipped`), so the app needs no error message of its own.
 - Reward is not blocked by `step` or the fullscreen gaps (the user asked for
   it), loads only when tapped, and does not load the next ad after the show.
 - A reward (or rewarded interstitial) that showed without an error, rewarded
@@ -1429,10 +1442,12 @@ as `network: AdsNetworkStatus(...)`.
   with `offline` and the SDK is not called. A device whose internet works but
   is not validated by the OS still loads ads. An ad already loaded still shows.
 - **No waiting without internet:** `showFullscreenAds`, `showSplashAds`,
-  `showOnboardingAds`, `showRewardAds` and the resume flow do not open the
-  `loading` screen while the network is not online, and stop waiting as soon
-  as it goes offline; the result is `offline`. The load itself goes on when
-  the device has a network, so a late ad is kept for the next call.
+  `showOnboardingAds` and the resume flow do not open the `loading` screen
+  while the network is not online, and stop waiting as soon as it goes
+  offline; the result is `offline`. `showRewardAds` is the exception: the
+  user asked for the ad, so its loading screen opens anyway and shows
+  "Couldn't load ad" with Try again (see Rewarded ads). The load itself goes
+  on when the device has a network, so a late ad is kept for the next call.
 - **Resume:** returning to the app with no ad already loaded opens neither the
   App Open loading screen nor Welcome Back while the network is not online. If
   the device still has a network, the resume ads load in the background for

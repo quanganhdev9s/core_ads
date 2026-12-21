@@ -29,3 +29,7 @@ migrate_working_dir/
 .flutter-plugins-dependencies
 /build/
 /coverage/
+
+# Ghi chép chi tiết khi làm một bản (kế hoạch, test, chạy trên máy): chỉ để
+# trên máy, bản tóm tắt là UPDATE_<version>.md.
+/UPDATE_*_dev.md

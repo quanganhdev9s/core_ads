@@ -184,8 +184,9 @@ Luong (`lib/src/script/ad_scenario_controller_reward.dart`):
   `FullscreenCoverWatch`) hoac lan hien ket thuc;
 - ket qua: `rewarded` neu `onRewardEarned` da chay, `skipped` neu show xong ma
   chua nhan thuong, `unavailable` neu show loi;
-- khong bi `step` va khoang nghi chan, khong ghi moc khoang nghi (muc 10 cua
-  `UPDATE_1.0.1.md` chua chot), xem xong khong tai tiep.
+- khong bi `step` va khoang nghi chan; hien xong khong loi thi ghi moc
+  interstitial (muc Cooldown, muc 10 cua `UPDATE_1.0.1.md`), xem xong khong
+  tai tiep.
 
 Goi thang `CoreAds` (chi hien ad da tai san):
 
