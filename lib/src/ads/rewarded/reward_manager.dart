@@ -11,7 +11,7 @@ import '../../managers/ad_manager.dart';
 import '../../consent/consent_manager.dart';
 
 /// Manages rewarded ad preload, show, reward callback, and reload flow.
-class RewardManager implements AdManager {
+class RewardManager implements LendableAdManager<RewardManager> {
   /// Creates a reward manager.
   RewardManager({
     required this.service,
@@ -21,6 +21,7 @@ class RewardManager implements AdManager {
     required this.preloadAfterShow,
     Duration expiration = AdExpiry.defaultTtl,
     DateTime Function()? now,
+    this.takeLoaded,
   }) : _expiry = AdExpiry(ttl: expiration, now: now);
 
   final AdsService service;
@@ -29,10 +30,17 @@ class RewardManager implements AdManager {
   final FullscreenAdController fullscreenAdController;
   final bool preloadAfterShow;
 
+  /// Lấy ad đã tải mà chưa hiện của placement khác cùng chuỗi ID trước khi
+  /// gửi request; true = đã lấy được, không tải nữa.
+  final bool Function()? takeLoaded;
+
   final AdExpiry _expiry;
 
   AdLoadStatus _status = AdLoadStatus.idle;
   Future<AdResult<void>>? _loadFuture;
+
+  /// Ad của manager này đang hiện.
+  bool _showing = false;
 
   /// Ad quá hạn dùng được báo là `idle` để luồng hiện tải lại ad mới.
   @override
@@ -77,6 +85,8 @@ class RewardManager implements AdManager {
       return const AdResult.failure(AdFailure.consentDenied());
     }
 
+    if (takeLoaded?.call() ?? false) return const AdResult.success(null);
+
     _status = AdLoadStatus.loading;
     final result = await service.load(placement);
     _status = result.isSuccess ? AdLoadStatus.ready : AdLoadStatus.failed;
@@ -87,6 +97,72 @@ class RewardManager implements AdManager {
     }
 
     return result;
+  }
+
+  /// Còn gì để chuyển sang manager của lần khởi tạo sau ([adopt]): ad đã tải
+  /// còn hạn, hoặc lượt tải đang chạy.
+  bool get canHandOver =>
+      (_status == AdLoadStatus.ready && !isExpired) || _loadFuture != null;
+
+  @override
+  bool get hasFreshAd =>
+      _status == AdLoadStatus.ready && !isExpired && !_showing;
+
+  @override
+  bool get canLend => hasFreshAd && _loadFuture == null;
+
+  @override
+  bool get canReceive =>
+      !_showing && _loadFuture == null && _status != AdLoadStatus.loading;
+
+  @override
+  DateTime? get loadedAt => hasFreshAd ? _expiry.loadedAt : null;
+
+  @override
+  void dropExpiredAd() {
+    if (isExpired) _discardExpired();
+  }
+
+  @override
+  void takeAdOf(RewardManager other) {
+    final kept = hasFreshAd ? _expiry.loadedAt : null;
+    _status = AdLoadStatus.ready;
+    _expiry.markLoadedAt(other._expiry.loadedAt!);
+    if (kept == null) {
+      other._status = AdLoadStatus.idle;
+      other._expiry.reset();
+    } else {
+      other._expiry.markLoadedAt(kept);
+    }
+  }
+
+  /// Nhận ad đã tải, hoặc lượt tải đang chạy, của [previous]: manager cùng
+  /// placement, cùng chuỗi ID của lần khởi tạo trước (CoreAds khởi tạo lại
+  /// với cùng service). Giữ giờ tải gốc của ad.
+  void adopt(RewardManager previous) {
+    void copy() {
+      _status = previous._status;
+      final loadedAt = previous._expiry.loadedAt;
+      loadedAt == null ? _expiry.reset() : _expiry.markLoadedAt(loadedAt);
+    }
+
+    final pending = previous._loadFuture;
+    if (pending == null) return copy();
+    _status = AdLoadStatus.loading;
+    late final Future<AdResult<void>> adopted;
+    Future<AdResult<void>> follow() async {
+      try {
+        return await pending;
+      } finally {
+        if (identical(_loadFuture, adopted)) {
+          _loadFuture = null;
+          copy();
+        }
+      }
+    }
+
+    adopted = follow();
+    _loadFuture = adopted;
   }
 
   /// Bỏ ad quá hạn (giải phóng ad của SDK) để lần tải sau lấy ad mới.
@@ -115,12 +191,14 @@ class RewardManager implements AdManager {
     }
 
     final AdResult<void> result;
+    _showing = true;
     try {
       result = await service.showRewarded(
         placement: placement,
         onRewardEarned: onRewardEarned,
       );
     } finally {
+      _showing = false;
       fullscreenAdController.release(placement);
     }
     _status = result.isSuccess ? AdLoadStatus.idle : AdLoadStatus.failed;

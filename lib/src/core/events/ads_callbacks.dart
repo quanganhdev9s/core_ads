@@ -40,4 +40,17 @@ class AdsCallbacks {
 
   /// Called when the user earns a reward.
   final void Function(AdsRewardEvent event)? onRewardEarned;
+
+  /// Bản sao với [onImpression] khác, các callback còn lại giữ nguyên.
+  AdsCallbacks withImpression(void Function(AdsEvent event)? onImpression) =>
+      AdsCallbacks(
+        onLoaded: onLoaded,
+        onFailed: onFailed,
+        onShown: onShown,
+        onDismissed: onDismissed,
+        onClicked: onClicked,
+        onImpression: onImpression,
+        onPaid: onPaid,
+        onRewardEarned: onRewardEarned,
+      );
 }

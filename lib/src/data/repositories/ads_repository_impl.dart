@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../core/config/ad_placement.dart';
@@ -25,7 +26,9 @@ import '../../ads/native/native_manager.dart';
 import '../../ads/rewarded/reward_manager.dart';
 import '../../ads/rewarded_interstitial/rewarded_interstitial_manager.dart';
 import '../../consent/consent_manager.dart';
+import '../../managers/ad_manager.dart';
 import '../../services/ads_service.dart';
+import '../../services/full_screen_ad_transfer.dart';
 import '../../services/native_ad_drawn.dart';
 import '../../services/native_ad_transfer.dart';
 
@@ -75,6 +78,18 @@ class AdsRepositoryImpl implements AdsRepository {
 
   late final AdsLogger _logger = AdsLogger(enabled: config.enableDebugLogs);
 
+  /// [config] gửi cho [service]: như [config], thêm việc ghi nhận impression
+  /// của native cho manager (xem [releaseNative]) trước khi gọi callback của
+  /// app.
+  late final AdsConfig _serviceConfig = config.withCallbacks(
+    config.callbacks.withImpression((event) {
+      if (event.placement.type == AdType.native) {
+        _nativeManagers[event.placement]?.markImpressed();
+      }
+      config.callbacks.onImpression?.call(event);
+    }),
+  );
+
   @override
   Future<AdResult<void>> initialize() async {
     final consentResult = await consentManager.requestConsent(config);
@@ -93,7 +108,7 @@ class AdsRepositoryImpl implements AdsRepository {
       return const AdResult.success(null);
     }
 
-    final initializeResult = await service.initialize(config);
+    final initializeResult = await service.initialize(_serviceConfig);
     if (initializeResult.isFailure) {
       return initializeResult;
     }
@@ -227,9 +242,115 @@ class AdsRepositoryImpl implements AdsRepository {
       return Future.value(_invalidPlacement(placement, AdType.interstitial));
     }
 
-    return _interstitialManager(
-      placement,
-    ).show(onShown: onShown, ignoreCooldown: ignoreCooldown);
+    final manager = _interstitialManager(placement);
+    takeLoadedAd(placement);
+    return manager.show(onShown: onShown, ignoreCooldown: ignoreCooldown);
+  }
+
+  /// [placement] (inter) có ad đã tải, còn hạn, chưa hiện.
+  bool hasInterstitialAd(AdPlacement placement) =>
+      _interstitialManagers[placement]?.hasFreshAd ?? false;
+
+  /// [placement] (inter, App Open, reward, reward inter) chưa có ad sẵn thì
+  /// lấy ad đã tải, còn hạn, chưa hiện của placement khác cùng loại, cùng
+  /// chuỗi ID (ad tải sớm nhất trước), như kho ad theo ID của base Android;
+  /// không gửi request. [preferAdOf] (cùng loại, vd inter Splash về muộn) có
+  /// ad thì lấy ad đó trước kể cả khi [placement] đã có ad; ad của [placement]
+  /// khi đó sang [preferAdOf]. Không lấy khi [placement] đang tải hoặc đang
+  /// hiện. Sự kiện của ad sau đó tính cho [placement]. Trả true khi đã lấy.
+  bool takeLoadedAd(AdPlacement placement, {AdPlacement? preferAdOf}) {
+    if (preferAdOf != null && preferAdOf.type != placement.type) {
+      preferAdOf = null;
+    }
+    return switch (placement.type) {
+      AdType.interstitial => _takeLoaded(
+        _interstitialManagers,
+        _interstitialManager(placement),
+        placement,
+        preferAdOf: preferAdOf,
+      ),
+      AdType.rewarded => _takeLoaded(
+        _rewardManagers,
+        _rewardManager(placement),
+        placement,
+        preferAdOf: preferAdOf,
+      ),
+      AdType.rewardedInterstitial => _takeLoaded(
+        _rewardedInterstitialManagers,
+        _rewardedInterstitialManager(placement),
+        placement,
+        preferAdOf: preferAdOf,
+      ),
+      AdType.appOpen => _takeLoaded(
+        _appOpenManagers,
+        _appOpenManager(placement),
+        placement,
+        preferAdOf: preferAdOf,
+      ),
+      AdType.banner || AdType.native => false,
+    };
+  }
+
+  bool _takeLoaded<M extends LendableAdManager<M>>(
+    Map<AdPlacement, M> managers,
+    M receiver,
+    AdPlacement to, {
+    AdPlacement? preferAdOf,
+  }) {
+    final Object transfer = service;
+    if (transfer is! FullScreenAdTransfer ||
+        !consentManager.canRequestAds ||
+        !receiver.canReceive) {
+      return false;
+    }
+    final preferred = preferAdOf == null || preferAdOf == to
+        ? null
+        : managers[preferAdOf];
+    final MapEntry<AdPlacement, M>? lender;
+    if (preferred != null && preferred.canLend) {
+      lender = MapEntry(preferAdOf!, preferred);
+    } else if (receiver.hasFreshAd) {
+      return false;
+    } else {
+      lender = _oldestLender(
+        managers,
+        to,
+        (_, manager) => manager.canLend,
+        (manager) => manager.loadedAt,
+      );
+    }
+    if (lender == null) return false;
+    receiver.dropExpiredAd();
+    final from = lender.key;
+    if (!transfer.swapFullScreenAd(from: from, to: to)) return false;
+    receiver.takeAdOf(lender.value);
+    _logger.log('${to.key}: took unused ad of ${from.key}');
+    AdsLoadNotifier.instance.notify(from, lender.value.status);
+    return true;
+  }
+
+  /// Placement khác [to] cùng chuỗi ID có ad cho lấy ([canLend]); ad tải sớm
+  /// nhất (hết hạn trước) trước. null khi không có, hoặc [to] chưa có ID.
+  MapEntry<AdPlacement, M>? _oldestLender<M>(
+    Map<AdPlacement, M> managers,
+    AdPlacement to,
+    bool Function(AdPlacement placement, M manager) canLend,
+    DateTime? Function(M manager) loadedAt,
+  ) {
+    final ids = config.adUnitIds.idsFor(to);
+    if (ids.isEmpty) return null;
+    MapEntry<AdPlacement, M>? oldest;
+    for (final entry in managers.entries) {
+      if (entry.key == to ||
+          !canLend(entry.key, entry.value) ||
+          !listEquals(config.adUnitIds.idsFor(entry.key), ids)) {
+        continue;
+      }
+      final at = loadedAt(entry.value);
+      final best = oldest == null ? null : loadedAt(oldest.value);
+      if (at != null && (best == null || at.isBefore(best))) oldest = entry;
+    }
+    return oldest;
   }
 
   @override
@@ -241,7 +362,9 @@ class AdsRepositoryImpl implements AdsRepository {
       return Future.value(_invalidPlacement(placement, AdType.rewarded));
     }
 
-    return _rewardManager(placement).show(onRewardEarned: onRewardEarned);
+    final manager = _rewardManager(placement);
+    takeLoadedAd(placement);
+    return manager.show(onRewardEarned: onRewardEarned);
   }
 
   @override
@@ -255,9 +378,9 @@ class AdsRepositoryImpl implements AdsRepository {
       );
     }
 
-    return _rewardedInterstitialManager(
-      placement,
-    ).show(onRewardEarned: onRewardEarned);
+    final manager = _rewardedInterstitialManager(placement);
+    takeLoadedAd(placement);
+    return manager.show(onRewardEarned: onRewardEarned);
   }
 
   @override
@@ -269,7 +392,9 @@ class AdsRepositoryImpl implements AdsRepository {
       return Future.value(_invalidPlacement(placement, AdType.appOpen));
     }
 
-    return _appOpenManager(placement).show(onShown: onShown);
+    final manager = _appOpenManager(placement);
+    takeLoadedAd(placement);
+    return manager.show(onShown: onShown);
   }
 
   @override
@@ -278,7 +403,9 @@ class AdsRepositoryImpl implements AdsRepository {
       return Future.value(_invalidPlacement(placement, AdType.appOpen));
     }
 
-    return _appOpenManager(placement).handleAppResume();
+    final manager = _appOpenManager(placement);
+    takeLoadedAd(placement);
+    return manager.handleAppResume();
   }
 
   @override
@@ -343,6 +470,7 @@ class AdsRepositoryImpl implements AdsRepository {
         placement: placement,
         fullscreenAdController: fullscreenAdController,
         preloadAfterShow: placement.preloadAfterShow,
+        takeLoaded: () => takeLoadedAd(placement),
       ),
     );
   }
@@ -356,6 +484,7 @@ class AdsRepositoryImpl implements AdsRepository {
         placement: placement,
         fullscreenAdController: fullscreenAdController,
         preloadAfterShow: placement.preloadAfterShow,
+        takeLoaded: () => takeLoadedAd(placement),
       ),
     );
   }
@@ -371,6 +500,7 @@ class AdsRepositoryImpl implements AdsRepository {
         placement: placement,
         fullscreenAdController: fullscreenAdController,
         preloadAfterShow: placement.preloadAfterShow,
+        takeLoaded: () => takeLoadedAd(placement),
       ),
     );
   }
@@ -384,6 +514,7 @@ class AdsRepositoryImpl implements AdsRepository {
         placement: placement,
         fullscreenAdController: fullscreenAdController,
         preloadAfterShow: placement.preloadAfterShow,
+        takeLoaded: () => takeLoadedAd(placement),
       ),
     );
   }
@@ -395,9 +526,7 @@ class AdsRepositoryImpl implements AdsRepository {
         service: _managerService,
         consentManager: consentManager,
         placement: placement,
-        takeReusable: config.nativeCheck?.reusesFor(placement) ?? false
-            ? () => _takeNativeCheck(placement)
-            : null,
+        takeReusable: () => _takeLoadedNative(placement),
       ),
     );
   }
@@ -410,12 +539,166 @@ class AdsRepositoryImpl implements AdsRepository {
     return drawn.nativeDrawn(placement);
   }
 
+  /// CoreAds khởi tạo lại với cùng [service] (JSON mới, đổi FULL / BASIC):
+  /// chuyển ad đã tải và lượt tải đang chạy sang [next], như kho ad theo ID của
+  /// base Android sống suốt process. Placement còn trong cấu hình của [next]
+  /// với cùng chuỗi ID (native: cùng template và style) được [next] giữ, kể cả
+  /// giờ tải gốc; placement đã tắt hoặc đổi ID thì bỏ ad. Banner luôn bỏ (ô
+  /// banner tải lại khi dựng lại). Ad toàn màn đang hiện để nguyên cho lượt
+  /// hiện đó tự xong. Không huỷ [service]; repository này không dùng nữa.
+  ///
+  /// Gọi đồng bộ ngay khi [next] bắt đầu được dùng, trước khi [next] tải gì.
+  void handOverTo(AdsRepositoryImpl next) {
+    assert(identical(service, next.service));
+    // Ad toàn màn hiện trong lúc [next] khởi tạo vẫn tính khoảng nghỉ.
+    next.fullscreenAdController.restoreHistory(fullscreenAdController);
+    final keepAds = next.consentManager.canRequestAds;
+    final showing = fullscreenAdController.activePlacement;
+
+    void handOver<M extends AdManager>(
+      Map<AdPlacement, M> managers, {
+      required bool Function(M manager) canHandOver,
+      required M Function(AdPlacement placement) create,
+      required void Function(M next, M previous) adopt,
+    }) {
+      for (final MapEntry(key: placement, value: manager) in managers.entries) {
+        // Ad đang hiện: để nguyên.
+        if (placement == showing ||
+            manager is InterstitialManager && manager.isShowing) {
+          continue;
+        }
+        final kept = keepAds && canHandOver(manager)
+            ? next._keptPlacement(placement, config.adUnitIds.idsFor(placement))
+            : null;
+        if (kept != null) {
+          adopt(create(kept), manager);
+          _logger.log('${placement.key}: loaded ad kept after re-init');
+          continue;
+        }
+        unawaited(manager.dispose());
+        unawaited(service.clear(placement));
+      }
+    }
+
+    handOver(
+      _bannerManagers,
+      canHandOver: (_) => false,
+      create: next._bannerManager,
+      adopt: (_, _) {},
+    );
+    handOver(
+      _interstitialManagers,
+      canHandOver: (manager) => manager.canHandOver,
+      create: next._interstitialManager,
+      adopt: (next, previous) => next.adopt(previous),
+    );
+    handOver(
+      _rewardManagers,
+      canHandOver: (manager) => manager.canHandOver,
+      create: next._rewardManager,
+      adopt: (next, previous) => next.adopt(previous),
+    );
+    handOver(
+      _rewardedInterstitialManagers,
+      canHandOver: (manager) => manager.canHandOver,
+      create: next._rewardedInterstitialManager,
+      adopt: (next, previous) => next.adopt(previous),
+    );
+    handOver(
+      _appOpenManagers,
+      canHandOver: (manager) => manager.canHandOver,
+      create: next._appOpenManager,
+      adopt: (next, previous) => next.adopt(previous),
+    );
+    handOver(
+      _nativeManagers,
+      canHandOver: (manager) => manager.canHandOver,
+      create: next._nativeManager,
+      adopt: (next, previous) => next.adopt(previous),
+    );
+  }
+
+  /// Placement của cấu hình này trùng [previous] (cùng key, loại), cùng chuỗi
+  /// ID [previousIds], native thì cùng template và style; null = không trùng.
+  AdPlacement? _keptPlacement(AdPlacement previous, List<String> previousIds) {
+    for (final MapEntry(key: placement, value: id)
+        in config.adUnitIds.typedValues.entries) {
+      if (placement != previous) continue;
+      if (previousIds.isEmpty || !listEquals(id.ids, previousIds)) return null;
+      if (placement.nativeFactoryId != previous.nativeFactoryId ||
+          !_sameValue(
+            placement.nativeStyle?.values,
+            previous.nativeStyle?.values,
+          )) {
+        return null;
+      }
+      return placement;
+    }
+    return null;
+  }
+
+  /// So sánh giá trị dạng JSON (map, list, số, chuỗi) theo nội dung.
+  static bool _sameValue(Object? a, Object? b) => switch ((a, b)) {
+    (final Map<Object?, Object?> a, final Map<Object?, Object?> b) =>
+      a.length == b.length &&
+          a.entries.every(
+            (entry) =>
+                b.containsKey(entry.key) &&
+                _sameValue(entry.value, b[entry.key]),
+          ),
+    (final List<Object?> a, final List<Object?> b) =>
+      a.length == b.length &&
+          Iterable<int>.generate(a.length).every((i) => _sameValue(a[i], b[i])),
+    _ => a == b,
+  };
+
+  /// Widget cuối cùng hiện native [placement] đã rời đi (xem
+  /// [NativeManager.release]). Trả true khi ad đang giữ đã có impression: nên
+  /// bỏ để lần sau tải ad mới.
+  bool releaseNative(AdPlacement placement) =>
+      _nativeManagers[placement]?.release() ?? false;
+
   /// Headline của native đang giữ cho [placement] (dùng cho `native_check`).
   Future<String?> nativeHeadline(AdPlacement placement) async {
     final Object transfer = service;
     if (transfer is! NativeAdTransfer) return null;
     if (!(_nativeManagers[placement]?.hasCachedNativeAd ?? false)) return null;
     return transfer.nativeHeadline(placement);
+  }
+
+  /// [to] lấy native đã tải trước khi gửi request: ad của `native_check` (nếu
+  /// [to] là placement dùng lại nó), rồi ad bị trả về (màn đã đóng mà chưa có
+  /// impression, [NativeManager.canLend]) của placement khác cùng chuỗi ID, ad
+  /// tải sớm nhất trước. Ad được vẽ lại bằng template / style của [to]; sự
+  /// kiện sau đó tính cho [to]. Trả giờ tải gốc, null = không lấy được.
+  Future<DateTime?> _takeLoadedNative(AdPlacement to) async {
+    if (config.nativeCheck?.reusesFor(to) ?? false) {
+      final loadedAt = await _takeNativeCheck(to);
+      if (loadedAt != null) return loadedAt;
+    }
+    final Object transfer = service;
+    if (transfer is! NativeAdTransfer || !consentManager.canRequestAds) {
+      return null;
+    }
+    final tried = <AdPlacement>{};
+    while (true) {
+      final lender = _oldestLender(
+        _nativeManagers,
+        to,
+        (placement, manager) => !tried.contains(placement) && manager.canLend,
+        (manager) => manager.loadedAt,
+      );
+      if (lender == null) return null;
+      final from = lender.key;
+      tried.add(from);
+      final loadedAt = await lender.value.lend(
+        () => transfer.transferNative(from: from, to: to),
+      );
+      if (loadedAt == null) continue;
+      _logger.log('${to.key}: took unused native of ${from.key}');
+      AdsLoadNotifier.instance.notify(from, AdLoadStatus.idle);
+      return loadedAt;
+    }
   }
 
   /// [to] lấy ad của `native_check` nếu còn sẵn, chưa quá hạn và chưa ai

@@ -125,6 +125,56 @@ void main() {
     });
   }
 
+  testWidgets(
+    'native chưa có impression thì giữ cho trang sau, không tải lại',
+    (tester) async {
+      final service = _CountingService(impressOnRender: false);
+      final ads = controller(service);
+      expect((await ads.initialize()).isSuccess, isTrue);
+      final placement = ads.resolve(key).native!.placement;
+      var page = 1;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => FilledButton(
+                onPressed: () =>
+                    ads.showOnboardingAds(context, key, page: page),
+                child: const Text('Go'),
+              ),
+            ),
+          ),
+        ),
+      );
+      unawaited(ads.preloadNative(key));
+      await tester.pump(const Duration(seconds: 1));
+      expect(service.loads, 1);
+
+      await tester.tap(find.text('Go'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(AdsFullScreenNative), findsOneWidget);
+      await closeNative(tester);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      // Ad chưa được tính impression: vẫn nằm cache, package không tải thêm.
+      expect(service.loads, 1);
+      expect(CoreAds.getStatus(placement), AdLoadStatus.ready);
+
+      page = 2;
+      await tester.tap(find.text('Go'));
+      await tester.pump();
+      expect(find.byType(AdsFullScreenNative), findsOneWidget);
+      expect(service.loads, 1);
+
+      await closeNative(tester);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox.shrink());
+      ads.dispose();
+      await CoreAds.dispose();
+    },
+  );
+
   testWidgets('a turned off onboarding placement is never preloaded', (
     tester,
   ) async {
@@ -370,11 +420,19 @@ void main() {
 
 /// Mỗi lần tải mất 400 ms; đếm số lần tải.
 class _CountingService implements AdsService {
+  _CountingService({this.impressOnRender = true});
+
+  /// Native được dựng lên màn thì báo impression, như SDK khi ad hiện.
+  final bool impressOnRender;
+
   int loads = 0;
+  AdsConfig? _config;
 
   @override
-  Future<AdResult<void>> initialize(AdsConfig config) async =>
-      const AdResult.success(null);
+  Future<AdResult<void>> initialize(AdsConfig config) async {
+    _config = config;
+    return const AdResult.success(null);
+  }
 
   @override
   Future<AdResult<void>> load(
@@ -408,7 +466,16 @@ class _CountingService implements AdsService {
   Widget banner(AdPlacement placement) => const SizedBox.shrink();
 
   @override
-  Widget nativeAd(AdPlacement placement) => const SizedBox.expand();
+  Widget nativeAd(AdPlacement placement) {
+    if (impressOnRender) {
+      scheduleMicrotask(
+        () => _config?.callbacks.onImpression?.call(
+          AdsEvent(placement: placement, network: AdNetwork.google),
+        ),
+      );
+    }
+    return const SizedBox.expand();
+  }
 
   @override
   Future<void> clear(AdPlacement placement) async {}

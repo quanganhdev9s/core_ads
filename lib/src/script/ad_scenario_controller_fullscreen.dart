@@ -126,6 +126,10 @@ extension _FullscreenFlow on AdScenarioController {
     VoidCallback? onNativeClosed,
   }) async {
     final inter = skipInterstitial ? null : plan.interstitial;
+    // Inter Splash về muộn hiện trước ad của chính placement (không tải thêm).
+    var lateSplashInter = inter == null
+        ? null
+        : _coordinator.lateSplashInterFor(plan);
     final appOpen = plan.appOpen;
     final native = plan.native;
     final skipWhenMissing =
@@ -202,6 +206,15 @@ extension _FullscreenFlow on AdScenarioController {
       AdResult<void>? fullscreenResult;
       try {
         if (skipWhenMissing) {
+          // Lấy ad chưa hiện của inter khác (Splash về muộn trước) ngay, để
+          // không tải / mở màn chờ khi đã có ad; lần hiện bên dưới không lấy
+          // lại ad Splash nữa.
+          _coordinator.takeLoadedInterstitial(
+            inter.placement,
+            preferAdOf: lateSplashInter,
+            ignoreCooldown: ignoreCooldown,
+          );
+          lateSplashInter = null;
           final interReady = ignoreCooldown
               ? _isLoaded(inter.placement)
               : CoreAds.canShow(inter.placement);
@@ -239,14 +252,22 @@ extension _FullscreenFlow on AdScenarioController {
             },
             onShown: () => onFullscreenShown(loadingRoute),
             onShowStarted: (_) => preloadFollowingNative(),
-            onBeforeShow: (placement) async {
-              interLandscape = CoreAds.interstitialLoadedInLandscape(placement);
-              await onBeforeInterstitialShow?.call(placement);
+            onBeforeShow: (adPlacement) async {
+              // Chiều của ad sắp hiện (chiều lúc tải, đi theo ad khi lấy
+              // từ placement khác).
+              interLandscape = CoreAds.interstitialLoadedInLandscape(
+                adPlacement,
+              );
+              await onBeforeInterstitialShow?.call(inter.placement);
               await reportReady();
             },
             ignoreCooldown: ignoreCooldown,
+            preferAdOf: lateSplashInter,
           );
         } else if (appOpen != null && context.mounted) {
+          if (CoreAds.canAttemptShow(appOpen.placement)) {
+            CoreAds.takeLoadedAd(appOpen.placement);
+          }
           if (!CoreAds.canShow(appOpen.placement)) {
             if (!_backingOff(appOpen.placement)) {
               loadingRoute ??= _openLoadingRoute(context, loading);

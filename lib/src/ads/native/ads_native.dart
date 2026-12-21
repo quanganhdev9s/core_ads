@@ -39,6 +39,9 @@ import 'native_ad_shimmer.dart';
 ///   sau cái dài hơn giữa [refreshRate] và khoảng nghỉ còn lại. Hết
 ///   [refreshRate] mà chuỗi ID đang nghỉ thì giữ ad đang hiện, hẹn lại lúc hết
 ///   nghỉ.
+/// - Widget cuối cùng dùng placement rời đi: mặc định theo impression (màn
+///   đóng thì ad đã có impression bị bỏ, ad chưa có được giữ cho lần sau, xem
+///   [clearOnDispose]).
 /// - `open_ad_on_clicks` không thuộc widget này. [AdsCollapsibleNative] nhận các
 ///   lần bấm cần bỏ qua qua `collapseClickCounts` và quản lý nút thu gọn.
 class AdsNative extends StatefulWidget {
@@ -103,7 +106,12 @@ class AdsNative extends StatefulWidget {
   /// Called when this native widget fails to load.
   final void Function(AdFailure failure)? onFailed;
 
-  /// Whether to clear the cached native ad when this widget is disposed.
+  /// Luôn xoá ad khỏi cache khi widget cuối cùng dùng placement bị huỷ.
+  ///
+  /// Mặc định (false) theo impression, như base Android: màn chứa ô đóng thì
+  /// ad đã có impression bị bỏ (lần mở sau tải ad mới), ad chưa có impression
+  /// được giữ cho lần sau ([CoreAds.releaseNative]). Ô bị huỷ khi màn vẫn mở
+  /// (cuộn khỏi danh sách, đổi tab) thì giữ ad tới lúc màn đóng.
   final bool clearOnDispose;
 
   /// Reloads while visible, measured from each successful render. After a
@@ -131,6 +139,9 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
   /// Lượt tải đang chạy là lượt tự thử lại sau lỗi: giữ phần hiển thị lỗi.
   bool _retryingAfterFailure = false;
   ScrollPosition? _scrollPosition;
+
+  /// Route chứa ô: màn đóng thì trả ad ([_NativeRelease]).
+  ModalRoute<Object?>? _route;
   DateTime? _lastVisibleAt;
   bool _appResumed = true;
   bool _visibilityCheckScheduled = false;
@@ -174,8 +185,12 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
     AdsReloadNotifier.instance.removePlacementListener(_handlePlacementReload);
     AdsReloadNotifier.instance.removeTypeListener(_handleTypeReload);
     // Màn khác còn dùng placement thì giữ ad trong cache cho màn đó.
-    if (AdPlacementUsers.remove(widget.placement) && widget.clearOnDispose) {
-      CoreAds.clear(widget.placement);
+    if (AdPlacementUsers.remove(widget.placement)) {
+      if (widget.clearOnDispose) {
+        CoreAds.clear(widget.placement);
+      } else {
+        _NativeRelease.whenHostCloses(widget.placement, _route);
+      }
     }
     super.dispose();
   }
@@ -184,7 +199,7 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
   void didChangeDependencies() {
     super.didChangeDependencies();
     // A route becoming current can make an already loaded ad visible.
-    ModalRoute.of(context);
+    _route = ModalRoute.of(context);
     final position = Scrollable.maybeOf(context)?.position;
     if (position != _scrollPosition) {
       _scrollPosition?.removeListener(_scheduleVisibilityCheck);
@@ -204,9 +219,13 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
       _lastVisibleAt = null;
       _loadedToken = -1;
       AdPlacementUsers.add(widget.placement);
-      if (AdPlacementUsers.remove(oldWidget.placement) &&
-          oldWidget.clearOnDispose) {
-        CoreAds.clear(oldWidget.placement);
+      if (AdPlacementUsers.remove(oldWidget.placement)) {
+        // Ô không hiện ad cũ nữa: bỏ nếu đã có impression, chưa có thì giữ.
+        if (oldWidget.clearOnDispose) {
+          CoreAds.clear(oldWidget.placement);
+        } else {
+          CoreAds.releaseNative(oldWidget.placement);
+        }
       }
       _loadFuture = _load();
     } else if (oldWidget.refreshRate != widget.refreshRate) {
@@ -532,6 +551,39 @@ class _AdsNativeState extends State<AdsNative> with WidgetsBindingObserver {
         child: GestureDetector(onTap: _retry, child: const Text('Retry ad')),
       ),
     );
+  }
+}
+
+/// Trả ad native khi màn chứa ô đóng ([CoreAds.releaseNative]).
+///
+/// Ô bị huỷ lúc màn đã đóng (pop, thay màn) thì trả ngay. Ô bị huỷ khi màn vẫn
+/// mở (cuộn khỏi danh sách, đổi tab) thì chưa trả, quay lại vẫn thấy ad đó như
+/// RecyclerView của base Android; màn đó đóng mà không còn ô nào dùng
+/// placement thì trả.
+abstract final class _NativeRelease {
+  static final Map<ModalRoute<Object?>, Set<AdPlacement>> _pending = {};
+
+  static void whenHostCloses(
+    AdPlacement placement,
+    ModalRoute<Object?>? route,
+  ) {
+    if (route == null || !route.isActive) {
+      unawaited(CoreAds.releaseNative(placement));
+      return;
+    }
+    final placements = _pending[route];
+    if (placements != null) {
+      placements.add(placement);
+      return;
+    }
+    _pending[route] = {placement};
+    route.popped.whenComplete(() {
+      for (final placement in _pending.remove(route) ?? const <AdPlacement>{}) {
+        if (AdPlacementUsers.count(placement) == 0) {
+          unawaited(CoreAds.releaseNative(placement));
+        }
+      }
+    });
   }
 }
 

@@ -26,8 +26,8 @@ class NativeManager implements AdManager {
   final AdPlacement placement;
 
   /// Lấy ad đã tải sẵn ở chỗ khác trước khi gửi request (ad của
-  /// `native_check`). Trả giờ tải gốc của ad nhận được, null = không có ad để
-  /// lấy, tải như thường.
+  /// `native_check`, ad bị trả về của placement khác cùng chuỗi ID). Trả giờ
+  /// tải gốc của ad nhận được, null = không có ad để lấy, tải như thường.
   final Future<DateTime?> Function()? takeReusable;
 
   final AdExpiry _expiry;
@@ -39,15 +39,42 @@ class NativeManager implements AdManager {
   /// Ad đang giữ đã được đưa cho widget hiển thị.
   bool _rendered = false;
 
-  /// Ad quá hạn dùng được báo là `idle` để widget / luồng tải lại ad mới.
+  /// Ad đang giữ đã được SDK tính impression.
+  bool _impressed = false;
+
+  /// Widget cuối cùng dùng placement đã rời đi ([release]) và từ đó chưa ai
+  /// gọi tải lại placement: ad đang giữ (hoặc đang tải) không còn màn nào chờ.
+  bool _returned = false;
+
+  /// Lượt chuyển ad đang giữ sang placement khác ([lend]).
+  Future<bool>? _lending;
+
+  /// Ad quá hạn dùng, hoặc đã có impression mà màn hiện nó đã đóng, được báo
+  /// là `idle` để widget / luồng tải lại ad mới. Đang chuyển ad sang placement
+  /// khác thì báo `loading`.
   @override
-  AdLoadStatus get status => isExpired ? AdLoadStatus.idle : _status;
+  AdLoadStatus get status => _lending != null
+      ? AdLoadStatus.loading
+      : isExpired || isSpent
+      ? AdLoadStatus.idle
+      : _status;
 
   @override
   bool get canShow => false;
 
   /// Whether a native ad is available for rendering.
-  bool get hasCachedNativeAd => _status == AdLoadStatus.ready && !isExpired;
+  bool get hasCachedNativeAd =>
+      _lending == null &&
+      _status == AdLoadStatus.ready &&
+      !isExpired &&
+      !isSpent;
+
+  /// Ad đang giữ đã có impression.
+  bool get isImpressed => _status == AdLoadStatus.ready && _impressed;
+
+  /// Ad đã có impression và không còn gắn vào widget nào ([release]): hiện lại
+  /// không có impression mới, lần tải sau bỏ nó và lấy ad mới.
+  bool get isSpent => isImpressed && !_rendered;
 
   /// Ad đã tải, chưa gắn vào widget nào, và đã quá hạn dùng ([AdExpiry]).
   ///
@@ -63,13 +90,106 @@ class NativeManager implements AdManager {
   void markTransferred() {
     _status = AdLoadStatus.idle;
     _rendered = false;
+    _impressed = false;
+    _returned = false;
     _expiry.reset();
+  }
+
+  /// Ad đang giữ cho placement khác cùng chuỗi ID lấy được: ad đã bị trả về
+  /// ([release]) mà chưa có impression, còn hạn, không gắn vào widget nào, và
+  /// placement chưa được gọi tải lại. Ad vừa tải sẵn cho màn sắp mở (vd native
+  /// sau inter) không cho lấy: màn đó đang chờ nó.
+  bool get canLend =>
+      _returned &&
+      !_disposed &&
+      _loadFuture == null &&
+      !_rendered &&
+      !_impressed &&
+      hasCachedNativeAd;
+
+  /// Cho placement khác lấy ad đang giữ: [move] chuyển ad ở service. Trong
+  /// lúc chờ, ad không đưa cho widget nào và lượt tải của placement này đợi
+  /// kết quả. Trả giờ tải gốc khi đã chuyển; null khi không chuyển được (ad ở
+  /// lại).
+  Future<DateTime?> lend(Future<bool> Function() move) async {
+    if (!canLend) return null;
+    final loadedAt = _expiry.loadedAt;
+    final lending = move().catchError((Object _) => false);
+    _lending = lending;
+    final moved = await lending;
+    if (identical(_lending, lending)) _lending = null;
+    if (!moved || loadedAt == null) return null;
+    markTransferred();
+    return loadedAt;
   }
 
   /// Ghi nhận ad đang giữ được đưa cho widget hiển thị; từ đây ad không còn
   /// tính hạn dùng.
   void markRendered() {
-    if (_status == AdLoadStatus.ready) _rendered = true;
+    if (_status == AdLoadStatus.ready) {
+      _rendered = true;
+      _returned = false;
+    }
+  }
+
+  /// SDK báo impression cho ad đang giữ.
+  void markImpressed() {
+    if (_status == AdLoadStatus.ready) _impressed = true;
+  }
+
+  /// Widget cuối cùng hiện ad này đã rời đi (màn đóng, ô đổi placement), như
+  /// `NativeAds.release` của base Android: ad chưa có impression ở lại cho
+  /// lần sau, hạn dùng tính tiếp từ giờ tải gốc; ad đã có impression thì
+  /// thành [isSpent]. Gọi nhiều lần cũng như một lần.
+  ///
+  /// Trả true khi ad đang giữ đã có impression (nên bỏ đi luôn).
+  bool release() {
+    _rendered = false;
+    _returned = true;
+    return isSpent;
+  }
+
+  /// Còn gì để chuyển sang manager của lần khởi tạo sau ([adopt]): ad đã tải
+  /// còn hạn, hoặc lượt tải đang chạy.
+  bool get canHandOver =>
+      _lending == null &&
+      ((_status == AdLoadStatus.ready && !isExpired && !isSpent) ||
+          _loadFuture != null);
+
+  /// Nhận ad đã tải, hoặc lượt tải đang chạy, của [previous]: manager cùng
+  /// placement, cùng chuỗi ID của lần khởi tạo trước (CoreAds khởi tạo lại
+  /// với cùng service). Giữ giờ tải gốc của ad.
+  ///
+  /// Ad đang gắn vào widget (chưa trả) vẫn tính là đang gắn, impression giữ
+  /// nguyên.
+  void adopt(NativeManager previous) {
+    void copy() {
+      if (_disposed) return;
+      _status = previous._status;
+      final loadedAt = previous._expiry.loadedAt;
+      loadedAt == null ? _expiry.reset() : _expiry.markLoadedAt(loadedAt);
+      _rendered = previous._rendered;
+      _impressed = previous._impressed;
+      _returned = previous._returned;
+    }
+
+    final pending = previous._loadFuture;
+    if (pending == null) return copy();
+    _status = AdLoadStatus.loading;
+    late final Future<AdResult<void>> adopted;
+    Future<AdResult<void>> follow() async {
+      try {
+        return await pending;
+      } finally {
+        if (identical(_loadFuture, adopted)) {
+          _loadFuture = null;
+          copy();
+        }
+      }
+    }
+
+    adopted = follow();
+    _loadFuture = adopted;
   }
 
   @override
@@ -84,8 +204,16 @@ class NativeManager implements AdManager {
       return const AdResult.failure(AdFailure.consentDenied());
     }
 
+    // Placement được gọi tải lại: ad của nó lại có màn chờ.
+    _returned = false;
+    // Ad đang được chuyển sang placement khác: chờ xong rồi tính lại.
+    if (_lending case final lending?) {
+      await lending;
+      return load();
+    }
+
     if (_status == AdLoadStatus.ready) {
-      if (!isExpired) return const AdResult.success(null);
+      if (!isExpired && !isSpent) return const AdResult.success(null);
       _discardExpired();
     }
 
@@ -109,6 +237,7 @@ class NativeManager implements AdManager {
   Future<AdResult<void>> _load() async {
     _status = AdLoadStatus.loading;
     _rendered = false;
+    _impressed = false;
     _expiry.reset();
     if (takeReusable case final take?) {
       final loadedAt = await take();
@@ -138,9 +267,13 @@ class NativeManager implements AdManager {
     return result;
   }
 
-  /// Bỏ ad quá hạn (giải phóng ad của SDK) để lần tải sau lấy ad mới.
+  /// Bỏ ad quá hạn hoặc đã dùng (giải phóng ad của SDK) để lần tải sau lấy
+  /// ad mới.
   void _discardExpired() {
     _status = AdLoadStatus.idle;
+    _rendered = false;
+    _impressed = false;
+    _returned = false;
     _expiry.reset();
     unawaited(service.clear(placement));
   }
@@ -151,6 +284,8 @@ class NativeManager implements AdManager {
     _loadFuture = null;
     _status = AdLoadStatus.idle;
     _rendered = false;
+    _impressed = false;
+    _returned = false;
     _expiry.reset();
   }
 }

@@ -85,6 +85,8 @@ extension _RewardFlow on AdScenarioController {
       // tải và chờ trên màn loading. Tải lỗi, hết giờ hoặc chưa ra internet
       // thì chính màn đó báo lỗi kèm Try again / đóng (như dialog của base);
       // lượt tải vẫn đi nếu còn đường mạng, ad về thì để cho lần bấm sau.
+      // Chưa có ad: lấy ad chưa hiện của reward khác cùng chuỗi ID trước.
+      CoreAds.takeLoadedAd(placement);
       if (!CoreAds.canShow(placement)) {
         loadingRoute = _openLoadingRoute(context, loading, interactive: true);
         final loaded = await _loadOnScreen(

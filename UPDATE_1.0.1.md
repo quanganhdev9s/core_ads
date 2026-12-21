@@ -1,7 +1,7 @@
 # core_ads 1.0.1: những gì được cập nhật
 
 Theo base Android 1.0.2 và một số yêu cầu thêm. Mục 1–14 cùng số với bản kế
-hoạch (code và tài liệu có chỗ trỏ tới "mục N"); mục 3, 5, 6 chưa làm. Mục 14
+hoạch (code và tài liệu có chỗ trỏ tới "mục N"); mục 6 chưa làm. Mục 14
 gộp cả mục 15 của bản kế hoạch nên các mục sau lùi một số. Cách dùng chi tiết ở
 `README.md` và `APP_INTEGRATION.md`.
 
@@ -30,6 +30,21 @@ gộp cả mục 15 của bản kế hoạch nên các mục sau lùi một số
 - **2. Nghỉ sau no-fill:** chuỗi ID không ra ad nghỉ 30 → 60 → 120 → 300 giây,
   trong lúc nghỉ không gửi request (reward không nghỉ). API mới
   `CoreAds.loadBackoffRemaining`.
+- **3. Không bỏ phí ad đã tải:**
+  - Native trong màn theo impression như `NativeAds.release` của Android: màn
+    đóng thì ad đã hiện bị bỏ, ad chưa kịp hiện được giữ cho lần sau. Áp cả
+    native toàn màn và Welcome Back (trước đây luôn bỏ).
+  - `applyRemoteJson` / đổi bộ giữa phiên giữ ad (và lượt tải đang chạy) của
+    placement còn cùng ID; trước đây bỏ hết.
+  - Ad về sau `clear` / khởi tạo lại bị huỷ, không rò.
+  - Placement chưa có ad lấy ad chưa dùng của placement cùng loại, cùng chuỗi
+    ID thay vì gửi request, như kho theo ID của Android: inter / App Open /
+    reward lúc tải và lúc sắp hiện; native chỉ lấy ad đã bị trả về (màn đóng
+    mà chưa có impression). Sự kiện, kể cả doanh thu, tính cho placement nhận.
+  - Inter Splash về muộn được placement `type: inter` lặp lại lấy trước
+    (không áp cho placement trong `splash_fallback`); sự kiện mang placement
+    đang hiện. API mới `CoreAds.releaseNative`, `CoreAds.takeLoadedAd`,
+    `CoreAds.hasInterstitialAd`.
 - **4. `google_mobile_ads` 9.3.0** (iOS SDK 13.13): banner adaptive giữ bản
   thường như base; `CoreAdSlot` của banner mặc định là adaptive.
 - **7. Onboarding:** `CoreAdSlot(onStatusChanged:)` báo trạng thái ô; example

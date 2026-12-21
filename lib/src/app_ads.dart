@@ -32,6 +32,10 @@ class CoreAds {
   /// ID quảng cáo của cấu hình đang dùng, để tra khoảng nghỉ sau no-fill.
   static AdUnitIds? _adUnitIds;
 
+  /// Service của repository đang dùng do CoreAds tự tạo (app không truyền
+  /// `repository` / `service`): khởi tạo lại thì dùng tiếp để giữ ad đã tải.
+  static bool _ownsService = false;
+
   /// Adds a listener for placement load operation progress.
   ///
   /// Use [getStatus] when the app needs the current placement cache status.
@@ -83,11 +87,21 @@ class CoreAds {
       );
     }
     final previousRepository = _repository;
+    final ownsService = repository == null && service == null;
+    // Khởi tạo lại giữa phiên (JSON mới, đổi FULL/BASIC) dùng tiếp service
+    // cũ: ad đã tải và lượt tải đang chạy chuyển sang repository mới
+    // ([AdsRepositoryImpl.handOverTo]) thay vì bị bỏ.
+    final reusedService = ownsService && _ownsService
+        ? switch (previousRepository) {
+            AdsRepositoryImpl(:final service) => service,
+            _ => null,
+          }
+        : null;
     final nextRepository =
         repository ??
         AdsRepositoryImpl(
           config: config,
-          service: service ?? GoogleAdsService(),
+          service: service ?? reusedService ?? GoogleAdsService(),
           consentManager: service == null ? GoogleConsentManager() : null,
           // Khởi tạo lại giữa phiên (JSON mới, đổi FULL/BASIC): khoảng cách
           // giữa các ad toàn màn hình vẫn tính tiếp từ lần hiện trước.
@@ -99,20 +113,32 @@ class CoreAds {
           },
         );
     final result = await nextRepository.initialize();
+    // Hai repository cùng một service (CoreAds dùng tiếp service cũ, hoặc app
+    // truyền lại cùng service): bỏ repository nào cũng không được huỷ service.
+    final sharesService =
+        previousRepository is AdsRepositoryImpl &&
+        nextRepository is AdsRepositoryImpl &&
+        !identical(previousRepository, nextRepository) &&
+        identical(previousRepository.service, nextRepository.service);
 
     if (result.isFailure) {
-      if (!identical(nextRepository, previousRepository)) {
+      // Repository mới chưa tải gì; service dùng chung còn phục vụ cái cũ.
+      if (!identical(nextRepository, previousRepository) && !sharesService) {
         await nextRepository.dispose();
       }
       return result;
     }
 
     _repository = nextRepository;
+    _ownsService = ownsService || (sharesService && _ownsService);
     _adUnitIds = config.adUnitIds;
     // Khoảng nghỉ sau no-fill giữ qua lần khởi tạo lại; chuỗi ID không còn
     // dùng thì bỏ.
     AdsLoadBackoff.instance.retainChainsOf(config.adUnitIds);
-    if (!identical(previousRepository, nextRepository)) {
+    if (sharesService) {
+      // Đồng bộ, trước khi repository mới tải gì.
+      previousRepository.handOverTo(nextRepository);
+    } else if (!identical(previousRepository, nextRepository)) {
       await previousRepository?.dispose();
     }
 
@@ -139,6 +165,9 @@ class CoreAds {
   /// [onShown] runs for this show when the SDK confirms the ad is visible.
   /// [ignoreCooldown] skips the fullscreen gaps for this show only (the
   /// splash fallback does); the show still counts toward later gaps.
+  ///
+  /// [placement] chưa có ad sẵn thì lấy ad chưa hiện của placement inter khác
+  /// cùng chuỗi ID trước ([takeLoadedAd]).
   static Future<AdResult<void>> showInterstitial(
     AdPlacement placement, {
     void Function()? onShown,
@@ -155,6 +184,36 @@ class CoreAds {
       ignoreCooldown: ignoreCooldown,
     );
   }
+
+  /// [placement] (inter) có ad đã tải, còn hạn, chưa hiện, để placement khác
+  /// lấy ([takeLoadedAd] với `preferAdOf`, inter Splash về muộn). Luôn false
+  /// với repository tự cấp.
+  static bool hasInterstitialAd(AdPlacement placement) => switch (_repository) {
+    AdsRepositoryImpl repository => repository.hasInterstitialAd(placement),
+    _ => false,
+  };
+
+  /// [placement] toàn màn (inter, App Open, reward, reward inter) chưa có ad
+  /// sẵn thì lấy ad đã tải, còn hạn, chưa hiện của placement khác **cùng loại,
+  /// cùng chuỗi ID**, không gửi request (như kho ad theo ID của base Android).
+  /// Trả true khi đã lấy; placement cho đi thành chưa có ad.
+  ///
+  /// [preferAdOf] (cùng loại) có ad thì lấy ad đó trước, kể cả khi
+  /// [placement] đã có ad: ad của [placement] khi đó sang [preferAdOf] (inter
+  /// lặp lại lấy inter Splash về muộn).
+  ///
+  /// Lượt tải và lần hiện của package đã tự lấy trước khi gửi request / khi
+  /// chưa có ad; app gọi hàm này khi muốn biết có ad để hiện ngay trước khi
+  /// mở màn chờ. Sự kiện impression, click, doanh thu sau đó tính cho
+  /// [placement]. Luôn false với repository tự cấp.
+  static bool takeLoadedAd(AdPlacement placement, {AdPlacement? preferAdOf}) =>
+      switch (_repository) {
+        AdsRepositoryImpl repository => repository.takeLoadedAd(
+          placement,
+          preferAdOf: preferAdOf,
+        ),
+        _ => false,
+      };
 
   /// Shows a rewarded ad for [placement] if one is ready.
   ///
@@ -228,6 +287,19 @@ class CoreAds {
     return repository is AdsRepositoryImpl
         ? repository.nativeDrawn(placement)
         : null;
+  }
+
+  /// Widget cuối cùng hiện native [placement] đã rời đi (màn đóng, ô đổi
+  /// placement), như `NativeAds.release` của base Android: ad đã có impression
+  /// thì bỏ để lần sau tải ad mới; chưa có impression (user rời màn trước khi
+  /// ad kịp hiện) thì giữ cho lần sau, hạn dùng tính tiếp từ giờ tải gốc.
+  /// [AdsNative] tự gọi; repository tự cấp thì không làm gì.
+  static Future<void> releaseNative(AdPlacement placement) async {
+    final repository = _repository;
+    if (repository is AdsRepositoryImpl &&
+        repository.releaseNative(placement)) {
+      await clear(placement);
+    }
   }
 
   /// Headline của native đã tải cho [placement] (đọc ở factory native của
@@ -359,6 +431,7 @@ class CoreAds {
   static Future<void> dispose() async {
     await _repository?.dispose();
     _repository = null;
+    _ownsService = false;
     _adUnitIds = null;
     AdsLoadBackoff.instance.clear();
   }

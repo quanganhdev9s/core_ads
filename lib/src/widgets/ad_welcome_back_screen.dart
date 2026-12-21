@@ -448,7 +448,8 @@ class _AdWelcomeBackScreenState extends State<AdWelcomeBackScreen> {
         placement: native.placement,
         height: height.clamp(0, maxHeight).toDouble(),
         refreshRate: native.refreshRate,
-        clearOnDispose: true,
+        // Đóng màn: ad đã có impression thì bỏ, chưa kịp hiện thì giữ cho lần
+        // quay lại sau (mặc định của AdsNative).
         onVisible: _onNativeVisible,
         onFailed: _onNativeFailed,
       ),

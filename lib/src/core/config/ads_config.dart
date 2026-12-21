@@ -78,6 +78,20 @@ class AdsConfig {
         nativeCheck: nativeCheck,
       );
 
+  /// Bản sao dùng [callbacks] khác.
+  AdsConfig withCallbacks(AdsCallbacks callbacks) => AdsConfig(
+    environment: environment,
+    adUnitIds: adUnitIds,
+    network: network,
+    consent: consent,
+    request: request,
+    fullscreenCooldown: fullscreenCooldown,
+    callbacks: callbacks,
+    enableDebugLogs: enableDebugLogs,
+    retryInitOnNetworkRestore: retryInitOnNetworkRestore,
+    nativeCheck: nativeCheck,
+  );
+
   /// Cùng cấu hình, với lượt tải `native_check` [nativeCheck].
   AdsConfig withNativeCheck(NativeCheckConfig? nativeCheck) => AdsConfig(
     environment: environment,

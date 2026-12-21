@@ -138,7 +138,8 @@ class _AdsFullScreenNativeState extends State<AdsFullScreenNative>
                 height: constraints.maxHeight,
                 loading: widget.loading,
                 error: widget.error,
-                clearOnDispose: true,
+                // Đóng màn: ad đã có impression thì bỏ, chưa kịp hiện thì giữ
+                // cho lần sau (mặc định của AdsNative).
                 onVisible: _onNativeVisible,
                 onFailed: _onNativeFailed,
               ),

@@ -457,6 +457,27 @@ Language / Onboarding flow: the make-up ads of the first listed placement
 start loading right away. Returning users go straight to Home, where it is
 unclear which placement comes first, so nothing is preloaded for them.
 
+A Splash interstitial that arrives after Splash stopped waiting is not wasted:
+like the Android base, a repeating `type: inter` placement (not one listed in
+`splash_fallback`) takes that ad before its own right before showing (its own
+ad, if any, moves to Splash for a later placement) and loads nothing while it
+is there. Gaps, `step`, `onBeforeInterstitialShow` and the SDK events (shown,
+impression, paid) count for the placement being shown; AdMob still credits the
+revenue to the Splash ad unit (`adUnitId` in the event).
+
+Loaded ads are shared between placements of the **same ad type** with the
+**same ad unit ID chain** (identical `ad_ids`, same order), like the ID pool
+of the Android base: a placement with no ad takes an unused one from such a
+placement instead of sending a request, oldest first. Interstitial, App Open,
+rewarded and rewarded interstitial ads are taken when the placement loads and
+when it is about to show; the giving placement loads or takes again when it
+needs an ad. A native ad is taken only after it was returned without an
+impression (its screen closed), never while preloaded for a screen about to
+open, and is redrawn with the receiving placement's template (package
+templates only). From then on `onLoaded`, impression, click and `onPaid` carry
+the receiving placement. `CoreAds.takeLoadedAd(placement)` does this on demand,
+for example before the app opens its own loading screen.
+
 ### Showing ads
 
 `showFullscreenAds(context, key)` runs the placement's whole flow. The app
@@ -1009,8 +1030,10 @@ for a config the app keeps itself, for example the last Remote Config value it
 saved.
 
 `applyRemoteJson` parses a new script and, after initialization, reinitializes
-`CoreAds` with its new ID map before notifying slots. Call it at a safe point
-when no ad is on screen. The app should dispose the controller and `CoreAds` at
+`CoreAds` with its new ID map before notifying slots. Reinitializing keeps the
+loaded ads (and loads in flight) of placements whose ad unit IDs (and native
+template / style) did not change; ads of placements that were turned off or
+changed IDs are dropped. Call it at a safe point when no ad is on screen. The app should dispose the controller and `CoreAds` at
 its chosen lifetime boundary. `AdScriptStore` is available for manual
 integration.
 
@@ -1263,8 +1286,16 @@ AdsNative(
 );
 ```
 
-Set `clearOnDispose: true` when the widget should clear its cached ad when it
-is disposed.
+By default `AdsNative` follows impressions, like `NativeAds.release` of the
+Android base: when the screen holding it closes, an ad that already got an
+impression is cleared (the next visit loads a new one), and an ad that never
+got one (the user left before it showed) stays cached for next time, its
+expiry still counted from when it loaded. A widget removed while its screen
+stays open (scrolled out of a list, a tab switch) keeps the ad until that
+screen closes. A returned ad can also be taken by another native placement
+with the same ad unit ID chain. `AdsFullScreenNative` and the default Welcome
+Back screen follow the same rule. Set `clearOnDispose: true` when the widget should always clear
+its cached ad when it is disposed.
 
 Native widgets follow the same rule as banners: stacked screens and tabs
 share a placement's ad automatically, while natives that must show ads at the
@@ -1662,6 +1693,10 @@ Every operation returns `AdResult<void>`. Important failure codes:
 - `no_fill`: the ad network returned no fill.
 - `backing_off`: the placement's ID chain returned no ad a moment ago and is
   waiting (see Backoff After No Fill); no request was sent.
+- `load_cancelled`: the load stopped counting because the placement was
+  cleared, disposed, turned off by a new config or loaded again; an ad that
+  arrives afterwards is destroyed. It is reported through `onFailed` like
+  other load failures, so skip it when counting load errors.
 - `expired`: the loaded ad was kept past its expiry (app open 60 minutes;
   interstitial, rewarded and rewarded interstitial 1 hour) and was released.
 - `fullscreen_not_covered`: an interstitial or App Open ad was shown but did

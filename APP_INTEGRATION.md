@@ -75,7 +75,8 @@ biểu tượng nằm góc trên phải, dưới nút X của widget Flutter.
      native Language / Onboarding, đúng lúc user mới (thường từ chiến dịch) vào
      app.
    - Các lần sau: áp bản cũ rồi vài giây sau áp bản mới thì `applyRemoteJson`
-     khởi tạo lại CoreAds, bỏ các ad đã tải.
+     khởi tạo lại CoreAds; ad của placement đổi ID (hoặc tắt) bị bỏ, phải tải
+     lại.
 
    ```dart
    // Đầu main(), sau Firebase.initializeApp: bắt đầu fetch, không chờ.
@@ -315,8 +316,10 @@ cáo toàn màn hình hoặc màn Welcome Back thì đổi ngay sau khi tắt):
 
 App chỉ cần chuyển attribution (mục 1) và báo Premium. Đổi bộ (hoặc nhận JSON
 mới) giữa phiên giữ nguyên bộ đếm `step` và mốc thời gian của các ad toàn màn
-hình trước đó, nên khoảng cách vẫn tính tiếp. Đổi bộ khởi tạo lại CoreAds nên
-các ad đã tải bị bỏ, kể cả ad của `native_check`.
+hình trước đó, nên khoảng cách vẫn tính tiếp. Đổi bộ khởi tạo lại CoreAds: ad
+đã tải (kể cả lượt tải đang chạy) của placement còn cùng ID được giữ, ad của
+placement đã tắt hoặc đổi ID bị bỏ (`ADS_LOAD_AND_CACHE.md`, mục "Khởi Tạo Lại
+Giữ Ad Đã Tải").
 
 ## 3. Màn Splash
 

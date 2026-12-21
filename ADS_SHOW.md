@@ -105,13 +105,18 @@ Ung dung goi:
 await CoreAds.showInterstitial(placement);
 // Lan bu Splash: bo qua cooldown cho rieng lan nay.
 await CoreAds.showInterstitial(placement, ignoreCooldown: true);
+// Inter Splash ve muon: lay ad cua splashInter truoc roi hien.
+CoreAds.takeLoadedAd(placement, preferAdOf: splashInter);
+await CoreAds.showInterstitial(placement);
 ```
 
 Luong hien tai:
 
 1. `CoreAds` kiem tra repository da initialize chua.
 2. Repository kiem tra `placement.type == AdType.interstitial`.
-3. `InterstitialManager` kiem tra status `ready`.
+3. Placement chua co ad thi repository lay ad chua hien cua placement inter
+   khac cung chuoi ID (`CoreAds.takeLoadedAd`). `InterstitialManager` kiem tra
+   status `ready`.
 4. Manager kiem tra fullscreen cooldown (bo qua khi `ignoreCooldown`).
 5. Manager acquire fullscreen lock.
 6. Service show ad da cache, bat `FullscreenCoverWatch` (5 giay).
@@ -122,6 +127,16 @@ Luong hien tai:
 10. Neu `preloadAfterShow == true`, manager load lai trong background.
 
 Sau show success, ad interstitial cu khong con reusable.
+
+Ad lay tu placement khac (`takeLoadedAd`, `ADS_LOAD_AND_CACHE.md` muc "Lay Ad
+Chua Dung Cua Placement Cung Chuoi ID" va "Inter Splash Ve Muon") da chuyen
+han sang `placement` truoc khi hien: cooldown, fullscreen lock, mark shown,
+`preloadAfterShow` va callback SDK (shown, impression, paid, dismissed) deu
+tinh cho `placement`. `preferAdOf` (inter Splash ve muon): lay ad do truoc ca
+khi placement da co ad; ad cua placement sang Splash. `AdScenarioController`
+tu goi khi placement `type: inter` lap lai co ad Splash san. App Open, reward,
+reward inter cung lay ad cua placement cung loai, cung chuoi ID khi chua co ad
+(`showAppOpen`, `showRewarded`, `showRewardedInterstitial`).
 
 ### Quang cao bao hien ma khong phu man (5 giay)
 

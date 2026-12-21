@@ -10,7 +10,7 @@ import '../../managers/ad_manager.dart';
 import '../../consent/consent_manager.dart';
 
 /// Manages app open ad cache, expiration, and show flow.
-class AppOpenManager implements AdManager {
+class AppOpenManager implements LendableAdManager<AppOpenManager> {
   /// Creates an app open manager.
   AppOpenManager({
     required this.service,
@@ -20,6 +20,7 @@ class AppOpenManager implements AdManager {
     required this.preloadAfterShow,
     this.expiration = const Duration(minutes: 60),
     DateTime Function()? now,
+    this.takeLoaded,
   }) : _now = now ?? DateTime.now;
 
   final AdsService service;
@@ -29,6 +30,10 @@ class AppOpenManager implements AdManager {
   final bool preloadAfterShow;
   final Duration expiration;
   final DateTime Function() _now;
+
+  /// Lấy ad đã tải mà chưa hiện của placement khác cùng chuỗi ID trước khi
+  /// gửi request; true = đã lấy được, không tải nữa.
+  final bool Function()? takeLoaded;
 
   AdLoadStatus _status = AdLoadStatus.idle;
   DateTime? _loadedAt;
@@ -60,6 +65,69 @@ class AppOpenManager implements AdManager {
     return _now().difference(loadedAt) >= expiration;
   }
 
+  /// Còn gì để chuyển sang manager của lần khởi tạo sau ([adopt]): ad đã tải
+  /// còn hạn, hoặc lượt tải đang chạy.
+  bool get canHandOver => hasFreshAd || _loadFuture != null;
+
+  @override
+  bool get hasFreshAd =>
+      _status == AdLoadStatus.ready && !isExpired && !_isShowing;
+
+  @override
+  bool get canLend => hasFreshAd && _loadFuture == null;
+
+  @override
+  bool get canReceive =>
+      !_isShowing && _loadFuture == null && _status != AdLoadStatus.loading;
+
+  @override
+  DateTime? get loadedAt => hasFreshAd ? _loadedAt : null;
+
+  @override
+  void dropExpiredAd() {
+    if (_status != AdLoadStatus.ready || !isExpired) return;
+    _status = AdLoadStatus.idle;
+    _loadedAt = null;
+    unawaited(service.clear(placement));
+  }
+
+  @override
+  void takeAdOf(AppOpenManager other) {
+    final kept = hasFreshAd ? _loadedAt : null;
+    _status = AdLoadStatus.ready;
+    _loadedAt = other._loadedAt;
+    other._loadedAt = kept;
+    if (kept == null) other._status = AdLoadStatus.idle;
+  }
+
+  /// Nhận ad đã tải, hoặc lượt tải đang chạy, của [previous]: manager cùng
+  /// placement, cùng chuỗi ID của lần khởi tạo trước (CoreAds khởi tạo lại
+  /// với cùng service). Giữ giờ tải gốc của ad.
+  void adopt(AppOpenManager previous) {
+    void copy() {
+      _status = previous._status;
+      _loadedAt = previous._loadedAt;
+    }
+
+    final pending = previous._loadFuture;
+    if (pending == null) return copy();
+    _status = AdLoadStatus.loading;
+    late final Future<AdResult<void>> adopted;
+    Future<AdResult<void>> follow() async {
+      try {
+        return await pending;
+      } finally {
+        if (identical(_loadFuture, adopted)) {
+          _loadFuture = null;
+          copy();
+        }
+      }
+    }
+
+    adopted = follow();
+    _loadFuture = adopted;
+  }
+
   @override
   Future<AdResult<void>> load() async {
     if (_status == AdLoadStatus.ready) {
@@ -88,6 +156,8 @@ class AppOpenManager implements AdManager {
       _status = AdLoadStatus.failed;
       return const AdResult.failure(AdFailure.consentDenied());
     }
+
+    if (takeLoaded?.call() ?? false) return const AdResult.success(null);
 
     _status = AdLoadStatus.loading;
     final result = await service.load(placement);

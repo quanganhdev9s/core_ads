@@ -349,9 +349,14 @@ final class AdScenarioCoordinator {
     final steps = plan.steps.where(
       (step) => onlyType == null || step.placement.type == onlyType,
     );
+    // Có inter Splash về muộn để hiện trước: không tải thêm inter của key.
+    final lateSplashInter = lateSplashInterFor(plan);
     final entries = await Future.wait(
       steps.map((step) async {
         final placement = step.placement;
+        if (lateSplashInter != null && placement.type == AdType.interstitial) {
+          return MapEntry(placement, const AdResult<void>.success(null));
+        }
         try {
           return MapEntry(placement, await CoreAds.load(placement));
         } catch (error) {
@@ -365,6 +370,43 @@ final class AdScenarioCoordinator {
       }),
     );
     return Map.fromEntries(entries);
+  }
+
+  /// Inter Splash về muộn mà [plan] nên hiện trước ad của chính nó, như base
+  /// Android: Splash hết `splash_timeout_ms` rồi ad mới về, Splash chỉ hiện
+  /// một lần nên ad đó nằm tới hết hạn mà không chỗ nào dùng. Chỉ áp cho
+  /// placement `type: inter` lặp lại; placement trong `splash_fallback` (đã có
+  /// lần hiện bù riêng) thì không. Trả placement inter của Splash (placement
+  /// `type: splash`) đang có ad sẵn; null nếu không có.
+  AdPlacement? lateSplashInterFor(AdScenarioPlan plan) {
+    if (plan.configType != AdConfigType.inter ||
+        plan.interstitial == null ||
+        script.settings.splashFallback.contains(plan.key)) {
+      return null;
+    }
+    for (final MapEntry(:key, :value) in script.placements.entries) {
+      if (value.configType != AdConfigType.splash) continue;
+      final step = resolve(key).interstitial;
+      if (step != null && CoreAds.hasInterstitialAd(step.placement)) {
+        return step.placement;
+      }
+    }
+    return null;
+  }
+
+  /// Inter [placement] sắp hiện (khoảng nghỉ cho phép, hoặc
+  /// [ignoreCooldown]): lấy ad đã tải mà chưa hiện của inter khác cùng chuỗi
+  /// ID nếu chưa có ad, hoặc của [preferAdOf] (inter Splash về muộn) trước
+  /// ([CoreAds.takeLoadedAd]). Khoảng nghỉ chưa hết thì không lấy: lần này
+  /// không hiện, ad để nguyên cho chỗ khác.
+  void takeLoadedInterstitial(
+    AdPlacement placement, {
+    AdPlacement? preferAdOf,
+    bool ignoreCooldown = false,
+  }) {
+    if (ignoreCooldown || CoreAds.canAttemptShow(placement)) {
+      CoreAds.takeLoadedAd(placement, preferAdOf: preferAdOf);
+    }
   }
 
   /// Ghi 1 lần app gọi placement [key] và cho biết lần này có tới nhịp
@@ -404,7 +446,8 @@ final class AdScenarioCoordinator {
     void Function(AdPlacement placement)? onShowStarted,
     Future<void> Function(AdPlacement placement)? onBeforeShow,
   }) {
-    final step = resolve(key).interstitial;
+    final plan = resolve(key);
+    final step = plan.interstitial;
     if (step == null) {
       return Future.value(
         const AdResult.failure(
@@ -418,6 +461,7 @@ final class AdScenarioCoordinator {
     if (!takeStep(key)) return Future.value(stepSkipped(key));
     return showInterstitialStep(
       step,
+      preferAdOf: lateSplashInterFor(plan),
       loadIfNeeded: loadIfNeeded,
       loadAd: loadAd,
       onShown: onShown,
@@ -442,6 +486,13 @@ final class AdScenarioCoordinator {
   }
 
   /// Hiện 1 bước inter đã resolve sẵn, không đếm nhịp `step`.
+  ///
+  /// Hiện được (khoảng nghỉ cho phép) mà bước chưa có ad thì lấy ad chưa hiện
+  /// của placement inter khác cùng chuỗi ID ([CoreAds.takeLoadedAd]) trước
+  /// khi tải. [preferAdOf]: inter Splash về muộn ([lateSplashInterFor]) được
+  /// lấy trước, kể cả khi bước đã có ad (ad của bước sang Splash). Sự kiện
+  /// của ad tính cho placement của bước. [onBeforeShow] nhận placement của
+  /// bước.
   Future<AdResult<void>> showInterstitialStep(
     AdScenarioStep step, {
     bool loadIfNeeded = false,
@@ -450,7 +501,13 @@ final class AdScenarioCoordinator {
     void Function(AdPlacement placement)? onShowStarted,
     Future<void> Function(AdPlacement placement)? onBeforeShow,
     bool ignoreCooldown = false,
+    AdPlacement? preferAdOf,
   }) async {
+    takeLoadedInterstitial(
+      step.placement,
+      preferAdOf: preferAdOf,
+      ignoreCooldown: ignoreCooldown,
+    );
     // Bỏ qua khoảng nghỉ thì chỉ cần ad đã tải (canShow còn tính khoảng nghỉ).
     final ready = ignoreCooldown
         ? CoreAds.getStatus(step.placement) == AdLoadStatus.ready

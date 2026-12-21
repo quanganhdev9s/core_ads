@@ -18,6 +18,10 @@ này trong cùng thay đổi:
 - `AdPlacement.preloadAfterShow`
 - `AdUnitId`, `AdUnitIds`
 - retry hoặc `clearOnDispose` của `AdsBanner`, `AdsNative`, `AdsCollapsibleNative`
+- trả native theo impression (`NativeManager.release`, `CoreAds.releaseNative`)
+- `CoreAds.initialize` khởi tạo lại (`AdsRepositoryImpl.handOverTo`)
+- vé lượt tải của `GoogleAdsService` (`_requests`)
+- inter Splash về muộn (`AdScenarioCoordinator.lateSplashInterFor`)
 
 ## Khái Niệm
 
@@ -250,17 +254,20 @@ hết hạn thì tải lại.
   (`native_welcome_back.native`) và mọi bước của `on_resume`; không tải lúc app
   xuống nền. Native sau inter của `on_resume` (`<resume>.native_inter`) là
   placement riêng, dùng `ad_ids.native` của chính `on_resume`, nên không tranh
-  ad với native chân màn. Native chân màn `clearOnDispose: true`: đóng màn thì bỏ
-  ad, lần sau tải mới.
+  ad với native chân màn. Native chân màn theo impression như mọi `AdsNative`
+  (xem "Native Theo Impression"): đóng màn thì ad đã có impression bị bỏ, lần
+  sau tải mới; ad chưa kịp hiện được giữ cho lần quay lại sau.
 - Nút Continue của màn mặc định chỉ dùng ad đã tải xong (không chờ thêm); lượt
   tải chưa xong vẫn chạy tiếp cho lần sau.
 - Native full Onboarding (`type: onboarding`): lần đầu app gọi
   `preloadNative(key)` lúc vào Onboarding. Sau đó `showOnboardingAds` ở 1 trang
   trong `pages` trả kết quả thì package tự tải sẵn cho trang sau trong `pages`
   (nếu còn trang sau và placement bật). Luồng chỉ trả kết quả khi native cũ đã
-  gỡ hẳn: native dọn cache của placement lúc bị huỷ (`clearOnDispose`), tải
-  sớm hơn thì `NativeManager` thấy ad cũ còn `ready` nên bỏ qua lệnh tải, rồi
-  ad cũ bị dọn. Lệnh tải trùng trong lúc đang tải dùng chung lượt tải.
+  gỡ hẳn: lúc bị huỷ native bỏ ad đã có impression (xem "Native Theo
+  Impression"), tải sớm hơn thì `NativeManager` thấy ad cũ còn `ready` nên bỏ
+  qua lệnh tải, rồi ad cũ bị dọn. Ad chưa có impression (user đóng trước khi
+  native kịp hiện) thì giữ cho trang sau, không tải thêm. Lệnh tải trùng trong
+  lúc đang tải dùng chung lượt tải.
 - `native_check` (chỉ khi `ads_profile: 3`, không Premium): sau khi
   `initialize()` (hoặc `applyRemoteJson` sau khởi tạo) thành công, controller
   tải 1 native ở placement riêng `native_check.check`, ID lấy từ bộ `full`
@@ -278,7 +285,9 @@ hết hạn thì tải lại.
   style của placement nhận và gắn sang key mới; impression / click / paid báo
   theo placement nhận; hạn dùng tính từ lúc ad check tải xong. Chuyển lỗi
   (view đã bị huỷ, template không có) thì bỏ ad check và tải như thường. Đổi
-  bộ quảng cáo / khởi tạo lại CoreAds thì ad check bị bỏ như mọi ad.
+  bộ quảng cáo / khởi tạo lại CoreAds thì ad check theo quy tắc chung (xem
+  "Khởi Tạo Lại Giữ Ad Đã Tải"): còn `native_check.check` với cùng ID thì
+  giữ.
 
 ## Waterfall
 
@@ -499,7 +508,11 @@ ad instance không thể mount ở nhiều vị trí trong widget tree.
 - `NativeManager` status `ready` nghĩa là có cached native ad (còn hạn, hoặc
   đã gắn vào widget).
 - Khi load mới thực sự chạy, service dispose cached native cũ trước.
-- `AdsNative` mặc định `clearOnDispose: false` (giữ cache khi widget rời đi).
+- `AdsNative` mặc định `clearOnDispose: false`: theo impression (xem "Native
+  Theo Impression"). `clearOnDispose: true` thì luôn bỏ ad khi widget cuối
+  cùng dùng placement rời đi.
+- Ad đã có impression mà không còn gắn vào widget nào (`isSpent`) được báo
+  `idle` như ad quá hạn; lần tải sau bỏ nó và lấy ad mới.
 - Nếu cùng màn có nhiều native widgets, mỗi widget nên có placement riêng.
 - Ad của `native_check.check` chỉ nằm trong cache tới khi placement của
   `nativeCheckReuseKey` lấy (xem "Tải Sẵn Theo Luồng"); không truyền key thì ad
@@ -512,6 +525,9 @@ ad instance không thể mount ở nhiều vị trí trong widget tree.
   (`InterstitialManager.loadedInLandscape`, `CoreAds.interstitialLoadedInLandscape`):
   SDK hiện inter theo chiều lúc tải, native toàn màn sau inter khoá theo chiều
   này.
+- Inter Splash về muộn được placement inter lặp lại dùng trước (xem "Inter
+  Splash Về Muộn"); inter chưa hiện của placement cùng chuỗi ID được placement
+  chưa có ad lấy (xem "Lấy Ad Chưa Dùng Của Placement Cùng Chuỗi ID").
 - Show success dispose/remove ad trong service callback.
 - Gọi show mà 5 giây không phủ màn (`fullscreen_not_covered`, cả App Open):
   service dispose/remove ad, lần sau tải mới.
@@ -542,6 +558,133 @@ ad instance không thể mount ở nhiều vị trí trong widget tree.
 - Show kiểm tra `_isShowing`, status `ready`, expiration và fullscreen cooldown.
 - Show success dispose/remove ad trong service callback.
 - Sau show, preload theo `placement.preloadAfterShow`.
+
+## Không Bỏ Phí Ad Đã Tải
+
+Theo base Android 1.0.2 (`AdIdPool`, `NativeAds.release`). Package vẫn quản
+lý ad theo placement (trạng thái, hạn dùng, khoảng nghỉ, log theo key), nhưng
+placement chưa có ad lấy được ad chưa dùng của placement khác cùng loại, cùng
+chuỗi ID, nên dùng ad gần như kho theo ID của base.
+
+### Native Theo Impression
+
+`AdsNative` (cả `CoreAdSlot`, `AdsFullScreenNative`, native chân màn Welcome
+Back) mặc định không xoá ad khi bị huỷ mà trả ad (`CoreAds.releaseNative`),
+như `NativeAds.release` của base:
+
+- Repository nghe `onImpression` của service (bọc callback trước khi gọi
+  callback của app) và đánh dấu ad của `NativeManager`.
+- Widget cuối cùng dùng placement rời đi lúc màn chứa nó đã đóng (pop, thay
+  màn): ad đã có impression thì `CoreAds.clear` (lần mở sau tải ad mới); chưa
+  có impression (user rời màn trước khi ad kịp hiện) thì giữ, hạn dùng tính
+  tiếp từ giờ tải gốc (ad thôi được coi là đang gắn vào widget).
+- Ad bị trả về mà chưa có impression thì placement khác cùng chuỗi ID lấy
+  được (xem "Lấy Ad Chưa Dùng Của Placement Cùng Chuỗi ID").
+- Ô bị huỷ khi màn vẫn mở (cuộn khỏi danh sách, đổi tab không giữ state) thì
+  chưa trả: quay lại vẫn thấy ad đó, như RecyclerView của base. Màn đó đóng
+  (`ModalRoute.popped`) mà không còn ô nào dùng placement thì trả.
+- Ô đổi sang placement khác thì trả ad cũ ngay.
+- Impression về sau khi đã trả: ad thành `isSpent`, lần tải sau lấy ad mới.
+- Trả nhiều lần cũng như một lần. `clearOnDispose: true` vẫn luôn xoá.
+- Repository tự cấp (không phải `AdsRepositoryImpl`): không làm gì.
+
+### Khởi Tạo Lại Giữ Ad Đã Tải
+
+`CoreAds.initialize` lần sau (`applyRemoteJson` với JSON mới, đổi bộ FULL /
+BASIC, `native_check`, Premium) dùng tiếp service của lần trước (service do
+CoreAds tự tạo, hoặc app truyền lại đúng service đó) rồi
+`AdsRepositoryImpl.handOverTo` chuyển ad sang repository mới, đồng bộ ngay khi
+repository mới bắt đầu được dùng:
+
+- Placement còn trong cấu hình mới với cùng chuỗi ID (native: cùng template,
+  style) thì giữ ad đã tải kèm giờ tải gốc, và nhận luôn lượt tải đang chạy
+  (ad về thì vào repository mới, không tải lại).
+- Placement đã tắt hoặc đổi ID: bỏ ad (`service.clear`), lượt tải đang chạy
+  hết hiệu lực.
+- Banner luôn bỏ (ô banner tải lại khi `CoreAdSlot` dựng lại).
+- Ad toàn màn đang hiện để nguyên cho lượt hiện đó tự xong.
+- Không có quyền tải ad (consent): bỏ hết.
+- Mốc khoảng nghỉ của ad toàn màn chép sang repository mới.
+- Khởi tạo lại lỗi: repository cũ dùng tiếp, service giữ cấu hình cũ, không
+  huỷ gì.
+
+### Ad Về Muộn
+
+`GoogleAdsService` cấp một "vé" (`_requests`) cho mỗi lượt tải của mọi loại ad
+(trước đây chỉ native). `clear`, `clearType`, `dispose` và lượt tải mới của
+cùng placement làm vé cũ hết hiệu lực:
+
+- Ad về với vé đã hết hiệu lực bị huỷ ngay, không cất vào cache (trước đây ad
+  về sau `clear` / sau khởi tạo lại bị cất cho manager đã bỏ hoặc service đã
+  huỷ, rò ad, lần tải sau lại huỷ nó rồi gửi request mới).
+- Lỗi về muộn của lượt cũ không đụng tới ad của lượt mới.
+- Chuỗi ID của lượt cũ dừng, không thử ID kế tiếp (`load_cancelled`).
+- Lượt bị huỷ vẫn báo `onFailed` với mã `load_cancelled` như mọi lượt tải lỗi
+  (native báo vậy từ trước, nay mọi loại ad); app đếm lỗi tải thì bỏ qua mã
+  này.
+
+Ad về sau khởi tạo lại không bị huỷ vì service dùng tiếp và vé còn hiệu lực
+(xem trên).
+
+### Lấy Ad Chưa Dùng Của Placement Cùng Chuỗi ID
+
+Như kho ad theo ID của base (`AdIdPool`, `FullScreenAdCache`): placement chưa
+có ad lấy ad đã tải mà chưa dùng của placement khác **cùng loại** (native lấy
+native, inter lấy inter, App Open lấy App Open, reward lấy reward, reward
+inter lấy reward inter) và **cùng chuỗi ID** (`ad_ids` giống hệt, cùng thứ
+tự), không gửi request. Khác chuỗi ID thì không lấy, để AdMob (tính theo ID)
+và sự kiện của app (tính theo placement) không lệch nhau.
+
+- Ad tải sớm nhất (hết hạn trước) được lấy trước. Ad giữ giờ tải gốc.
+- Native: chỉ lấy ad **đã bị trả về** (xem "Native Theo Impression": màn đóng
+  mà chưa có impression, hoặc ad về sau khi màn đã đóng) và từ đó placement
+  của nó chưa được gọi tải lại. Native tải sẵn cho màn sắp mở (vd native sau
+  inter, native trang sau) không bị lấy: màn đó đang chờ nó, và placement lấy
+  sẽ gắn ad lên màn ngay nên không trả lại được. Ad được vẽ lại bằng template /
+  style của placement nhận (`transferNative`, chỉ với template của package;
+  factory của app thì không chuyển được, placement nhận tự tải). Trong lúc
+  chuyển, lượt tải của placement cho đợi kết quả.
+- Inter, App Open, reward, reward inter: lấy ad còn hạn, không đang hiện, không
+  có lượt tải đang chạy, lúc placement nhận được tải (trước khi gửi request) và
+  lúc sắp hiện mà chưa có ad (`showInterstitial`, `showAppOpen`,
+  `showRewarded`, luồng của `AdScenarioController` trước khi mở màn chờ). Placement
+  cho đi thành chưa có ad; lần tải / lần hiện sau của nó lấy lại ad rảnh của
+  placement khác hoặc gửi request. Vì vậy mỗi chuỗi ID thường chỉ có một ad
+  rảnh, như base: ai hiện trước dùng trước.
+- Placement nhận được báo `onLoaded` (không có request mới); impression, click,
+  doanh thu (`onPaid`, gửi Adjust) sau đó tính cho placement nhận. `adUnitId`
+  trong sự kiện vẫn là ID thật đã tải.
+- Placement cho đi nhận `AdsLoadNotifier` mới (`idle`).
+- API: `CoreAds.takeLoadedAd(placement)` (app gọi khi muốn biết có ad để hiện
+  ngay trước khi tự mở màn chờ; tải và hiện của package đã tự gọi). Log:
+  `<key>: took unused ad of <key>`, `<key>: took unused native of <key>`.
+- Không lấy khi không có quyền tải ad (consent). Banner không lấy (gắn theo ô,
+  như base).
+
+### Inter Splash Về Muộn
+
+Splash hết `splash_timeout_ms` rồi ad inter của nó mới về: Splash chỉ hiện một
+lần nên ad đó nằm tới hết hạn. Như base Android (`interLookupIds`: tìm ID
+Splash trước rồi tới ID của placement), placement `type: inter` lặp lại
+(`inter_home`, `inter_inapp`…) lấy ad đó trước ad của chính nó, kể cả khác
+chuỗi ID (`AdScenarioCoordinator.lateSplashInterFor`):
+
+- Ad Splash là ad inter đã tải, còn hạn của một placement `type: splash` bất
+  kỳ.
+- Không áp cho placement trong `splash_fallback` (đã có lần hiện bù riêng).
+  Khác base: package không biết placement inter nào chỉ hiện một lần (base
+  loại Language, inter sau Onboarding), nên mọi placement `type: inter` khác
+  đều dùng.
+- Lúc có ad Splash, `preloadScenario` không tải inter của placement.
+- Ngay trước khi hiện (khoảng nghỉ cho phép), ad Splash chuyển sang placement;
+  ad của placement (nếu có) sang Splash, để inter lặp lại sau lấy. Khoảng nghỉ
+  chưa hết thì không chuyển: lần này không hiện, ad Splash để cho lần sau.
+- Khoảng nghỉ, khoá toàn màn, nhịp `step`, mốc đã hiện tính cho placement
+  đang hiện; `onBeforeInterstitialShow` nhận placement đó. Sự kiện của SDK
+  (hiện, impression, doanh thu) cũng mang placement đang hiện; AdMob vẫn tính
+  doanh thu cho ID Splash (`adUnitId` trong sự kiện).
+- API: `CoreAds.takeLoadedAd(placement, preferAdOf: splashInter)`,
+  `CoreAds.hasInterstitialAd`.
 
 ## Clear Cache
 

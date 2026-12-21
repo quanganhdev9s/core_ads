@@ -24,10 +24,16 @@ import 'ad_error_codes.dart';
 import '../ads/native/native_ad_style.dart';
 import 'ads_service.dart';
 import 'native_ad_drawn.dart';
+import 'full_screen_ad_transfer.dart';
 import 'native_ad_transfer.dart';
 
 /// Google Mobile Ads implementation of [AdsService].
-class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
+class GoogleAdsService
+    implements
+        AdsService,
+        NativeAdTransfer,
+        FullScreenAdTransfer,
+        NativeAdDrawn {
   /// Creates a Google Mobile Ads service.
   GoogleAdsService({this.adRequest});
 
@@ -43,7 +49,12 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
   final Map<AdPlacement, RewardedInterstitialAd> _rewardedInterstitialAds = {};
   final Map<AdPlacement, AppOpenAd> _appOpenAds = {};
   final Map<AdPlacement, NativeAd> _nativeAds = {};
-  final Map<AdPlacement, Object> _nativeRequests = {};
+
+  /// Lượt tải đang có hiệu lực của mỗi placement (mọi loại ad). [clear],
+  /// [clearType], [dispose] và lượt tải mới của cùng placement làm lượt cũ hết
+  /// hiệu lực: ad về muộn của lượt cũ bị huỷ ngay, không cất vào cache (không
+  /// rò ad, không đè ad của lượt mới), chuỗi ID của lượt cũ dừng.
+  final Map<AdPlacement, Object> _requests = {};
 
   /// Placement nhận sự kiện của native đã chuyển chỗ ([transferNative]).
   final Expando<AdPlacement> _nativeOwners = Expando('native owner');
@@ -57,15 +68,25 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
     message: 'Native ad load cancelled',
   );
 
+  static const _loadCancelled = AdFailure(
+    code: 'load_cancelled',
+    message: 'Ad load cancelled',
+  );
+
   AdRequest get _request => adRequest ?? const AdRequest();
 
   @override
   Future<AdResult<void>> initialize(AdsConfig config) async {
+    // Khởi tạo lại dùng tiếp service này (CoreAds giữ ad đã tải): lỗi thì giữ
+    // cấu hình cũ, ad đang có vẫn chạy theo ID và callback cũ.
+    final previousConfig = _config;
+    final previousLogger = _logger;
     _config = config;
     _logger = AdsLogger(enabled: config.enableDebugLogs);
 
     final productionConfigFailure = _validateProductionAdUnitIds(config);
     if (productionConfigFailure != null) {
+      _restoreConfig(previousConfig, previousLogger);
       return AdResult.failure(productionConfigFailure);
     }
 
@@ -75,10 +96,17 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
       _logger.log('Google Mobile Ads initialized');
       return const AdResult.success(null);
     } catch (error) {
+      _restoreConfig(previousConfig, previousLogger);
       return AdResult.failure(
         AdFailure.unknown('Failed to initialize ads', error),
       );
     }
+  }
+
+  void _restoreConfig(AdsConfig? config, AdsLogger logger) {
+    if (config == null) return;
+    _config = config;
+    _logger = logger;
   }
 
   Future<void> _updateRequestConfiguration(AdsRequestConfig config) {
@@ -341,9 +369,9 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
     }
     if (!moved || !identical(_nativeAds[from], ad)) return false;
     _nativeAds.remove(from);
-    _nativeRequests.remove(from);
+    _requests.remove(from);
     _nativeAds.remove(to)?.dispose();
-    _nativeRequests.remove(to);
+    _requests.remove(to);
     _nativeAds[to] = ad;
     _nativeOwners[ad] = to;
     _logger.log('${from.key} native moved to ${to.key}');
@@ -352,7 +380,49 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
   }
 
   @override
+  bool swapFullScreenAd({required AdPlacement from, required AdPlacement to}) {
+    if (from == to || from.type != to.type) return false;
+    return switch (from.type) {
+      AdType.interstitial => _swapAd(_interstitialAds, from, to),
+      AdType.rewarded => _swapAd(_rewardedAds, from, to),
+      AdType.rewardedInterstitial => _swapAd(
+        _rewardedInterstitialAds,
+        from,
+        to,
+      ),
+      AdType.appOpen => _swapAd(_appOpenAds, from, to),
+      AdType.banner || AdType.native => false,
+    };
+  }
+
+  bool _swapAd<T extends AdWithoutView>(
+    Map<AdPlacement, T> ads,
+    AdPlacement from,
+    AdPlacement to,
+  ) {
+    final ad = ads.remove(from);
+    if (ad == null) return false;
+    final previous = ads.remove(to);
+    ads[to] = ad..onPaidEvent = _paidFor(to);
+    if (previous != null) ads[from] = previous..onPaidEvent = _paidFor(from);
+    _logger.log(
+      previous == null
+          ? '${from.key} ad moved to ${to.key}'
+          : '${from.key} ad swapped with ${to.key}',
+    );
+    _emitLoaded(to);
+    if (previous != null) _emitLoaded(from);
+    return true;
+  }
+
+  /// Báo doanh thu của ad toàn màn cho [placement] (placement đang giữ ad).
+  OnPaidEventCallback _paidFor(AdPlacement placement) =>
+      (ad, valueMicros, precision, currencyCode) =>
+          _emitPaid(placement, ad, valueMicros, precision, currencyCode);
+
+  @override
   Future<void> clear(AdPlacement placement) async {
+    _requests.remove(placement);
     switch (placement.type) {
       case AdType.banner:
         _bannerAds.remove(placement)?.dispose();
@@ -363,7 +433,6 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
       case AdType.rewardedInterstitial:
         _rewardedInterstitialAds.remove(placement)?.dispose();
       case AdType.native:
-        _nativeRequests.remove(placement);
         _nativeAds.remove(placement)?.dispose();
       case AdType.appOpen:
         _appOpenAds.remove(placement)?.dispose();
@@ -372,6 +441,7 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
 
   @override
   Future<void> clearType(AdType type) async {
+    _requests.removeWhere((placement, _) => placement.type == type);
     switch (type) {
       case AdType.banner:
         _disposeAll(_bannerAds);
@@ -382,7 +452,6 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
       case AdType.rewardedInterstitial:
         _disposeAll(_rewardedInterstitialAds);
       case AdType.native:
-        _nativeRequests.clear();
         _disposeAll(_nativeAds);
       case AdType.appOpen:
         _disposeAll(_appOpenAds);
@@ -409,16 +478,20 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
       );
     }
 
+    final request = _startRequest(placement);
     _bannerAds.remove(placement)?.dispose();
     return _loadWaterfall(
       placement: placement,
       adUnitIds: adUnitIds,
-      load: (adUnitId) => _loadBannerWithAdUnitId(
-        placement,
-        adUnitId: adUnitId,
-        adSize: adSize,
-        bannerConfig: bannerConfig,
-      ),
+      load: (adUnitId) => _isCurrent(placement, request)
+          ? _loadBannerWithAdUnitId(
+              placement,
+              adUnitId: adUnitId,
+              adSize: adSize,
+              bannerConfig: bannerConfig,
+              request: request,
+            )
+          : Future.value(const AdResult.failure(_loadCancelled)),
     );
   }
 
@@ -427,6 +500,7 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
     required String adUnitId,
     required AdSize adSize,
     required BannerAdConfig bannerConfig,
+    required Object request,
   }) async {
     final completer = Completer<AdResult<void>>();
 
@@ -449,6 +523,10 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
       size: adSize,
       listener: BannerAdListener(
         onAdLoaded: (ad) {
+          if (!_isCurrent(placement, request)) {
+            _dropLateAd(placement, ad, completer);
+            return;
+          }
           _bannerAds[placement] = ad as BannerAd;
           _logger.log('${placement.key} banner loaded');
           _emitLoaded(placement);
@@ -456,6 +534,10 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
         },
         onAdFailedToLoad: (ad, error) {
           ad.dispose();
+          if (!_isCurrent(placement, request)) {
+            _completeLoad(completer, const AdResult.failure(_loadCancelled));
+            return;
+          }
           _bannerAds.remove(placement);
           final failure = _mapAdError(error);
           _completeLoad(completer, AdResult.failure(failure));
@@ -471,6 +553,9 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
       await bannerAd.load();
     } catch (error) {
       bannerAd.dispose();
+      if (!_isCurrent(placement, request)) {
+        return const AdResult.failure(_loadCancelled);
+      }
       _bannerAds.remove(placement);
       return AdResult.failure(_mapLoadException('banner', error));
     }
@@ -507,13 +592,12 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
       );
     }
 
-    final request = Object();
-    _nativeRequests[placement] = request;
+    final request = _startRequest(placement);
     _nativeAds.remove(placement)?.dispose();
     return _loadWaterfall(
       placement: placement,
       adUnitIds: adUnitIds,
-      load: (adUnitId) => identical(_nativeRequests[placement], request)
+      load: (adUnitId) => _isCurrent(placement, request)
           ? _loadNativeWithAdUnitId(
               placement,
               adUnitId: adUnitId,
@@ -543,7 +627,7 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
       request: _request,
       listener: NativeAdListener(
         onAdLoaded: (ad) {
-          if (!identical(_nativeRequests[placement], request)) {
+          if (!_isCurrent(placement, request)) {
             ad.dispose();
             _completeLoad(
               completer,
@@ -558,7 +642,7 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
         },
         onAdFailedToLoad: (ad, error) {
           ad.dispose();
-          if (!identical(_nativeRequests[placement], request)) {
+          if (!_isCurrent(placement, request)) {
             _completeLoad(
               completer,
               const AdResult.failure(_nativeLoadCancelled),
@@ -586,7 +670,7 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
       return await completer.future;
     } catch (error) {
       nativeAd.dispose();
-      if (!identical(_nativeRequests[placement], request)) {
+      if (!_isCurrent(placement, request)) {
         return const AdResult.failure(_nativeLoadCancelled);
       }
       _nativeAds.remove(placement);
@@ -600,18 +684,25 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
       return Future.value(_missingAdUnitId(placement));
     }
 
+    final request = _startRequest(placement);
     _interstitialAds.remove(placement)?.dispose();
     return _loadWaterfall(
       placement: placement,
       adUnitIds: adUnitIds,
-      load: (adUnitId) =>
-          _loadInterstitialWithAdUnitId(placement, adUnitId: adUnitId),
+      load: (adUnitId) => _isCurrent(placement, request)
+          ? _loadInterstitialWithAdUnitId(
+              placement,
+              adUnitId: adUnitId,
+              request: request,
+            )
+          : Future.value(const AdResult.failure(_loadCancelled)),
     );
   }
 
   Future<AdResult<void>> _loadInterstitialWithAdUnitId(
     AdPlacement placement, {
     required String adUnitId,
+    required Object request,
   }) {
     final completer = Completer<AdResult<void>>();
 
@@ -621,14 +712,21 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
         request: _request,
         adLoadCallback: InterstitialAdLoadCallback(
           onAdLoaded: (ad) {
-            ad.onPaidEvent = (ad, valueMicros, precision, currencyCode) =>
-                _emitPaid(placement, ad, valueMicros, precision, currencyCode);
+            if (!_isCurrent(placement, request)) {
+              _dropLateAd(placement, ad, completer);
+              return;
+            }
+            ad.onPaidEvent = _paidFor(placement);
             _interstitialAds[placement] = ad;
             _logger.log('${placement.key} interstitial loaded');
             _emitLoaded(placement);
             _completeLoad(completer, const AdResult.success(null));
           },
           onAdFailedToLoad: (error) {
+            if (!_isCurrent(placement, request)) {
+              _completeLoad(completer, const AdResult.failure(_loadCancelled));
+              return;
+            }
             final failure = _mapAdError(error);
             _completeLoad(completer, AdResult.failure(failure));
           },
@@ -649,18 +747,25 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
       return Future.value(_missingAdUnitId(placement));
     }
 
+    final request = _startRequest(placement);
     _rewardedAds.remove(placement)?.dispose();
     return _loadWaterfall(
       placement: placement,
       adUnitIds: adUnitIds,
-      load: (adUnitId) =>
-          _loadRewardedWithAdUnitId(placement, adUnitId: adUnitId),
+      load: (adUnitId) => _isCurrent(placement, request)
+          ? _loadRewardedWithAdUnitId(
+              placement,
+              adUnitId: adUnitId,
+              request: request,
+            )
+          : Future.value(const AdResult.failure(_loadCancelled)),
     );
   }
 
   Future<AdResult<void>> _loadRewardedWithAdUnitId(
     AdPlacement placement, {
     required String adUnitId,
+    required Object request,
   }) {
     final completer = Completer<AdResult<void>>();
 
@@ -670,14 +775,21 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
         request: _request,
         rewardedAdLoadCallback: RewardedAdLoadCallback(
           onAdLoaded: (ad) {
-            ad.onPaidEvent = (ad, valueMicros, precision, currencyCode) =>
-                _emitPaid(placement, ad, valueMicros, precision, currencyCode);
+            if (!_isCurrent(placement, request)) {
+              _dropLateAd(placement, ad, completer);
+              return;
+            }
+            ad.onPaidEvent = _paidFor(placement);
             _rewardedAds[placement] = ad;
             _logger.log('${placement.key} rewarded loaded');
             _emitLoaded(placement);
             _completeLoad(completer, const AdResult.success(null));
           },
           onAdFailedToLoad: (error) {
+            if (!_isCurrent(placement, request)) {
+              _completeLoad(completer, const AdResult.failure(_loadCancelled));
+              return;
+            }
             final failure = _mapAdError(error);
             _completeLoad(completer, AdResult.failure(failure));
           },
@@ -698,18 +810,25 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
       return Future.value(_missingAdUnitId(placement));
     }
 
+    final request = _startRequest(placement);
     _rewardedInterstitialAds.remove(placement)?.dispose();
     return _loadWaterfall(
       placement: placement,
       adUnitIds: adUnitIds,
-      load: (adUnitId) =>
-          _loadRewardedInterstitialWithAdUnitId(placement, adUnitId: adUnitId),
+      load: (adUnitId) => _isCurrent(placement, request)
+          ? _loadRewardedInterstitialWithAdUnitId(
+              placement,
+              adUnitId: adUnitId,
+              request: request,
+            )
+          : Future.value(const AdResult.failure(_loadCancelled)),
     );
   }
 
   Future<AdResult<void>> _loadRewardedInterstitialWithAdUnitId(
     AdPlacement placement, {
     required String adUnitId,
+    required Object request,
   }) {
     final completer = Completer<AdResult<void>>();
 
@@ -719,14 +838,21 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
         request: _request,
         rewardedInterstitialAdLoadCallback: RewardedInterstitialAdLoadCallback(
           onAdLoaded: (ad) {
-            ad.onPaidEvent = (ad, valueMicros, precision, currencyCode) =>
-                _emitPaid(placement, ad, valueMicros, precision, currencyCode);
+            if (!_isCurrent(placement, request)) {
+              _dropLateAd(placement, ad, completer);
+              return;
+            }
+            ad.onPaidEvent = _paidFor(placement);
             _rewardedInterstitialAds[placement] = ad;
             _logger.log('${placement.key} rewarded interstitial loaded');
             _emitLoaded(placement);
             _completeLoad(completer, const AdResult.success(null));
           },
           onAdFailedToLoad: (error) {
+            if (!_isCurrent(placement, request)) {
+              _completeLoad(completer, const AdResult.failure(_loadCancelled));
+              return;
+            }
             final failure = _mapAdError(error);
             _completeLoad(completer, AdResult.failure(failure));
           },
@@ -747,18 +873,25 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
       return Future.value(_missingAdUnitId(placement));
     }
 
+    final request = _startRequest(placement);
     _appOpenAds.remove(placement)?.dispose();
     return _loadWaterfall(
       placement: placement,
       adUnitIds: adUnitIds,
-      load: (adUnitId) =>
-          _loadAppOpenWithAdUnitId(placement, adUnitId: adUnitId),
+      load: (adUnitId) => _isCurrent(placement, request)
+          ? _loadAppOpenWithAdUnitId(
+              placement,
+              adUnitId: adUnitId,
+              request: request,
+            )
+          : Future.value(const AdResult.failure(_loadCancelled)),
     );
   }
 
   Future<AdResult<void>> _loadAppOpenWithAdUnitId(
     AdPlacement placement, {
     required String adUnitId,
+    required Object request,
   }) {
     final completer = Completer<AdResult<void>>();
 
@@ -768,14 +901,21 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
         request: _request,
         adLoadCallback: AppOpenAdLoadCallback(
           onAdLoaded: (ad) {
-            ad.onPaidEvent = (ad, valueMicros, precision, currencyCode) =>
-                _emitPaid(placement, ad, valueMicros, precision, currencyCode);
+            if (!_isCurrent(placement, request)) {
+              _dropLateAd(placement, ad, completer);
+              return;
+            }
+            ad.onPaidEvent = _paidFor(placement);
             _appOpenAds[placement] = ad;
             _logger.log('${placement.key} app open loaded');
             _emitLoaded(placement);
             _completeLoad(completer, const AdResult.success(null));
           },
           onAdFailedToLoad: (error) {
+            if (!_isCurrent(placement, request)) {
+              _completeLoad(completer, const AdResult.failure(_loadCancelled));
+              return;
+            }
             final failure = _mapAdError(error);
             _completeLoad(completer, AdResult.failure(failure));
           },
@@ -975,6 +1115,8 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
         '${placement.key} waterfall index=$index '
         'FAILED adUnitId=$adUnitId code=${failure.code}',
       );
+      // Lượt tải đã hết hiệu lực (clear, dispose, lượt mới): dừng chuỗi ID.
+      if (failure.code == _loadCancelled.code) return result;
     }
 
     return AdResult.failure(
@@ -1029,6 +1171,29 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
     if (!completer.isCompleted) {
       completer.complete(result);
     }
+  }
+
+  /// Mở lượt tải mới cho [placement]; lượt cũ (nếu còn chạy) hết hiệu lực.
+  Object _startRequest(AdPlacement placement) {
+    final request = Object();
+    _requests[placement] = request;
+    return request;
+  }
+
+  /// [request] còn là lượt tải có hiệu lực của [placement].
+  bool _isCurrent(AdPlacement placement, Object request) =>
+      identical(_requests[placement], request);
+
+  /// Ad về sau khi lượt tải của nó hết hiệu lực ([clear], [dispose], lượt tải
+  /// mới): huỷ luôn, không cất vào cache.
+  void _dropLateAd(
+    AdPlacement placement,
+    Ad ad,
+    Completer<AdResult<void>> completer,
+  ) {
+    ad.dispose();
+    _logger.log('${placement.key}: late ad dropped (load cancelled)');
+    _completeLoad(completer, const AdResult.failure(_loadCancelled));
   }
 
   void _emitLoaded(AdPlacement placement) {
@@ -1144,7 +1309,7 @@ class GoogleAdsService implements AdsService, NativeAdTransfer, NativeAdDrawn {
 
   @override
   Future<void> dispose() async {
-    _nativeRequests.clear();
+    _requests.clear();
     for (final ad in _bannerAds.values) {
       ad.dispose();
     }

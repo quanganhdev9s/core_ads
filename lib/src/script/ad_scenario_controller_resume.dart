@@ -48,6 +48,10 @@ extension _ResumeFlow on AdScenarioController {
     }
     final navigator = _resumeNavigatorKey?.currentState;
     if (navigator == null || !navigator.mounted) return null;
+    // Chưa có ad sẵn: lấy ad chưa hiện của placement khác cùng chuỗi ID.
+    for (final step in [plan.interstitial, plan.appOpen].nonNulls) {
+      CoreAds.takeLoadedAd(step.placement);
+    }
     // Mạng chưa ra internet mà chưa có ad tải sẵn: không mở màn chờ / Welcome
     // Back, vì không có gì để chờ. Còn đường mạng (máy chưa xác nhận được
     // internet) thì vẫn tải chạy nền: ad về nằm cache cho lần quay lại sau.
