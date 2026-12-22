@@ -252,9 +252,12 @@ final class AdScenarioController extends ChangeNotifier {
   ///    - luồng kiểu Inter (`inter`, `native_as_inter`, `inter_then_native`),
   ///      kể cả của placement `type: resume`: `inter_gap_ms` và
   ///      `open_inter_gap_ms`;
-  ///    - `aoa`: `open_gap_ms` và `open_inter_gap_ms`;
-  ///    - placement trong `inter_gap_ignore` (bất kể ad type, kể cả `aoa` và
-  ///      resume): không bị chặn và không làm mốc cho placement khác.
+  ///    - `aoa`: `open_gap_ms` và `open_inter_gap_ms`; App Open của
+  ///      placement `type: splash` không bị chặn;
+  ///    - luồng kiểu Inter của placement trong `inter_gap_ignore` (kể cả
+  ///      resume): không bị `inter_gap_ms` chặn nhưng vẫn chờ
+  ///      `open_inter_gap_ms`. Như base Android, ignore không áp cho `aoa`, và
+  ///      mọi lần hiện (kể cả placement trong ignore) đều ghi mốc.
   /// 3. `inter_then_native` + `fallback: skip`: tải cả 2 trước, thiếu 1 thì
   ///    bỏ cả luồng (`fallback_skipped`). `show_available` hiện cái tải được.
   ///
@@ -480,7 +483,8 @@ final class AdScenarioController extends ChangeNotifier {
   /// khi placement tắt hoặc chưa đủ khoảng cách: `aoa` theo `open_gap_ms` và
   /// `open_inter_gap_ms`; `inter`, `native_as_inter`, `inter_then_native` tính
   /// như 1 lần Inter, theo `inter_gap_ms` và `open_inter_gap_ms`. Có tên trong
-  /// `inter_gap_ignore` thì đứng ngoài mọi khoảng cách.
+  /// `inter_gap_ignore` thì kiểu inter không bị `inter_gap_ms` chặn (vẫn chờ
+  /// `open_inter_gap_ms`); `aoa` không có miễn trừ này.
   ///
   /// **App chỉ gọi hàm này khi user đã xong luồng lần đầu** (Language /
   /// Onboarding, cờ `setupCompleted` của app), như base Android: base không
@@ -576,9 +580,9 @@ final class AdScenarioController extends ChangeNotifier {
   /// tiếp (lần bấm sau tự tải). Hiện xong không lỗi (kể cả user đóng sớm,
   /// không nhận thưởng) thì ghi mốc như 1 lần Inter, tính từ lúc đóng (như
   /// base Android): Inter sau đó chờ `inter_gap_ms`, App Open chờ
-  /// `open_inter_gap_ms`; placement reward nằm trong `inter_gap_ignore` thì
-  /// không ghi. Đang có luồng toàn màn khác thì trả `unavailable` với mã
-  /// `fullscreen_flow_active`.
+  /// `open_inter_gap_ms`, kể cả khi placement reward nằm trong
+  /// `inter_gap_ignore`. Đang có luồng toàn màn khác thì trả `unavailable`
+  /// với mã `fullscreen_flow_active`.
   Future<AdRewardResult> showRewardAds(
     BuildContext context,
     String key, {
@@ -815,18 +819,19 @@ final class AdScenarioController extends ChangeNotifier {
         .withFullscreenCooldown(
           FullscreenAdCooldownConfig(
             interstitialInterval: gaps.interGap,
-            // inter_gap_ignore: đứng ngoài mọi khoảng cách, bất kể ad type
-            // (bước inter, native thay inter, App Open, hay reward: reward trong
-            // danh sách này xem xong không ghi mốc Interstitial).
+            // Như base Android: inter_gap_ignore chỉ miễn inter_gap_ms cho
+            // luồng kiểu Inter của chính placement đó (bước inter, native thay
+            // inter, resume kiểu inter), vẫn chờ open_inter_gap_ms. Hiện xong
+            // vẫn ghi mốc. Không áp cho App Open và reward.
             ignoredInterstitialPlacementKeys: {
-              for (final key in gaps.interGapIgnore) ...[
-                '$key.inter',
-                '$key.reward',
-                '$key.reward_inter',
-              ],
+              for (final key in gaps.interGapIgnore) '$key.inter',
             },
+            // App Open của Splash (placement type splash) không xét khoảng
+            // cách (lần mở đầu), như base Android; hiện xong vẫn ghi mốc.
             ignoredAppOpenPlacementKeys: {
-              for (final key in gaps.interGapIgnore) '$key.app_open',
+              for (final MapEntry(:key, :value)
+                  in coordinator.script.placements.entries)
+                if (value.configType == AdConfigType.splash) '$key.app_open',
             },
             appOpenInterval: gaps.openGap,
             interstitialAppOpenInterval: gaps.openInterGap,

@@ -603,8 +603,8 @@ if (context.mounted) navigateNext();
   - Reward không bị `step` hay khoảng cách chặn, nhưng hiện xong không lỗi
     (nhận thưởng hay đóng sớm) thì tính như 1 lần Inter, từ lúc đóng (như base
     Android): Inter sau đó chờ `inter_gap_ms`, App Open khi quay lại app chờ
-    `open_inter_gap_ms`. Placement reward có tên trong `inter_gap_ignore` thì
-    không tính. App không cần làm gì.
+    `open_inter_gap_ms`, kể cả khi placement reward có tên trong
+    `inter_gap_ignore`. App không cần làm gì.
 
 ## 7. Banner và native trong màn hình
 
@@ -880,9 +880,11 @@ App phải:
   Quay lại app sau khi user bấm vào 1 quảng cáo vẫn hiện resume như thường.
 - Khoảng cách: resume `aoa` theo `open_gap_ms` và `open_inter_gap_ms`;
   resume `inter`, `native_as_inter`, `inter_then_native` tính như 1 lần Inter,
-  theo `inter_gap_ms` và `open_inter_gap_ms`. Placement có tên trong
-  `inter_gap_ignore` (kể cả resume, Splash `aoa`) đứng ngoài mọi khoảng cách:
-  không bị chặn và không làm mốc cho ad khác.
+  theo `inter_gap_ms` và `open_inter_gap_ms`. Như base Android,
+  `inter_gap_ignore` chỉ miễn `inter_gap_ms` cho luồng kiểu Inter của chính
+  placement đó (kể cả resume): vẫn chờ `open_inter_gap_ms`, không áp cho `aoa`,
+  và hiện xong vẫn ghi mốc cho ad khác. App Open của Splash (`type: splash`)
+  không bị khoảng cách chặn nhưng hiện xong vẫn ghi mốc.
 
 ## 9. Premium và tắt quảng cáo
 

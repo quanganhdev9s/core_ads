@@ -88,3 +88,10 @@ gộp cả mục 15 của bản kế hoạch nên các mục sau lùi một số
   / `onRefreshFailed`, đọc lỗi ở `CoreAds.bannerRefreshFailure`. Chỉ iOS:
   plugin bản Next-Gen trên Android không báo refresh. Nên tắt refresh trên
   console, dùng `refresh_ms`.
+- **20. `inter_gap_ignore` như base Android:** placement trong danh sách chỉ
+  không bị `inter_gap_ms` chặn (luồng kiểu Inter, kể cả resume), vẫn chờ
+  `open_inter_gap_ms`. Hiện xong vẫn ghi mốc, nên sau inter Splash / Language /
+  Onboarding, App Open và inter kế tiếp chờ đủ khoảng cách (trước đây hiện sát
+  ngay sau). Không còn áp cho `aoa` và reward. App Open của Splash
+  (`type: splash`) không bị khoảng cách chặn nhưng vẫn ghi mốc.
+  `FullscreenAdCooldownConfig.ignored…PlacementKeys` đổi nghĩa theo.

@@ -537,6 +537,7 @@ void main() {
     String source(Map<String, Object?> fullSettings) => adConfigJson(
       fullSettings: fullSettings,
       full: {
+        'ads_splash': {'type': 'splash', 'ad_type': 'aoa'},
         'on_resume': {'type': 'resume', 'ad_type': 'inter_then_native'},
       },
     );
@@ -562,24 +563,16 @@ void main() {
     expect((await ads.initialize()).isSuccess, isTrue);
     final first = configs.single.fullscreenCooldown;
     expect(first.interstitialInterval, const Duration(milliseconds: 10000));
-    // Reward cùng tên cũng không ghi mốc Interstitial.
+    // Như base Android: ignore chỉ miễn inter_gap_ms cho luồng kiểu Inter,
+    // không áp cho reward và App Open.
     expect(first.ignoredInterstitialPlacementKeys, {
       'ads_splash.inter',
-      'ads_splash.reward',
-      'ads_splash.reward_inter',
       'inter_language.inter',
-      'inter_language.reward',
-      'inter_language.reward_inter',
       'inter_intro.inter',
-      'inter_intro.reward',
-      'inter_intro.reward_inter',
     });
-    // Đứng ngoài mọi khoảng cách, kể cả khi placement chạy App Open (aoa).
-    expect(first.ignoredAppOpenPlacementKeys, {
-      'ads_splash.app_open',
-      'inter_language.app_open',
-      'inter_intro.app_open',
-    });
+    // App Open không bị chặn chỉ có App Open của Splash (type splash), dù
+    // ads_splash có trong ignore hay không.
+    expect(first.ignoredAppOpenPlacementKeys, {'ads_splash.app_open'});
     expect(first.appOpenInterval, const Duration(milliseconds: 30000));
     expect(
       first.interstitialAppOpenInterval,
@@ -597,12 +590,8 @@ void main() {
     );
     final updated = configs.last.fullscreenCooldown;
     expect(updated.interstitialInterval, const Duration(milliseconds: 20));
-    expect(updated.ignoredInterstitialPlacementKeys, {
-      'inter_home.inter',
-      'inter_home.reward',
-      'inter_home.reward_inter',
-    });
-    expect(updated.ignoredAppOpenPlacementKeys, {'inter_home.app_open'});
+    expect(updated.ignoredInterstitialPlacementKeys, {'inter_home.inter'});
+    expect(updated.ignoredAppOpenPlacementKeys, {'ads_splash.app_open'});
     // Key không có dùng mặc định của tài liệu, không dùng cooldown của app.
     expect(updated.appOpenInterval, const Duration(milliseconds: 10000));
     expect(updated.interstitialAppOpenInterval, Duration.zero);
@@ -613,6 +602,9 @@ void main() {
     final source = adConfigJson(
       adsProfile: 2,
       fullSettings: {'inter_gap_ms': 1},
+      basic: {
+        'ads_splash': {'type': 'splash', 'ad_type': 'aoa'},
+      },
       basicSettings: {
         'inter_gap_ms': 90000,
         'open_gap_ms': 90000,
@@ -641,11 +633,8 @@ void main() {
       cooldown.interstitialAppOpenInterval,
       const Duration(milliseconds: 30000),
     );
-    expect(cooldown.ignoredInterstitialPlacementKeys, {
-      'ads_splash.inter',
-      'ads_splash.reward',
-      'ads_splash.reward_inter',
-    });
+    expect(cooldown.ignoredInterstitialPlacementKeys, {'ads_splash.inter'});
+    expect(cooldown.ignoredAppOpenPlacementKeys, {'ads_splash.app_open'});
     ads.dispose();
   });
 

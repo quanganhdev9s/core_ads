@@ -444,8 +444,16 @@ Cooldown hien ap dung cho:
 Rewarded va rewarded interstitial khong bi cooldown chan (user tu bam xem),
 nhung van dung fullscreen lock. Hien xong khong loi thi `markShown` ghi moc
 interstitial (nhu base Android): interstitial sau do cho
-`interstitialInterval`, app open cho `interstitialAppOpenInterval`. Key nam
-trong `ignoredInterstitialPlacementKeys` thi khong ghi.
+`interstitialInterval`, app open cho `interstitialAppOpenInterval`.
+
+Moi lan show thanh cong deu ghi moc, ke ca key nam trong danh sach ignore (nhu
+base Android):
+
+- `ignoredInterstitialPlacementKeys`: interstitial khong bi
+  `interstitialInterval` chan, nhung van cho `interstitialAppOpenInterval`.
+  `AdScenarioController` dien `<key>.inter` cua `inter_gap_ignore`.
+- `ignoredAppOpenPlacementKeys`: app open khong bi khoang cach nao chan.
+  `AdScenarioController` dien App Open cua placement `type: splash`.
 
 Config:
 

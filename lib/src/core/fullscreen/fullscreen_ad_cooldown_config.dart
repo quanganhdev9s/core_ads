@@ -12,14 +12,14 @@ class FullscreenAdCooldownConfig {
   /// Minimum duration between two interstitial ads.
   final Duration interstitialInterval;
 
-  /// Concrete interstitial placement keys outside every fullscreen gap: they
-  /// are never blocked by a gap and their shows do not start one. Also holds
-  /// rewarded / rewarded interstitial keys whose shows must not start the
-  /// interstitial gap.
+  /// Concrete interstitial placement keys that skip [interstitialInterval]
+  /// (`inter_gap_ignore`). They still wait [interstitialAppOpenInterval]
+  /// after an app open ad, and their shows still start every gap, like the
+  /// Android base.
   final Set<String> ignoredInterstitialPlacementKeys;
 
-  /// Concrete app open placement keys outside every fullscreen gap, like
-  /// [ignoredInterstitialPlacementKeys].
+  /// Concrete app open placement keys that no gap blocks (the Splash app open
+  /// ad, like the Android base). Their shows still start every gap.
   final Set<String> ignoredAppOpenPlacementKeys;
 
   /// Minimum duration between two app open ads.

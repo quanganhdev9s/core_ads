@@ -221,43 +221,55 @@ void main() {
     },
   );
 
-  test('inter_gap_ignore placements neither wait for nor start any gap', () {
+  test(
+    'inter_gap_ignore skips only the inter gap and still starts every gap',
+    () {
+      var now = _now;
+      const counted = AdPlacement(
+        key: 'inter_home.inter',
+        type: AdType.interstitial,
+      );
+      const ignored = AdPlacement(
+        key: 'inter_language.inter',
+        type: AdType.interstitial,
+      );
+      final controller = FullscreenAdController(
+        cooldown: const FullscreenAdCooldownConfig(
+          interstitialInterval: Duration(seconds: 10),
+          appOpenInterval: Duration.zero,
+          interstitialAppOpenInterval: Duration(seconds: 5),
+          ignoredInterstitialPlacementKeys: {'inter_language.inter'},
+        ),
+        now: () => now,
+      );
+
+      // Như base Android: không bị inter_gap_ms chặn, nhưng vẫn chờ
+      // open_inter_gap_ms sau App Open.
+      controller
+        ..markShown(counted)
+        ..markShown(_appOpen);
+      expect(controller.canShow(counted).isFailure, isTrue);
+      expect(controller.canShow(ignored).isFailure, isTrue);
+      now = now.add(const Duration(seconds: 5));
+      expect(controller.canShow(ignored).isSuccess, isTrue);
+      expect(controller.canShow(counted).isFailure, isTrue);
+
+      // Hiện xong vẫn ghi mốc: inter và App Open sau đó phải chờ.
+      now = now.add(const Duration(seconds: 5));
+      expect(controller.canShow(counted).isSuccess, isTrue);
+      controller.markShown(ignored);
+      expect(controller.canShow(counted).isFailure, isTrue);
+      expect(controller.canShow(_appOpen).isFailure, isTrue);
+      now = now.add(const Duration(seconds: 5));
+      expect(controller.canShow(_appOpen).isSuccess, isTrue);
+      expect(controller.canShow(counted).isFailure, isTrue);
+      now = now.add(const Duration(seconds: 5));
+      expect(controller.canShow(counted).isSuccess, isTrue);
+    },
+  );
+
+  test('the Splash App Open skips every gap but still starts them', () {
     var now = _now;
-    const counted = AdPlacement(
-      key: 'inter_home.inter',
-      type: AdType.interstitial,
-    );
-    const ignored = AdPlacement(
-      key: 'inter_language.inter',
-      type: AdType.interstitial,
-    );
-    final controller = FullscreenAdController(
-      cooldown: const FullscreenAdCooldownConfig(
-        interstitialInterval: Duration(seconds: 10),
-        interstitialAppOpenInterval: Duration(seconds: 5),
-        ignoredInterstitialPlacementKeys: {'inter_language.inter'},
-      ),
-      now: () => now,
-    );
-
-    // Không bị chặn bởi inter vừa hiện hay App Open vừa hiện.
-    controller
-      ..markShown(counted)
-      ..markShown(_appOpen);
-    expect(controller.canShow(counted).isFailure, isTrue);
-    expect(controller.canShow(ignored).isSuccess, isTrue);
-
-    // Hiện xong cũng không làm mốc cho inter hay App Open sau đó.
-    now = now.add(const Duration(seconds: 10));
-    expect(controller.canShow(counted).isSuccess, isTrue);
-    controller.markShown(ignored);
-    expect(controller.canShow(counted).isSuccess, isTrue);
-    expect(controller.canShow(_appOpen).isSuccess, isTrue);
-  });
-
-  test('an ignored App Open placement stays outside every gap too', () {
-    var now = _now;
-    // BASIC: ads_splash là aoa và có trong inter_gap_ignore.
     const splash = AdPlacement(
       key: 'ads_splash.app_open',
       type: AdType.appOpen,
@@ -265,6 +277,7 @@ void main() {
     const resume = AdPlacement(key: 'on_resume.app_open', type: AdType.appOpen);
     final controller = FullscreenAdController(
       cooldown: const FullscreenAdCooldownConfig(
+        interstitialInterval: Duration(seconds: 10),
         appOpenInterval: Duration(seconds: 10),
         interstitialAppOpenInterval: Duration(seconds: 5),
         ignoredAppOpenPlacementKeys: {'ads_splash.app_open'},
@@ -279,11 +292,18 @@ void main() {
     expect(controller.canShow(resume).isFailure, isTrue);
     expect(controller.canShow(splash).isSuccess, isTrue);
 
-    // Hiện xong không làm mốc: resume và inter chỉ chờ theo mốc cũ.
+    // Hiện xong vẫn ghi mốc App Open: resume chờ open_gap_ms, inter chờ
+    // open_inter_gap_ms.
     now = now.add(const Duration(seconds: 10));
-    controller.markShown(splash);
     expect(controller.canShow(resume).isSuccess, isTrue);
+    controller.markShown(splash);
+    expect(controller.canShow(resume).isFailure, isTrue);
+    expect(controller.canShow(_interstitial).isFailure, isTrue);
+    now = now.add(const Duration(seconds: 5));
     expect(controller.canShow(_interstitial).isSuccess, isTrue);
+    expect(controller.canShow(resume).isFailure, isTrue);
+    now = now.add(const Duration(seconds: 5));
+    expect(controller.canShow(resume).isSuccess, isTrue);
   });
 
   test(
@@ -549,7 +569,7 @@ void main() {
     expect(controller.canShow(_appOpen).isSuccess, isTrue);
   });
 
-  test('a reward listed in inter_gap_ignore does not start the gap', () {
+  test('a reward starts the gap even when its key is ignored', () {
     final controller = FullscreenAdController(
       cooldown: const FullscreenAdCooldownConfig(
         interstitialInterval: Duration(seconds: 10),
@@ -559,9 +579,10 @@ void main() {
       now: () => _now,
     );
 
+    // Như base Android: reward hiện xong luôn ghi mốc Interstitial.
     controller.markShown(_rewarded);
-    expect(controller.canShow(_interstitial).isSuccess, isTrue);
-    expect(controller.canShow(_appOpen).isSuccess, isTrue);
+    expect(controller.canShow(_interstitial).isFailure, isTrue);
+    expect(controller.canShow(_appOpen).isFailure, isTrue);
   });
 }
 

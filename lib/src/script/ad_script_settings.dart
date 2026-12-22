@@ -258,7 +258,8 @@ final class AdProfileSettings {
   /// `open_gap_ms`: tối thiểu giữa 2 lần App Open.
   final Duration openGap;
 
-  /// `inter_gap_ignore`: placement đứng ngoài mọi khoảng cách: không bị chặn
-  /// và hiện xong không làm mốc cho ad nào.
+  /// `inter_gap_ignore`: placement có luồng kiểu Inter không bị `inter_gap_ms`
+  /// chặn; vẫn chờ `open_inter_gap_ms` và hiện xong vẫn ghi mốc (như base
+  /// Android). Không áp cho `aoa` và reward.
   final Set<String> interGapIgnore;
 }

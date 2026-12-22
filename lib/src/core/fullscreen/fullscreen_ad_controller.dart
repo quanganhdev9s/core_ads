@@ -77,24 +77,19 @@ class FullscreenAdController {
 
   /// Records a successful fullscreen ad show.
   ///
-  /// Reward và rewarded interstitial ghi cùng mốc với Interstitial (như base
-  /// Android): xem xong sang màn sau không bị inter chèn ngay, App Open cũng
-  /// tính `open_inter_gap_ms` từ đó. Bản thân reward không bị khoảng cách chặn
-  /// ([canShow]).
+  /// Mọi lần hiện đều ghi mốc, kể cả placement trong danh sách ignore (như
+  /// base Android: ignore chỉ miễn chặn cho chính placement đó). Reward và
+  /// rewarded interstitial ghi cùng mốc với Interstitial: xem xong sang màn
+  /// sau không bị inter chèn ngay, App Open cũng tính `open_inter_gap_ms` từ
+  /// đó. Bản thân reward không bị khoảng cách chặn ([canShow]).
   void markShown(AdPlacement placement) {
     switch (placement.type) {
       case AdType.interstitial:
       case AdType.rewarded:
       case AdType.rewardedInterstitial:
-        if (!cooldown.ignoredInterstitialPlacementKeys.contains(
-          placement.key,
-        )) {
-          _lastInterstitialShownAt = _now();
-        }
+        _lastInterstitialShownAt = _now();
       case AdType.appOpen:
-        if (!cooldown.ignoredAppOpenPlacementKeys.contains(placement.key)) {
-          _lastAppOpenShownAt = _now();
-        }
+        _lastAppOpenShownAt = _now();
       case AdType.banner:
       case AdType.native:
         break;
@@ -109,17 +104,18 @@ class FullscreenAdController {
   }
 
   AdResult<void> _canShowInterstitial(AdPlacement placement) {
-    if (cooldown.ignoredInterstitialPlacementKeys.contains(placement.key)) {
-      return const AdResult.success(null);
-    }
-    final interstitialResult = _checkCooldown(
-      lastShownAt: _lastInterstitialShownAt,
-      interval: cooldown.interstitialInterval,
-      code: 'interstitial_cooldown_active',
-      message: 'Interstitial cooldown is still active.',
-    );
-    if (interstitialResult.isFailure) {
-      return interstitialResult;
+    // `inter_gap_ignore` chỉ miễn khoảng cách inter ↔ inter, không miễn
+    // `open_inter_gap_ms` (như base Android).
+    if (!cooldown.ignoredInterstitialPlacementKeys.contains(placement.key)) {
+      final interstitialResult = _checkCooldown(
+        lastShownAt: _lastInterstitialShownAt,
+        interval: cooldown.interstitialInterval,
+        code: 'interstitial_cooldown_active',
+        message: 'Interstitial cooldown is still active.',
+      );
+      if (interstitialResult.isFailure) {
+        return interstitialResult;
+      }
     }
 
     return _checkCooldown(
