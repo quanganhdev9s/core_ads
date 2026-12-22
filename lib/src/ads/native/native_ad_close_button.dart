@@ -4,12 +4,31 @@ import 'package:flutter/material.dart';
 
 import '../../core/l10n/ad_strings.dart';
 
+/// Cỡ nút đóng / Next / đếm ngược của native toàn màn trên Android, như base
+/// Android 1.1.1: vùng bấm [button], vòng tròn nhìn thấy [circle] viền trắng;
+/// quanh nút là vành đệm [ring] nuốt chạm (bấm trượt không thành bấm quảng
+/// cáo). Cả cụm cao [strip], bằng dải trên cùng mà mẫu Full Android chừa trống
+/// (`NativeAdDesign.fullCloseStrip`), nên nút không nằm trên quảng cáo.
+abstract final class FullScreenCloseMetrics {
+  static const double strip = 72;
+  static const double button = 56;
+  static const double circle = 40;
+  static const double ring = 8;
+
+  /// Bề ngang nút chữ (Next), như `minWidth` nút Next của Full5 base.
+  static const double textButtonWidth = 72;
+}
+
 /// Nút đóng native ad. [dimension] là vùng chạm, biểu tượng tròn rộng
 /// [circleDimension] px (mặc định 28).
 ///
 /// [textButton]: nút chữ (native toàn màn giữa các trang Onboarding, theo
 /// `settings.onboarding_full_close_button`), chữ là [label]; null = chữ "Next"
-/// có sẵn của package theo ngôn ngữ app. Chữ dài thu nhỏ cho vừa nút 56 px.
+/// có sẵn của package theo ngôn ngữ app. Chữ dài thu nhỏ cho vừa nút
+/// [textButtonWidth] px.
+///
+/// [emphasized]: kiểu nút của native toàn màn Android (base 1.1.1): nền tối
+/// đậm viền trắng 2 px, biểu tượng 20 px, thấy được trên cả ad nền tối.
 class NativeAdCloseButton extends StatelessWidget {
   const NativeAdCloseButton({
     required this.onPressed,
@@ -18,6 +37,8 @@ class NativeAdCloseButton extends StatelessWidget {
     this.label,
     this.dimension = 48,
     this.circleDimension = 28,
+    this.textButtonWidth = 56,
+    this.emphasized = false,
     super.key,
   });
 
@@ -29,6 +50,12 @@ class NativeAdCloseButton extends StatelessWidget {
 
   /// Đường kính nền tròn của biểu tượng X (không dùng cho nút chữ).
   final double circleDimension;
+
+  /// Bề ngang nút chữ, cũng là bề ngang vùng chạm của nó.
+  final double textButtonWidth;
+
+  /// Nền tối đậm viền trắng của native toàn màn Android.
+  final bool emphasized;
 
   @override
   Widget build(BuildContext context) {
@@ -45,7 +72,7 @@ class NativeAdCloseButton extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onTap: onPressed,
       child: SizedBox(
-        width: textButton ? 56 : dimension,
+        width: textButton ? textButtonWidth : dimension,
         height: dimension,
         child: Center(
           child:
@@ -57,7 +84,7 @@ class NativeAdCloseButton extends StatelessWidget {
                         borderRadius: BorderRadius.circular(100),
                       ),
                       child: SizedBox(
-                        width: 56,
+                        width: textButtonWidth,
                         height: 40,
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -79,21 +106,51 @@ class NativeAdCloseButton extends StatelessWidget {
                       ),
                     )
                   : DecoratedBox(
-                      decoration: const BoxDecoration(
-                        color: Color(0x66000000),
-                        shape: BoxShape.circle,
-                      ),
+                      decoration: emphasized
+                          ? _emphasizedCircle
+                          : const BoxDecoration(
+                              color: Color(0x66000000),
+                              shape: BoxShape.circle,
+                            ),
                       child: SizedBox.square(
                         dimension: circleDimension,
-                        child: const Icon(
+                        child: Icon(
                           Icons.close,
-                          size: 16,
+                          size: emphasized ? 20 : 16,
                           color: Colors.white,
                         ),
                       ),
                     )),
         ),
       ),
+    ),
+  );
+}
+
+/// Nền nút đóng / đếm ngược của native toàn màn Android (`bg_ad_full_action`
+/// của base): tối đậm, viền trắng.
+const _emphasizedCircle = BoxDecoration(
+  color: Color(0xE6303438),
+  shape: BoxShape.circle,
+  border: Border.fromBorderSide(BorderSide(color: Colors.white, width: 2)),
+);
+
+/// Vành đệm [FullScreenCloseMetrics.ring] quanh nút đóng / đếm ngược của
+/// native toàn màn Android: nuốt mọi chạm trong vành (kể cả lúc chưa có nút),
+/// để bấm trượt khỏi nút không thành bấm quảng cáo bên dưới.
+class FullScreenCloseRing extends StatelessWidget {
+  const FullScreenCloseRing({required this.child, super.key});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    excludeFromSemantics: true,
+    onTap: () {},
+    child: Padding(
+      padding: const EdgeInsets.all(FullScreenCloseMetrics.ring),
+      child: child,
     ),
   );
 }
@@ -113,6 +170,9 @@ class NativeAdCountdown extends StatefulWidget {
     this.startedAt,
     this.textButton = false,
     this.dimension = 48,
+    this.circleDimension = 28,
+    this.textButtonWidth = 56,
+    this.emphasized = false,
     super.key,
   });
 
@@ -121,6 +181,15 @@ class NativeAdCountdown extends StatefulWidget {
   final DateTime? startedAt;
   final bool textButton;
   final double dimension;
+
+  /// Đường kính nền tròn, bằng nút đóng sẽ hiện ở chỗ này.
+  final double circleDimension;
+
+  /// Bề ngang nút chữ sẽ hiện ở chỗ này (số đếm nằm giữa bề ngang đó).
+  final double textButtonWidth;
+
+  /// Kiểu nền của native toàn màn Android (xem [NativeAdCloseButton]).
+  final bool emphasized;
 
   @override
   State<NativeAdCountdown> createState() => _NativeAdCountdownState();
@@ -172,20 +241,23 @@ class _NativeAdCountdownState extends State<NativeAdCountdown>
   Widget build(BuildContext context) => Semantics(
     label: 'Ad closes in ${widget.seconds} seconds',
     child: SizedBox(
-      width: widget.textButton ? 56 : widget.dimension,
+      width: widget.textButton ? widget.textButtonWidth : widget.dimension,
       height: widget.dimension,
       child: Center(
         child: RepaintBoundary(
           child: CustomPaint(
-            painter: _CountdownRingPainter(_progress),
+            painter: _CountdownRingPainter(
+              _progress,
+              emphasized: widget.emphasized,
+            ),
             child: SizedBox.square(
-              dimension: 28,
+              dimension: widget.circleDimension,
               child: Center(
                 child: Text(
                   '${widget.seconds}',
-                  style: const TextStyle(
+                  style: TextStyle(
                     color: Colors.white,
-                    fontSize: 13,
+                    fontSize: widget.emphasized ? 16 : 13,
                     fontWeight: FontWeight.w700,
                     height: 1,
                   ),
@@ -203,9 +275,13 @@ class _NativeAdCountdownState extends State<NativeAdCountdown>
 /// đỉnh, dài theo [progress] (0 → 1). Vòng lùi vào trong nền tròn [_inset] để
 /// cung trắng không lẫn vào ad nền sáng.
 class _CountdownRingPainter extends CustomPainter {
-  _CountdownRingPainter(this.progress) : super(repaint: progress);
+  _CountdownRingPainter(this.progress, {this.emphasized = false})
+    : super(repaint: progress);
 
   final Animation<double> progress;
+
+  /// Nền tối đậm viền trắng như nút đóng [NativeAdCloseButton.emphasized].
+  final bool emphasized;
 
   static const double _stroke = 2.5;
   static const double _inset = 2;
@@ -214,8 +290,29 @@ class _CountdownRingPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final center = size.center(Offset.zero);
     final radius = size.shortestSide / 2;
-    canvas.drawCircle(center, radius, Paint()..color = const Color(0x66000000));
-    final ringRadius = radius - _inset - _stroke / 2;
+    if (emphasized) {
+      canvas.drawCircle(
+        center,
+        radius,
+        Paint()..color = const Color(0xE6303438),
+      );
+      canvas.drawCircle(
+        center,
+        radius - 1,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..color = Colors.white,
+      );
+    } else {
+      canvas.drawCircle(
+        center,
+        radius,
+        Paint()..color = const Color(0x66000000),
+      );
+    }
+    // Có viền trắng thì vòng tiến trình lùi vào trong viền.
+    final ringRadius = radius - _inset - _stroke / 2 - (emphasized ? 2 : 0);
     final ring = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = _stroke;
@@ -239,5 +336,5 @@ class _CountdownRingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_CountdownRingPainter oldDelegate) =>
-      oldDelegate.progress != progress;
+      oldDelegate.progress != progress || oldDelegate.emphasized != emphasized;
 }

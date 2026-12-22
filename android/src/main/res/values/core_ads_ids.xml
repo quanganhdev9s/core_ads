@@ -5,6 +5,8 @@
     <item name="core_ads_spacing" type="id" />
     <item name="core_ads_scale_fit" type="id" />
     <item name="core_ads_scale_origin" type="id" />
+    <!-- Dải nút đóng của mẫu Full: TemplateScaler không co giãn dải này. -->
+    <item name="core_ads_close_strip" type="id" />
     <item name="core_ads_scale_checked" type="id" />
     <item name="core_ads_scale_listener" type="id" />
     <!-- Thẻ chừa góc AdChoices (AdChoicesCorner.reserve). -->

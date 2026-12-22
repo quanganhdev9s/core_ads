@@ -21,6 +21,10 @@ gộp cả mục 15 của bản kế hoạch nên các mục sau lùi một số
 - `showFullscreenAds` / `startResumeAds` không truyền `loading` nay có màn chờ
   `AdLoadingView`; muốn như cũ (không có màn chờ) thì truyền `loading: null`
   (mục 18).
+- `AdsCollapsibleNative.collapseClickCounts` và `AdScenarioStep.collapseClickCounts`
+  đổi thành `openAd` / `collapseOpenAd` kiểu `CollapseOpenAdPolicy`
+  (`open_ad_on_clicks` cũ là `CollapseOpenAdPolicy(openOnClicks: {...})`). File
+  cấu hình `version: 2` của web đã đọc được (mục 24).
 
 ## Đã cập nhật
 
@@ -108,3 +112,19 @@ gộp cả mục 15 của bản kế hoạch nên các mục sau lùi một số
   sao / mô tả 2 dòng, nút CTA thấp (40) bên phải cùng hàng, thay cho hàng CTA
   riêng bên dưới. Phần cố định quanh media còn 104 (trước 144), media cao hơn.
   iOS không đổi.
+- **24. Nút thu gọn mở quảng cáo theo `version` của file (base 1.1.0):**
+  `version` chọn bộ key của `native_as_banner_collap`. `1` (hoặc file không
+  ghi `version`): `open_ad_on_clicks`, như trước. `2`: `open_ad_click_from` /
+  `open_ad_percent` / `open_ad_percent_step` như base. Trước lần bấm
+  `click_from` nút chỉ thu gọn; từ đó mỗi lần bấm mở quảng cáo với tỉ lệ
+  `percent` %, mỗi lần trượt cộng `percent_step` điểm (tối đa 100). Mở được
+  quảng cáo bằng bất kỳ cách nào (nút, thẻ, CTA) thì đếm lại. Bộ đếm theo vị
+  trí, giữ trong phiên app. Key của định dạng kia còn trong file thì báo
+  `REMOTE_CONFIG_ERROR` và bỏ qua. Trước đây file `version` khác 1 bị loại cả
+  file (mất hết quảng cáo); nay `version` không còn chặn việc đọc file.
+- **25. Native toàn màn Android: nút đóng to, có vành đệm, không đè quảng cáo
+  (base 1.1.1):** mẫu Full1–Full5 chừa dải trên cùng 72dp không co giãn, nhãn
+  Ad của Full2–4 nằm trong dải, media bắt đầu dưới dải. Nút X / Next / đếm
+  ngược: vùng bấm 56 (nút chữ 72 × 40), vòng tròn 40 nền tối viền trắng, quanh
+  nút vành đệm 8 nuốt chạm. Áp cho native sau inter, `native_as_inter` và trang
+  native Onboarding. iOS không đổi.

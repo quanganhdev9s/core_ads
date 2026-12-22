@@ -1,6 +1,7 @@
 import 'dart:convert';
 
-/// Dựng JSON cấu hình quảng cáo đúng cấu trúc tài liệu (version 1) cho test.
+/// Dựng JSON cấu hình quảng cáo đúng cấu trúc tài liệu cho test; mặc định
+/// định dạng [version] 2.
 ///
 /// Placement thiếu `enable` được bật; thiếu `ad_ids` được điền ID giả
 /// `<placement>.<loại>` theo `ad_type`.
@@ -12,9 +13,10 @@ String adConfigJson({
   Map<String, Object?> basicSettings = const {},
   Map<String, Object?> templates = const {},
   int adsProfile = 1,
+  int version = 2,
 }) => jsonEncode({
   'config_version': 'test',
-  'version': 1,
+  'version': version,
   'ads_profile': adsProfile,
   'settings': settings,
   'profiles': {

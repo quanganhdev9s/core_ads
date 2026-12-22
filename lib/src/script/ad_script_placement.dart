@@ -19,7 +19,7 @@ final class AdScriptPlacement {
     this.pages = const {},
     this.refreshRate,
     this.collapsiblePosition = AdCollapsiblePosition.bottom,
-    this.collapseClickCounts = const {},
+    this.collapseOpenAd = CollapseOpenAdPolicy.off,
     this.fallback = AdFallbackMode.showAvailable,
     this.customUi = false,
     this.selectedBranches = const [],
@@ -81,8 +81,10 @@ final class AdScriptPlacement {
   /// phần thu gọn nằm ở mép trên hay mép dưới của khung lúc mở rộng.
   final AdCollapsiblePosition collapsiblePosition;
 
-  /// `open_ad_on_clicks` (ad type native_as_banner_collap).
-  final Set<int> collapseClickCounts;
+  /// Nút thu gọn mở quảng cáo (ad type native_as_banner_collap): `version` 1
+  /// đọc `open_ad_on_clicks`, 2 đọc `open_ad_click_from` / `open_ad_percent` /
+  /// `open_ad_percent_step` (đếm theo [key]).
+  final CollapseOpenAdPolicy collapseOpenAd;
 
   /// `fallback` (ad type inter_then_native).
   final AdFallbackMode fallback;
@@ -102,6 +104,7 @@ final class AdScriptPlacement {
     _TemplateCatalog templates, {
     required String path,
     required bool useTestIds,
+    int formatVersion = adScriptFormatVersion,
   }) {
     if (raw is! Map) {
       logAdScriptError(path, 'Expected a placement object');
@@ -208,9 +211,9 @@ final class AdScriptPlacement {
                 AdCollapsiblePosition.bottom,
               )
             : AdCollapsiblePosition.bottom,
-        collapseClickCounts: format == AdConfigFormat.nativeAsBannerCollap
-            ? read.positiveIntSet('open_ad_on_clicks')
-            : const {},
+        collapseOpenAd: format == AdConfigFormat.nativeAsBannerCollap
+            ? read.collapseOpenAd(key, formatVersion: formatVersion)
+            : CollapseOpenAdPolicy.off,
         fallback: format == AdConfigFormat.interThenNative
             ? read.choice(
                 'fallback',

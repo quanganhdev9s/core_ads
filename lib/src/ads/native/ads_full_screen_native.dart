@@ -20,9 +20,13 @@ import 'native_ad_close_button.dart';
 /// đầu đếm ngược ở góc trên phải (5000 → 5, 4, 3, 2, 1, như base Android; số
 /// ở giữa, viền là vòng tiến trình chạy theo thời gian chờ), hết giờ mới hiện
 /// nút đóng; `waitTime` bằng 0 thì hiện nút ngay. Mỗi lần ad mới xuất hiện, `refreshRate` bắt đầu đếm để tải
-/// lại trong lúc màn hình còn mở. Native phủ vùng Safe Area, nút đóng nằm đè
-/// lên ad và nền màn hình cùng màu với template Full đang dùng. App quyết định
-/// điều hướng qua [onClose].
+/// lại trong lúc màn hình còn mở. Native phủ vùng Safe Area, nền màn hình cùng
+/// màu với template Full đang dùng. App quyết định điều hướng qua [onClose].
+///
+/// Android (như base 1.1.1): nút đóng / Next / đếm ngược vùng bấm 56, vòng tròn
+/// 40 viền trắng, trong vành đệm 8 nuốt chạm; cả cụm nằm trong dải 72 trên
+/// cùng mà mẫu Full Android chừa trống, không đè lên quảng cáo (xem
+/// [FullScreenCloseMetrics]). iOS: nút 48 / tròn 28 đè lên góc ad.
 class AdsFullScreenNative extends StatefulWidget {
   const AdsFullScreenNative({
     required this.step,
@@ -143,33 +147,55 @@ class _AdsFullScreenNativeState extends State<AdsFullScreenNative>
                 onVisible: _onNativeVisible,
                 onFailed: _onNativeFailed,
               ),
-              if (_showClose)
+              if (_closeControl(textClose) case final control?)
                 Positioned(
                   top: 0,
-                  right: textClose ? 12 : 0,
-                  child: NativeAdCloseButton(
-                    onPressed: widget.onClose,
-                    textButton: textClose,
-                    label: widget.nextLabel,
-                    child: widget.closeButton,
-                  ),
-                )
-              else if (_secondsLeft case final seconds?)
-                Positioned(
-                  top: 0,
-                  right: textClose ? 12 : 0,
-                  child: NativeAdCountdown(
-                    seconds: seconds,
-                    total: widget.step.waitTime,
-                    startedAt: _firstVisibleAt,
-                    textButton: textClose,
-                  ),
+                  right: _largeClose || !textClose ? 0 : 12,
+                  child: _largeClose
+                      ? FullScreenCloseRing(child: control)
+                      : control,
                 ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  /// Nút đóng cỡ lớn trong dải trên cùng của mẫu Full Android (base 1.1.1).
+  bool get _largeClose => defaultTargetPlatform == TargetPlatform.android;
+
+  /// Nút đóng, hoặc số đếm ngược trước khi có nút; null khi chưa có gì.
+  Widget? _closeControl(bool textClose) {
+    final large = _largeClose;
+    final dimension = large ? FullScreenCloseMetrics.button : 48.0;
+    final circle = large ? FullScreenCloseMetrics.circle : 28.0;
+    final textWidth = large ? FullScreenCloseMetrics.textButtonWidth : 56.0;
+    if (_showClose) {
+      return NativeAdCloseButton(
+        onPressed: widget.onClose,
+        textButton: textClose,
+        label: widget.nextLabel,
+        dimension: dimension,
+        circleDimension: circle,
+        textButtonWidth: textWidth,
+        emphasized: large,
+        child: widget.closeButton,
+      );
+    }
+    if (_secondsLeft case final seconds?) {
+      return NativeAdCountdown(
+        seconds: seconds,
+        total: widget.step.waitTime,
+        startedAt: _firstVisibleAt,
+        textButton: textClose,
+        dimension: dimension,
+        circleDimension: circle,
+        textButtonWidth: textWidth,
+        emphasized: large,
+      );
+    }
+    return null;
   }
 
   void _onNativeVisible() {

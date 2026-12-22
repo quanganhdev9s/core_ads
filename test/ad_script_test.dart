@@ -185,7 +185,11 @@ void main() {
       expect(bannerHome.native!.refreshRate, isNull);
       final bannerInApp = ads.resolve('banner_inapp').native!;
       expect(bannerInApp.refreshRate, const Duration(seconds: 30));
-      expect(bannerInApp.collapseClickCounts, {2});
+      // File version 1: nút thu gọn mở quảng cáo theo open_ad_on_clicks.
+      expect(
+        bannerInApp.collapseOpenAd,
+        const CollapseOpenAdPolicy(openOnClicks: {2}),
+      );
       expect(ads.resolve('banner_all').inlineMode, AdInlineMode.banner);
 
       expect(ads.resolve('inter_main').interstitial!.stepCount, 2);
@@ -250,18 +254,37 @@ void main() {
   });
 
   group('file structure', () {
-    test('rejects the old v2 layout and unsupported versions', () {
+    test('rejects the old ad_settings layout and broken JSON', () {
       expect(
         () => AdScript.parse(
           '{"ad_settings":{},"ad_placements":{"full":{}},"ad_ids":{}}',
         ),
         throwsFormatException,
       );
-      expect(
-        () => AdScript.parse('{"version":2,"profiles":{"full":{}}}'),
-        throwsFormatException,
-      );
       expect(() => AdScript.parse('{invalid'), throwsFormatException);
+    });
+
+    test('version does not block reading the file', () {
+      for (final version in ['1', '2', '3']) {
+        final errors = captureConfigErrors(() {
+          final script = AdScript.parse(
+            '{"version":$version,"profiles":{"full":{}}}',
+          );
+          expect(script.formatVersion, int.parse(version));
+        });
+        expect(errors, isEmpty, reason: 'version $version');
+      }
+      // File không ghi version có trước định dạng 2.
+      expect(AdScript.parse('{"profiles":{"full":{}}}').formatVersion, 1);
+      final errors = captureConfigErrors(() {
+        expect(
+          AdScript.parse(
+            '{"version":"x","profiles":{"full":{}}}',
+          ).formatVersion,
+          1,
+        );
+      });
+      expect(errors.single, contains('version: must be an integer'));
     });
 
     test('rejects a missing selected profile', () {
@@ -411,6 +434,107 @@ void main() {
           );
         }
       }
+    });
+
+    test('version 2: open_ad_click_from / percent / percent_step', () {
+      final source = adConfigJson(
+        full: {
+          'banner_home': {
+            'type': 'banner',
+            'ad_type': 'native_as_banner_collap',
+            'open_ad_click_from': 2,
+            'open_ad_percent': 50,
+            'open_ad_percent_step': 5,
+          },
+          'banner_clamped': {
+            'type': 'banner',
+            'ad_type': 'native_as_banner_collap',
+            'open_ad_click_from': -1,
+            'open_ad_percent': 150,
+            'open_ad_percent_step': -5,
+          },
+          'banner_old': {
+            'type': 'banner',
+            'ad_type': 'native_as_banner_collap',
+            'open_ad_on_clicks': [2],
+          },
+          'banner_plain': {
+            'type': 'banner',
+            'ad_type': 'native_as_banner',
+            'open_ad_click_from': 2,
+            'open_ad_percent': 50,
+          },
+        },
+      );
+      late AdScenarioCoordinator ads;
+      final errors = captureConfigErrors(() {
+        ads = coordinatorFor(AdScript.parse(source));
+      });
+
+      final home = ads.resolve('banner_home').native!.collapseOpenAd;
+      expect(
+        home,
+        const CollapseOpenAdPolicy(
+          clickFrom: 2,
+          percent: 50,
+          percentStep: 5,
+          counterKey: 'banner_home',
+        ),
+      );
+      expect(home.isEnabled, isTrue);
+
+      final clamped = ads.resolve('banner_clamped').native!.collapseOpenAd;
+      expect(
+        [clamped.clickFrom, clamped.percent, clamped.percentStep],
+        [0, 100, 0],
+      );
+      expect(clamped.isEnabled, isFalse);
+
+      expect(
+        ads.resolve('banner_old').native!.collapseOpenAd.isEnabled,
+        isFalse,
+      );
+      expect(
+        ads.resolve('banner_plain').native!.collapseOpenAd,
+        CollapseOpenAdPolicy.off,
+      );
+      expect(
+        errors.where((error) => error.contains('open_ad_on_clicks')),
+        hasLength(1),
+      );
+    });
+
+    test('version 1: open_ad_on_clicks, version 2 keys ignored', () {
+      final source = adConfigJson(
+        version: 1,
+        full: {
+          'banner_home': {
+            'type': 'banner',
+            'ad_type': 'native_as_banner_collap',
+            'open_ad_on_clicks': [2, 4],
+          },
+          'banner_new_keys': {
+            'type': 'banner',
+            'ad_type': 'native_as_banner_collap',
+            'open_ad_click_from': 2,
+            'open_ad_percent': 50,
+          },
+        },
+      );
+      late AdScenarioCoordinator ads;
+      final errors = captureConfigErrors(() {
+        ads = coordinatorFor(AdScript.parse(source));
+      });
+
+      final home = ads.resolve('banner_home').native!.collapseOpenAd;
+      expect(home, const CollapseOpenAdPolicy(openOnClicks: {2, 4}));
+      expect(home.usesClickList, isTrue);
+      expect(
+        ads.resolve('banner_new_keys').native!.collapseOpenAd,
+        CollapseOpenAdPolicy.off,
+      );
+      expect(errors, hasLength(2));
+      expect(errors, everyElement(contains('needs version 2')));
     });
 
     test('a broken placement is disabled without affecting the others', () {

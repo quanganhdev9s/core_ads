@@ -32,6 +32,7 @@ export 'src/app_ads.dart';
 export 'src/ads/app_open/ads_app_lifecycle_observer.dart';
 export 'src/ads/banner/ads_banner.dart';
 export 'src/ads/native/ads_collapsible_native.dart';
+export 'src/ads/native/collapse_open_ad.dart' show CollapseOpenAdPolicy;
 export 'src/ads/native/ads_full_screen_native.dart';
 export 'src/ads/native/ads_native.dart';
 export 'src/ads/native/native_ad_close_button.dart';

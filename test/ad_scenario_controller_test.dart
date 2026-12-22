@@ -272,7 +272,8 @@ void main() {
           'template': 'Small1',
           'refresh_ms': 30000,
           // Chỉ áp cho native_as_banner_collap nên bị bỏ qua ở đây.
-          'open_ad_on_clicks': [24, 26],
+          'open_ad_click_from': 2,
+          'open_ad_percent': 50,
         },
       },
     );
@@ -395,7 +396,9 @@ void main() {
           'type': 'banner',
           'ad_type': 'native_as_banner_collap',
           'template': 'Collap2',
-          'open_ad_on_clicks': [24, 26],
+          'open_ad_click_from': 3,
+          'open_ad_percent': 40,
+          'open_ad_percent_step': 10,
         },
       },
     );
@@ -429,7 +432,13 @@ void main() {
     );
     expect(collapse.nativeHeight, lessThanOrEqualTo(screenHeight * 0.75));
     expect(collapse.collapsedNativeHeight, isNull);
-    expect(collapse.collapseClickCounts, {24, 26});
+    expect(
+      collapse.openAd,
+      isA<CollapseOpenAdPolicy>()
+          .having((policy) => policy.clickFrom, 'clickFrom', 3)
+          .having((policy) => policy.percent, 'percent', 40)
+          .having((policy) => policy.percentStep, 'percentStep', 10),
+    );
     expect(collapse.collapsedNativePlacement, isNull);
     expect(
       NativeAdTemplate.forFactory(

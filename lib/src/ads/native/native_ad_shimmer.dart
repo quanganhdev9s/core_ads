@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:shimmer/shimmer.dart';
 
+import 'native_ad_close_button.dart';
 import 'native_ad_style.dart';
 import 'native_ad_template.dart';
 import 'template_scale.dart';
@@ -218,21 +220,32 @@ class NativeAdShimmer extends StatelessWidget {
         ],
       );
 
-  Widget _full(Color color) => Column(
-    children: [
-      Expanded(child: _block(color, radius: 0)),
-      Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          children: [
-            _info(color),
-            const SizedBox(height: 12),
-            _block(color, height: 48, radius: 24),
-          ],
+  Widget _full(Color color) => LayoutBuilder(
+    builder: (context, constraints) => Column(
+      children: [
+        // Mẫu Full Android chừa dải trên cùng cho nút đóng (base 1.1.1). Ô
+        // thấp hơn dải + phần thông tin (máy ngang) thì bỏ dải như bỏ media.
+        if (defaultTargetPlatform == TargetPlatform.android &&
+            constraints.maxHeight >=
+                FullScreenCloseMetrics.strip + _fullInfoHeight)
+          const SizedBox(height: FullScreenCloseMetrics.strip),
+        Expanded(child: _block(color, radius: 0)),
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              _info(color),
+              const SizedBox(height: 12),
+              _block(color, height: 48, radius: 24),
+            ],
+          ),
         ),
-      ),
-    ],
+      ],
+    ),
   );
+
+  /// Phần thông tin + CTA dưới media của mẫu Full: 16 + 48 + 12 + 48 + 16.
+  static const double _fullInfoHeight = 140;
 
   Widget _collapsible(Color color) => Column(
     children: [

@@ -13,10 +13,12 @@ import '../ad_host_showing.dart';
 import '../exclusive_ad_mount.dart'
     show AdMountAcquiredNotification, AdPlacementUsers, ExclusiveAdMount;
 import '../../core/config/ad_placement.dart';
+import '../../core/events/ad_click_signal.dart';
 import '../../core/enums/ad_type.dart';
 import '../../core/results/ad_failure.dart';
 import '../../core/network/ads_network.dart';
 import 'ads_native.dart';
+import 'collapse_open_ad.dart';
 import 'native_ad_collapse_button.dart';
 import 'native_ad_close_button.dart';
 import 'native_ad_collapse_service.dart';
@@ -46,16 +48,19 @@ import 'native_ad_type.dart';
 /// view được đưa về trạng thái của chỗ đó trước khi gắn lại. Widget cuối cùng
 /// dùng view bị huỷ mà ad còn trong cache thì view về layout mở rộng.
 ///
-/// `open_ad_on_clicks` từ kịch bản ads được truyền vào [collapseClickCounts].
-/// `_collapseTapCount` bắt đầu bằng 0. Mỗi lần người dùng bấm rồi nhả trên nút
-/// collapse khi native đang mở rộng, bộ đếm tăng 1, kể cả lần bấm bị bỏ qua.
-/// Lượt bấm thứ n được xét bằng `_collapseTapCount + 1` trước khi xử lý:
-/// nếu n thuộc [collapseClickCounts], nút bỏ qua pointer, ad native bên dưới
-/// nhận lượt bấm và widget vẫn mở rộng; nếu không, widget thu gọn và gọi
-/// [onCollapsed]. Ví dụ `open_ad_on_clicks = [2]`: lần 1 thu gọn; sau khi mở rộng lại
-/// chính widget đó, lần 2 bị bỏ qua; lần 3 thu gọn. Chỉ bấm nút collapse mới
-/// được tính. Bộ đếm giữ suốt vòng đời widget, đặt lại khi đổi native placement
-/// hoặc tạo widget mới.
+/// Nút collapse mở quảng cáo theo [openAd] (xem [CollapseOpenAdPolicy]): kịch
+/// bản ads truyền `open_ad_on_clicks` (file version 1) hoặc
+/// `open_ad_click_from` / `open_ad_percent` / `open_ad_percent_step` (version
+/// 2). Lượt bấm nút collapse được chọn mở quảng cáo thì nút bỏ qua pointer: ad
+/// native bên dưới nhận lượt bấm và widget vẫn mở rộng; lượt khác thì widget
+/// thu gọn và gọi [onCollapsed].
+///
+/// - Version 1: đếm mọi lượt bấm nút collapse khi native đang mở rộng (cả lượt
+///   đi xuống native), trong vòng đời widget; đặt lại khi đổi native placement
+///   hoặc tạo widget mới. Ví dụ `open_ad_on_clicks = [2]`: lần 1 thu gọn; sau
+///   khi mở rộng lại, lần 2 đi xuống native; lần 3 thu gọn.
+/// - Version 2: bộ đếm theo vị trí, giữ trong phiên app; native của widget
+///   được bấm (thẻ, CTA) cũng làm bộ đếm về 0.
 class AdsCollapsibleNative extends StatefulWidget {
   /// Creates a collapsible native ad.
   const AdsCollapsibleNative({
@@ -87,7 +92,7 @@ class AdsCollapsibleNative extends StatefulWidget {
     this.onBannerLoaded,
     this.onBannerFailed,
     this.onCollapsed,
-    this.collapseClickCounts = const <int>{},
+    this.openAd = CollapseOpenAdPolicy.off,
   });
 
   /// Native placement shown while expanded.
@@ -183,9 +188,8 @@ class AdsCollapsibleNative extends StatefulWidget {
   /// Called when the user collapses the native ad.
   final VoidCallback? onCollapsed;
 
-  /// Các lượt bấm nút collapse (đếm từ 1) được chuyển tới native bên dưới.
-  /// Cả lượt bấm bị bỏ qua lẫn lượt thu gọn đều làm tăng bộ đếm của widget.
-  final Set<int> collapseClickCounts;
+  /// Nút collapse mở trang quảng cáo thay vì thu gọn (`open_ad_*`).
+  final CollapseOpenAdPolicy openAd;
 
   @override
   State<AdsCollapsibleNative> createState() => _AdsCollapsibleNativeState();
@@ -202,7 +206,10 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative>
 
   /// Chỗ gắn ad trong cây con đã nhận view gần nhất (xem [_holdsView]).
   Object? _viewMount;
-  int _collapseTapCount = 0;
+  StreamSubscription<String>? _adClicks;
+
+  /// Bộ đếm `open_ad_on_clicks` (version 1) của widget này.
+  CollapseOpenAdCounter _clickListCounter = CollapseOpenAdCounter();
   final GlobalKey _closeButtonKey = GlobalKey();
   final Set<int> _ignoredPointers = <int>{};
 
@@ -220,8 +227,14 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative>
   /// Hạn refresh lúc thu gọn tới khi màn không hiện: refresh khi màn hiện lại.
   bool _collapsedRefreshDue = false;
 
+  CollapseOpenAdCounter get _openAdCounter => widget.openAd.usesClickList
+      ? _clickListCounter
+      : CollapseOpenAdCounter.of(
+          widget.openAd.counterKey ?? widget.nativePlacement.key,
+        );
+
   bool get _ignoreNextCollapseTap =>
-      widget.collapseClickCounts.contains(_collapseTapCount + 1);
+      _openAdCounter.nextTapOpensAd(widget.openAd);
 
   bool get _reuseExpandedPlacement =>
       widget.bannerPlacement == null && widget.collapsedNativePlacement == null;
@@ -320,6 +333,18 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative>
     if (_reuseExpandedPlacement) _addSharedViewUser(widget.nativePlacement.key);
     _syncCollapseLayout();
     WidgetsBinding.instance.addObserver(this);
+    _adClicks = AdClickSignal.stream.listen(_onAdClicked);
+  }
+
+  /// Native của widget được bấm (thẻ, CTA, hay lượt bấm nút collapse đi
+  /// xuống native): trang quảng cáo mở nên version 2 đếm lại từ đầu.
+  void _onAdClicked(String placementKey) {
+    if (!mounted ||
+        !widget.openAd.isEnabled ||
+        placementKey != widget.nativePlacement.key) {
+      return;
+    }
+    setState(() => _openAdCounter.onAdClicked(widget.openAd));
   }
 
   @override
@@ -340,6 +365,7 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative>
 
   @override
   void dispose() {
+    unawaited(_adClicks?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     _collapsedRefreshTimer?.cancel();
     if (_reuseExpandedPlacement) {
@@ -390,7 +416,7 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative>
       }
     }
     if (oldWidget.nativePlacement != widget.nativePlacement) {
-      _collapseTapCount = 0;
+      _clickListCounter = CollapseOpenAdCounter();
       _ignoredPointers.clear();
       _showCollapseButton = false;
       _nativeReady = false;
@@ -593,7 +619,7 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative>
       return;
     }
 
-    _collapseTapCount++;
+    _openAdCounter.onCollapseTap(widget.openAd, openedAd: false);
 
     setState(() {
       _expanded = false;
@@ -813,7 +839,7 @@ class _AdsCollapsibleNativeState extends State<AdsCollapsibleNative>
         !_isInsideCloseButton(event.position)) {
       return;
     }
-    setState(() => _collapseTapCount++);
+    setState(() => _openAdCounter.onCollapseTap(widget.openAd, openedAd: true));
   }
 
   bool _isInsideCloseButton(Offset globalPosition) {

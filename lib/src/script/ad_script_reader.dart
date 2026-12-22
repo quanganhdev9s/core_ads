@@ -109,6 +109,45 @@ final class _Reader {
     return const {};
   }
 
+  /// Nút thu gọn mở quảng cáo của native thu gọn được, theo `version` của
+  /// file: 1 = `open_ad_on_clicks`, 2 trở lên = `open_ad_click_from` /
+  /// `open_ad_percent` / `open_ad_percent_step` (đếm theo vị trí
+  /// [counterKey]). Key của định dạng kia còn trong file thì báo và bỏ qua.
+  CollapseOpenAdPolicy collapseOpenAd(
+    String counterKey, {
+    required int formatVersion,
+  }) {
+    const listKey = 'open_ad_on_clicks';
+    const percentKeys = [
+      'open_ad_click_from',
+      'open_ad_percent',
+      'open_ad_percent_step',
+    ];
+    if (formatVersion < 2) {
+      for (final key in percentKeys.where(values.containsKey)) {
+        _warn(
+          key,
+          'needs version 2, file is version $formatVersion',
+          'ignored',
+        );
+      }
+      return CollapseOpenAdPolicy(openOnClicks: positiveIntSet(listKey));
+    }
+    if (values.containsKey(listKey)) {
+      _warn(
+        listKey,
+        'version $formatVersion uses ${percentKeys.join(' / ')}',
+        'ignored',
+      );
+    }
+    return CollapseOpenAdPolicy(
+      clickFrom: integer(percentKeys[0], min: 0, max: 1000000, fallback: 0),
+      percent: integer(percentKeys[1], min: 0, max: 100, fallback: 0),
+      percentStep: integer(percentKeys[2], min: 0, max: 100, fallback: 0),
+      counterKey: counterKey,
+    );
+  }
+
   void _warn(String key, String reason, String action) =>
       logAdScriptError('$path.$key', reason, action: action);
 }

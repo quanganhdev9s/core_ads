@@ -297,7 +297,7 @@ final result = await ads.showFullscreenAds(
 ```json
 {
   "config_version": "111",
-  "version": 1,
+  "version": 2,
   "ads_profile": 2,
   "settings": {"splash_timeout_ms": 10000, "splash_fallback": ["inter_language"]},
   "profiles": {
@@ -310,7 +310,9 @@ final result = await ads.showFullscreenAds(
           "enable": true,
           "ad_ids": {"native": ["ca-app-pub-…/1", "ca-app-pub-…/2"]},
           "template": "collap1_custom",
-          "open_ad_on_clicks": [2]
+          "open_ad_click_from": 2,
+          "open_ad_percent": 50,
+          "open_ad_percent_step": 5
         }
       }
     },
@@ -320,6 +322,12 @@ final result = await ads.showFullscreenAds(
 }
 ```
 
+- `version` is the file format. It decides which keys the collapse button of
+  `native_as_banner_collap` reads: `1` = `open_ad_on_clicks` (a list of tap
+  numbers), `2` = `open_ad_click_from` / `open_ad_percent` /
+  `open_ad_percent_step` (a chance). A file without `version` is read as `1`;
+  a newer number is read as `2`. The key set of the other format is logged and
+  ignored. `version` never rejects a file.
 - `ads_profile` picks who uses FULL: `0` off, `1` everyone, `2` marketing
   users only, `3` everyone except test devices. Premium users never see ads.
   A missing or invalid value (not 0–3) counts as `1` and is logged, like the
@@ -358,7 +366,7 @@ final result = await ads.showFullscreenAds(
 | `splash` | `aoa`, `inter`, `native_as_inter`, `inter_then_native` | `wait_ms`, `fallback` |
 | `onboarding` | `native` (Full template) | `pages`, `wait_ms` |
 | `inter` | `inter`, `native_as_inter`, `inter_then_native` | `step`, `wait_ms`, `fallback` |
-| `banner` | `banner`, `banner_collapsible`, `native_as_banner`, `native_as_banner_collap` | `refresh_ms`, `collapsible_position`, `open_ad_on_clicks` |
+| `banner` | `banner`, `banner_collapsible`, `native_as_banner`, `native_as_banner_collap` | `refresh_ms`, `collapsible_position`, `open_ad_on_clicks` (version 1) or `open_ad_click_from` / `open_ad_percent` / `open_ad_percent_step` (version 2) |
 | `resume` | `aoa`, `inter`, `native_as_inter`, `inter_then_native` | `custom_ui`, `wait_ms`, `fallback` |
 | `native` | `native` | `wait_ms` (Full template) |
 | `reward` / `reward_inter` | same as type | — |
@@ -399,7 +407,7 @@ native view and the system bars.
 ### Validation
 
 Only file-level problems reject an update with `FormatException`: malformed
-JSON, a `version` other than 1, missing `profiles` or the selected profile.
+JSON, missing `profiles` or the selected profile.
 The previous script stays active. An `ads_profile` outside 0–3 is logged and
 read as `1`.
 
@@ -1359,16 +1367,30 @@ CoreAdSlot(
 );
 ```
 
-`open_ad_on_clicks` accepts a list of positive, one-based tap numbers.
-For example, `[2, 4]` lets the second and fourth collapse-button taps pass
-through to the native ad. Other taps collapse it. The counter lives for the
-widget state's lifetime and resets when the widget is disposed or the native
-placement changes. A tap reaching the ad can create
+The collapse button can pass a tap through to the native ad instead of
+collapsing it. The file `version` picks how:
+
+- Version 1, `open_ad_on_clicks`: a list of positive, one-based tap numbers.
+  For example, `[2, 4]` lets the second and fourth collapse-button taps pass
+  through. Other taps collapse it. The counter lives for the widget state's
+  lifetime and resets when the widget is disposed or the native placement
+  changes.
+- Version 2, like the Android base: before tap `open_ad_click_from` the button
+  only collapses. From that tap on, each tap opens the ad with a chance of
+  `open_ad_percent` %, and every miss adds `open_ad_percent_step` points (up to
+  100). Opening the ad in any way (the button, the card, the CTA) starts the
+  count over. The counter is per placement key and lasts for the app session,
+  so every screen showing `banner_home` shares it. Missing
+  `open_ad_click_from` or `open_ad_percent` turns it off.
+
+Widgets used directly take the same rule as
+`AdsCollapsibleNative(openAd: CollapseOpenAdPolicy(...))`. A tap reaching the
+ad can create
 [accidental-click risk](https://support.google.com/admob/answer/3342054?hl=en);
 review the UI and account policy before release.
 
 A normal native placement such as `native_result` with `template: "Small1"`
-does not acquire a collapse button merely because `open_ad_on_clicks` is set.
+does not acquire a collapse button merely because an `open_ad_*` key is set.
 
 If the app wants to expand the native ad again after navigation, listen for the
 route pop in the parent widget and set `isNativeExpanded = true`.

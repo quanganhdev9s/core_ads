@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../ads/native/collapse_open_ad.dart';
 import '../ads/native/native_ad_style.dart';
 import 'ad_config_enums.dart';
 import 'ad_script_diagnostics.dart';
@@ -9,8 +10,14 @@ part 'ad_script_reader.dart';
 part 'ad_script_settings.dart';
 part 'ad_script_templates.dart';
 
-/// Phiên bản cấu trúc JSON (`version`) mà parser này đọc được.
-const int adScriptFormatVersion = 1;
+/// Định dạng file (`version`) mới nhất mà parser này hiểu. `version` chọn bộ
+/// key của nút thu gọn mở quảng cáo (xem [CollapseOpenAdPolicy]): 1 =
+/// `open_ad_on_clicks`, 2 = `open_ad_click_from` / `open_ad_percent` /
+/// `open_ad_percent_step`. Định dạng mới hơn vẫn được đọc như 2.
+const int adScriptFormatVersion = 2;
+
+/// `version` khi file không ghi: file có trước định dạng 2.
+const int _legacyFormatVersion = 1;
 
 /// Bản chụp cấu hình quảng cáo sau khi đọc JSON từ Remote Config.
 ///
@@ -58,7 +65,7 @@ final class AdScript {
   /// `config_version`: tên version cấu hình trên web, chỉ để đối chiếu.
   final String? configVersion;
 
-  /// `version`: phiên bản cấu trúc file.
+  /// `version`: định dạng file; không có / không phải số nguyên thì là 1.
   final int formatVersion;
 
   /// `ads_profile`: nhóm user nào dùng bộ FULL.
@@ -127,8 +134,8 @@ final class AdScript {
   /// Đọc JSON; placement hoặc setting sai sẽ được log và tắt / về mặc định
   /// riêng.
   ///
-  /// Chỉ lỗi ở cấp toàn file (JSON hỏng, sai `version`, thiếu `profiles` hoặc
-  /// bộ được chọn) mới báo [FormatException] để bên gọi giữ cấu hình hợp lệ
+  /// Chỉ lỗi ở cấp toàn file (JSON hỏng, thiếu `profiles` hoặc bộ được
+  /// chọn) mới báo [FormatException] để bên gọi giữ cấu hình hợp lệ
   /// trước đó. `ads_profile` sai được log và tính là `1`, như base Android.
   ///
   /// [useTestIds] bỏ qua ID trong JSON, dùng ID do `resolveAdUnitIds` của app
@@ -139,18 +146,7 @@ final class AdScript {
     bool useTestIds = false,
   }) {
     final body = _body(source);
-    final version = body['version'];
-    final formatVersion = version == null
-        ? adScriptFormatVersion
-        : version is num && version == version.roundToDouble()
-        ? version.toInt()
-        : throw FormatException('version must be an integer, got $version');
-    if (formatVersion != adScriptFormatVersion) {
-      throw FormatException(
-        'Unsupported ad config version $formatVersion; '
-        'this SDK reads version $adScriptFormatVersion',
-      );
-    }
+    final formatVersion = _formatVersion(body['version']);
     if (!body.containsKey('profiles')) {
       throw const FormatException('Ad config requires profiles');
     }
@@ -193,6 +189,7 @@ final class AdScript {
           templates,
           path: '$profilePath.placements.${entry.key}',
           useTestIds: useTestIds,
+          formatVersion: formatVersion,
         ),
     };
     final nativeCheck = scenario == AdScriptScenario.off
@@ -260,6 +257,21 @@ final class AdScript {
       }
     }
     return null;
+  }
+
+  /// `version` của file. Không chặn việc đọc file: chỉ chọn bộ key (xem
+  /// [AdScriptPlacement.collapseOpenAd]).
+  static int _formatVersion(Object? value) {
+    if (value == null) return _legacyFormatVersion;
+    if (value is! num || value != value.roundToDouble()) {
+      logAdScriptError(
+        'version',
+        'must be an integer, got $value',
+        action: 'read as version $_legacyFormatVersion',
+      );
+      return _legacyFormatVersion;
+    }
+    return value.toInt();
   }
 
   static Map<String, Object?> _body(String source) {

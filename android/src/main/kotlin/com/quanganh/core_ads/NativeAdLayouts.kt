@@ -327,6 +327,7 @@ internal class NativeAdLayouts(private val context: Context) {
             padded = false,
             fullScreen = true,
         ).apply {
+            addView(closeStrip(variant), match(dp(NativeAdDesign.fullCloseStrip)))
             val mediaArea = FrameLayout(context)
             // Media cao 412 / 232dp căn giữa vùng media, nhưng không cao hơn vùng đó (máy ngang, màn thấp): không tràn
             // ra ngoài NativeAdView (xem AdMediaFrame).
@@ -347,14 +348,6 @@ internal class NativeAdLayouts(private val context: Context) {
                 if (variant == 2) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER,
             ))
-            if (variant in 2..4) mediaArea.addView(
-                NativeAdDesign.badge(context), FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    dp(NativeAdDesign.badgeHeight),
-                    Gravity.TOP or Gravity.START,
-                    // Chừa góc trên trái cho AdChoices như Full2 của base (marginStart 32dp).
-                ).apply { setMargins(dp(32), dp(12), 0, 0) },
-            )
             addView(mediaArea, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f,
             ))
@@ -372,6 +365,25 @@ internal class NativeAdLayouts(private val context: Context) {
                 addView(elements.cta(), match(dp(NativeAdDesign.buttonHeight)))
             }, match(dp(if (variant == 1 || variant == 5) 148 else 140)))
         }
+
+    /**
+     * Dải trên cùng mẫu Full (base 1.1.1 `ad_close_strip`): chỗ của nút X / Next / đếm ngược mà widget Flutter vẽ đè ở
+     * góc trên phải, để nút không nằm trên phần tử quảng cáo nào; media bắt đầu dưới dải. Full2–4 đặt nhãn Ad trong
+     * dải, giữa theo chiều dọc (AdChoices ở góc trên trái của dải). [TemplateScaler] không co giãn dải này.
+     */
+    private fun closeStrip(variant: Int) = FrameLayout(context).apply {
+        id = R.id.core_ads_close_strip
+        val padding = dp(NativeAdDesign.cardPadding)
+        setPadding(padding, 0, padding, 0)
+        if (variant in 2..4) addView(
+            NativeAdDesign.badge(context), FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(NativeAdDesign.badgeHeight),
+                Gravity.START or Gravity.CENTER_VERTICAL,
+                // Full2 của base lùi nhãn 20dp sau padding (cách mép 32dp).
+            ).apply { marginStart = dp(if (variant == 2) 20 else 0) },
+        )
+    }
 
     private fun card(elements: NativeAdElements) =
         NativeAdDesign.card(context).apply {

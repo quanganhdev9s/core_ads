@@ -113,9 +113,11 @@ and stops waiting at `splash_max_ms`. If the ad is still loading at that point,
 it goes to Language and marks the ad for fallback. An ad already showing is
 allowed to finish before navigation.
 
-All `*_ms` values are milliseconds. Native collapse clicks use
-`open_ad_on_clicks: [2,4]`; the second
-and fourth collapse taps pass through to the ad, while other taps collapse it.
+All `*_ms` values are milliseconds. The demo file is `version: 2`: native
+collapse clicks use `open_ad_click_from: 2`, `open_ad_percent: 50`,
+`open_ad_percent_step: 5`. From the second collapse tap, each tap passes
+through to the ad with a 50% chance, plus 5 points after every miss; opening
+the ad starts the count over.
 
 Run on Android or iOS from this directory with `flutter run`.
 In debug mode, open the Device Preview tab in Flutter DevTools to simulate

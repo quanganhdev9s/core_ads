@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:core_ads/core_ads.dart';
+import 'package:core_ads/src/ads/native/collapse_open_ad.dart';
+import 'package:core_ads/src/core/events/ad_click_signal.dart';
 import 'package:core_ads/src/core/load/load_backoff.dart';
 import 'package:core_ads/src/core/network/ads_network.dart';
 import 'package:flutter/foundation.dart';
@@ -16,10 +18,12 @@ void main() {
 
   setUp(() async {
     await CoreAds.dispose();
+    CollapseOpenAdCounter.resetForTest();
   });
 
   tearDown(() async {
     await CoreAds.dispose();
+    CollapseOpenAdCounter.resetForTest();
   });
 
   testWidgets('AdsBanner clears old placement when placement changes', (
@@ -730,21 +734,28 @@ void main() {
     });
   });
 
-  testWidgets('configured collapse tap passes through to the native ad', (
-    tester,
-  ) async {
-    final repository = _FakeAdsRepository();
-    await CoreAds.initialize(_config(), repository: repository);
+  group('open_ad_* của native thu gọn được', () {
+    const policy = CollapseOpenAdPolicy(
+      clickFrom: 2,
+      percent: 50,
+      percentStep: 5,
+      counterKey: 'banner_home',
+    );
+    late _FakeAdsRepository repository;
     var collapsed = 0;
 
-    Widget build({bool? expanded}) => MaterialApp(
+    Widget collapsible({
+      bool? expanded,
+      AdPlacement placement = _nativeA,
+      CollapseOpenAdPolicy openAd = policy,
+    }) => MaterialApp(
       home: Scaffold(
         body: AdsCollapsibleNative(
-          nativePlacement: _nativeA,
+          nativePlacement: placement,
           bannerPlacement: _bannerA,
           nativeHeight: 120,
           expanded: expanded,
-          collapseClickCounts: const {2},
+          openAd: openAd,
           closeButton: const SizedBox.square(
             dimension: 24,
             child: Text('collapse'),
@@ -754,22 +765,148 @@ void main() {
       ),
     );
 
-    await tester.pumpWidget(build());
-    await tester.pump();
-    await tester.tap(find.text('collapse'));
-    await tester.pump();
-    expect(collapsed, 1);
+    Future<void> start(
+      WidgetTester tester, {
+      AdPlacement placement = _nativeA,
+      CollapseOpenAdPolicy openAd = policy,
+    }) async {
+      await tester.pumpWidget(
+        collapsible(placement: placement, openAd: openAd),
+      );
+      await tester.pump();
+    }
 
-    await tester.pumpWidget(build(expanded: true));
-    await tester.pump();
-    await tester.tapAt(tester.getCenter(find.text('collapse')));
-    await tester.pump();
-    expect(collapsed, 1);
-    expect(repository.nativeTapCount, 1);
+    /// Mở rộng lại sau khi đã thu gọn (prop `expanded` phải đổi giá trị).
+    Future<void> expandAgain(
+      WidgetTester tester, {
+      CollapseOpenAdPolicy openAd = policy,
+    }) async {
+      await tester.pumpWidget(collapsible(expanded: false, openAd: openAd));
+      await tester.pumpWidget(collapsible(expanded: true, openAd: openAd));
+      await tester.pump();
+    }
 
-    await tester.tap(find.text('collapse'));
-    await tester.pump();
-    expect(collapsed, 2);
+    /// Bấm nút collapse; nút đang bỏ qua pointer thì lượt bấm xuống native.
+    Future<void> tapCollapse(WidgetTester tester) async {
+      await tester.tapAt(tester.getCenter(find.text('collapse')));
+      await tester.pump();
+    }
+
+    setUp(() async {
+      collapsed = 0;
+      repository = _FakeAdsRepository();
+      await CoreAds.initialize(_config(), repository: repository);
+    });
+
+    testWidgets('trúng tỉ lệ thì lượt bấm đi xuống native, không thu gọn', (
+      tester,
+    ) async {
+      CollapseOpenAdCounter.roll = () => 49;
+      // Lần 1 chưa tới click_from: chỉ thu gọn.
+      await start(tester);
+      await tapCollapse(tester);
+      expect(collapsed, 1);
+
+      // Lần 2: 50 %, roll 49 → mở quảng cáo.
+      await expandAgain(tester);
+      await tapCollapse(tester);
+      expect(collapsed, 1);
+      expect(repository.nativeTapCount, 1);
+
+      // Mở được thì đếm lại: lần sau lại là lần 1, chỉ thu gọn.
+      await tapCollapse(tester);
+      expect(collapsed, 2);
+      expect(repository.nativeTapCount, 1);
+    });
+
+    testWidgets('mỗi lần trượt cộng percent_step tới khi mở', (tester) async {
+      // Từ lần 2: 50, 55, 60 % với roll 57 → trượt 2 lần, mở ở lần bấm 4.
+      CollapseOpenAdCounter.roll = () => 57;
+      await start(tester);
+      await tapCollapse(tester);
+      for (var tap = 2; tap <= 3; tap++) {
+        await expandAgain(tester);
+        await tapCollapse(tester);
+        expect(collapsed, tap, reason: 'lần $tap thu gọn');
+      }
+      await expandAgain(tester);
+      await tapCollapse(tester);
+      expect(collapsed, 3);
+      expect(repository.nativeTapCount, 1);
+    });
+
+    testWidgets('bấm thẻ / CTA của native thì đếm lại từ đầu', (tester) async {
+      CollapseOpenAdCounter.roll = () => 0;
+      await start(tester);
+      await tapCollapse(tester);
+      expect(collapsed, 1);
+
+      // SDK báo native được bấm (thẻ / CTA): lần bấm X kế lại là lần 1.
+      await expandAgain(tester);
+      AdClickSignal.notify(_nativeA.key);
+      await tester.pump();
+      await tapCollapse(tester);
+      expect(collapsed, 2);
+      expect(repository.nativeTapCount, 0);
+
+      // Click của placement khác không làm đếm lại: lần 2 mở quảng cáo.
+      await expandAgain(tester);
+      AdClickSignal.notify(_nativeB.key);
+      await tester.pump();
+      await tapCollapse(tester);
+      expect(collapsed, 2);
+      expect(repository.nativeTapCount, 1);
+    });
+
+    testWidgets('đếm theo vị trí trong phiên, không theo widget', (
+      tester,
+    ) async {
+      CollapseOpenAdCounter.roll = () => 0;
+      await start(tester);
+      await tapCollapse(tester);
+      expect(collapsed, 1);
+
+      // Widget mới (màn khác, template khác) của cùng vị trí: tiếp ở lần 2.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await start(tester, placement: _nativeB);
+      await tapCollapse(tester);
+      expect(collapsed, 1);
+      expect(repository.nativeTapCount, 1);
+    });
+
+    testWidgets('version 1: lượt bấm trong open_ad_on_clicks đi xuống native', (
+      tester,
+    ) async {
+      const clickList = CollapseOpenAdPolicy(openOnClicks: {2});
+      await start(tester, openAd: clickList);
+      await tapCollapse(tester);
+      expect(collapsed, 1);
+
+      // Lần 2 đi xuống native; bấm thẻ (SDK báo click) không đếm lại.
+      await expandAgain(tester, openAd: clickList);
+      await tapCollapse(tester);
+      expect(collapsed, 1);
+      expect(repository.nativeTapCount, 1);
+      AdClickSignal.notify(_nativeA.key);
+      await tester.pump();
+
+      // Lần 3 thu gọn.
+      await tapCollapse(tester);
+      expect(collapsed, 2);
+      expect(repository.nativeTapCount, 1);
+    });
+
+    testWidgets('tắt thì nút luôn thu gọn', (tester) async {
+      CollapseOpenAdCounter.roll = () => 0;
+      await start(tester, openAd: CollapseOpenAdPolicy.off);
+      await tapCollapse(tester);
+      for (var tap = 2; tap <= 3; tap++) {
+        await expandAgain(tester, openAd: CollapseOpenAdPolicy.off);
+        await tapCollapse(tester);
+      }
+      expect(collapsed, 3);
+      expect(repository.nativeTapCount, 0);
+    });
   });
 
   testWidgets('native mở rộng không cao quá 75% màn', (tester) async {
@@ -1653,7 +1790,6 @@ void main() {
       ids: ['native-a'],
       waitTime: Duration(seconds: 3),
       refreshRate: Duration(seconds: 2),
-      collapseClickCounts: {},
     );
 
     await tester.pumpWidget(
@@ -1700,7 +1836,6 @@ void main() {
         placement: _nativeA,
         ids: ['native-a'],
         waitTime: Duration(milliseconds: 2500),
-        collapseClickCounts: {},
       );
 
       await tester.pumpWidget(
@@ -1760,7 +1895,6 @@ void main() {
       placement: _nativeA,
       ids: ['native-a'],
       refreshRate: Duration(seconds: 2),
-      collapseClickCounts: {},
     );
 
     await tester.pumpWidget(
@@ -1816,7 +1950,6 @@ void main() {
                 branch: 'native_inter',
                 placement: placement,
                 ids: const ['native-a'],
-                collapseClickCounts: const {},
               ),
               onClose: () => closed++,
             ),
@@ -1844,8 +1977,12 @@ void main() {
         find.byIcon(Icons.close),
         textButton ? findsNothing : findsOneWidget,
       );
+      final android = platform == TargetPlatform.android;
+      // Android (base 1.1.1): vòng tròn 40 nền tối đậm viền trắng, nút chữ 72.
       final expectedColor = textButton
           ? const Color(0xFF017FE6)
+          : android
+          ? const Color(0xE6303438)
           : const Color(0x66000000);
       final control = find.byWidgetPredicate(
         (widget) =>
@@ -1856,7 +1993,15 @@ void main() {
       expect(control, findsOneWidget);
       expect(
         tester.getSize(control),
-        textButton ? const Size(56, 40) : const Size(28, 28),
+        textButton
+            ? Size(android ? 72 : 56, 40)
+            : android
+            ? const Size(40, 40)
+            : const Size(28, 28),
+      );
+      expect(
+        find.byType(FullScreenCloseRing),
+        android ? findsOneWidget : findsNothing,
       );
       await tester.tap(
         textButton ? find.text('Next') : find.byIcon(Icons.close),
@@ -1865,6 +2010,72 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
   }
+
+  testWidgets('android: nút đóng native toàn màn nằm trong dải 72 trên cùng, '
+      'vành đệm nuốt chạm', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final repository = _FakeAdsRepository();
+    final placement = AdPlacement(
+      key: 'native_full',
+      type: AdType.native,
+      nativeFactoryId: NativeAdType.full1.factoryId,
+    );
+    await CoreAds.initialize(
+      AdsConfig(
+        environment: AdsEnvironment.test,
+        adUnitIds: AdUnitIds({placement: 'native-a'}),
+      ),
+      repository: repository,
+    );
+    var closed = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AdsFullScreenNative(
+            step: AdScenarioStep(
+              branch: 'native_inter',
+              placement: placement,
+              ids: const ['native-a'],
+              waitTime: const Duration(seconds: 2),
+            ),
+            onClose: () => closed++,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    // Đếm ngược và nút đóng cùng chỗ: vành 72 ở góc trên phải, nút 56 giữa vành.
+    final screen = tester.getSize(find.byType(AdsFullScreenNative));
+    final ring = find.byType(FullScreenCloseRing);
+    expect(find.byType(NativeAdCountdown), findsOneWidget);
+    expect(tester.getRect(ring), Rect.fromLTWH(screen.width - 72, 0, 72, 72));
+    expect(
+      tester.getRect(find.byType(NativeAdCountdown)),
+      Rect.fromLTWH(screen.width - 64, 8, 56, 56),
+    );
+
+    // Chạm vào vành (ngoài nút) không xuống quảng cáo.
+    await tester.tapAt(Offset(screen.width - 4, 4));
+    await tester.pump();
+    expect(repository.nativeTapCount, 0);
+    expect(closed, 0);
+
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    final close = find.byType(NativeAdCloseButton);
+    expect(tester.getRect(close), Rect.fromLTWH(screen.width - 64, 8, 56, 56));
+    await tester.tapAt(Offset(screen.width - 4, 4));
+    await tester.pump();
+    expect(closed, 0);
+    expect(repository.nativeTapCount, 0);
+    // Cả vùng bấm 56 (không chỉ vòng tròn 40) đóng được.
+    await tester.tapAt(tester.getTopLeft(close) + const Offset(3, 3));
+    expect(closed, 1);
+    debugDefaultTargetPlatformOverride = null;
+  });
 
   testWidgets('full native uses custom card background around Safe Area', (
     tester,
@@ -1892,7 +2103,6 @@ void main() {
               branch: 'native_inter',
               placement: placement,
               ids: const ['native-a'],
-              collapseClickCounts: const {},
             ),
             onClose: () {},
           ),
@@ -2106,7 +2316,6 @@ void main() {
         ids: ['native-a'],
         waitTime: Duration.zero,
         refreshRate: Duration(seconds: 2),
-        collapseClickCounts: {},
       );
       await tester.pumpWidget(
         MaterialApp(
@@ -2338,7 +2547,6 @@ void main() {
         ids: ['native-a'],
         waitTime: Duration.zero,
         refreshRate: Duration(seconds: 2),
-        collapseClickCounts: {},
       );
       await tester.pumpWidget(
         MaterialApp(

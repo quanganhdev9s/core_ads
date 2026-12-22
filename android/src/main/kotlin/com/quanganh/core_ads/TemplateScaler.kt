@@ -249,7 +249,8 @@ internal object TemplateScaler {
     private class Limits(val choicesTopPx: Int, val minTextPx: Float, val fixedFit: Boolean)
 
     private fun scaleTree(view: View, outer: Boolean, scale: Float, spacing: Float, limits: Limits) {
-        if (view is AdChoicesView) return
+        // Dải nút đóng của mẫu Full phải bằng nút Flutter vẽ đè, mà nút đó không co giãn theo mẫu (như base 1.1.1).
+        if (view is AdChoicesView || view.id == R.id.core_ads_close_strip) return
         val origin = view.getTag(R.id.core_ads_scale_origin) as? Origin
             ?: Origin.of(view).also { view.setTag(R.id.core_ads_scale_origin, it) }
         // Chỉ padding viền thẻ theo [spacing]; khoảng cách bên trong (icon - chữ, nhãn, đệm trong nút) theo tỉ lệ

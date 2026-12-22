@@ -47,6 +47,13 @@ internal object NativeAdDesign {
     const val cardMediaHeight = 158
     const val badgeRadius = 4
     const val badgeHeight = 16
+
+    /**
+     * Dải trên cùng của mẫu Full dành cho nút X / Next / đếm ngược (base 1.1.1 `ad_full_close_strip`): vùng bấm 56dp +
+     * vành đệm 8dp hai bên. Không co giãn theo mẫu: nút do widget Flutter vẽ đè, không co theo mẫu. Dart giữ cùng số
+     * (`FullScreenCloseMetrics`).
+     */
+    const val fullCloseStrip = 72
     const val titleSize = 14f
     const val bodySize = 12f
     const val ctaSize = 14f

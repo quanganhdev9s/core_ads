@@ -10,6 +10,7 @@ import '../core/config/ads_config.dart';
 import '../core/config/ads_request_config.dart';
 import '../core/enums/ad_type.dart';
 import '../core/enums/ad_network.dart';
+import '../core/events/ad_click_signal.dart';
 import '../core/events/ads_event.dart';
 import '../core/events/ads_failure_event.dart';
 import '../core/events/ads_paid_event.dart';
@@ -1249,6 +1250,7 @@ class GoogleAdsService
   }
 
   void _emitClicked(AdPlacement placement) {
+    AdClickSignal.notify(placement.key);
     _config?.callbacks.onClicked?.call(_event(placement));
   }
 

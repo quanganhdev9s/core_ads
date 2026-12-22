@@ -42,8 +42,8 @@ import 'native_ad_shimmer.dart';
 /// - Widget cuối cùng dùng placement rời đi: mặc định theo impression (màn
 ///   đóng thì ad đã có impression bị bỏ, ad chưa có được giữ cho lần sau, xem
 ///   [clearOnDispose]).
-/// - `open_ad_on_clicks` không thuộc widget này. [AdsCollapsibleNative] nhận các
-///   lần bấm cần bỏ qua qua `collapseClickCounts` và quản lý nút thu gọn.
+/// - `open_ad_*` (nút thu gọn mở quảng cáo theo tỉ lệ) không thuộc widget này.
+///   [AdsCollapsibleNative] nhận qua `openAd` và quản lý nút thu gọn.
 class AdsNative extends StatefulWidget {
   /// Temporary visual aid for the example app. Disabled by default.
   static bool debugShowPlacementLabel = false;

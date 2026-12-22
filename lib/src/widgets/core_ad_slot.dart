@@ -317,7 +317,7 @@ class _CoreAdSlotState extends State<CoreAdSlot> with WidgetsBindingObserver {
         nativeHeight: nativeHeight!,
         nativeRefreshRate: plan.native!.refreshRate,
         collapsedNativeHeight: widget.collapsedNativeHeight,
-        collapseClickCounts: plan.native!.collapseClickCounts,
+        openAd: plan.native!.collapseOpenAd,
         collapsedAlignment: _collapsedAlignment(plan),
         expanded: widget.expanded,
         closeButton: widget.closeButton,

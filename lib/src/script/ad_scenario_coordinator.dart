@@ -5,6 +5,7 @@ import '../core/enums/ad_type.dart';
 import '../core/results/ad_failure.dart';
 import '../core/results/ad_result.dart';
 import '../app_ads.dart';
+import '../ads/native/collapse_open_ad.dart';
 import '../ads/native/native_ad_style.dart';
 import '../ads/native/native_ad_type.dart';
 import 'ad_config_enums.dart';
@@ -162,11 +163,11 @@ final class AdScenarioCoordinator {
           : null,
       waitTime: source.waitTime,
       stepCount: type == AdType.interstitial ? source.stepCount : null,
-      collapseClickCounts:
+      collapseOpenAd:
           type == AdType.native &&
               source.configFormat == AdConfigFormat.nativeAsBannerCollap
-          ? source.collapseClickCounts
-          : const <int>{},
+          ? source.collapseOpenAd
+          : CollapseOpenAdPolicy.off,
       collapsiblePosition: source.collapsiblePosition,
     );
   }
@@ -290,7 +291,6 @@ final class AdScenarioCoordinator {
           nativeStyle: step.placement.nativeStyle,
         ),
         ids: step.ids,
-        collapseClickCounts: const <int>{},
       );
     } on FormatException catch (error) {
       if (_invalidKeysLogged.add(nativeCheckPlacementKey)) {
@@ -678,7 +678,7 @@ final class AdScenarioStep {
     required this.branch,
     required this.placement,
     required this.ids,
-    required this.collapseClickCounts,
+    this.collapseOpenAd = CollapseOpenAdPolicy.off,
     this.refreshRate,
     this.waitTime,
     this.stepCount,
@@ -691,7 +691,10 @@ final class AdScenarioStep {
   final Duration? refreshRate;
   final Duration? waitTime;
   final int? stepCount;
-  final Set<int> collapseClickCounts;
+
+  /// `open_ad_*` của native thu gọn được; [CollapseOpenAdPolicy.off] với mọi
+  /// bước khác.
+  final CollapseOpenAdPolicy collapseOpenAd;
 
   /// `collapsible_position` của placement (chỉ có nghĩa với
   /// `banner_collapsible` và `native_as_banner_collap`). `CoreAdSlot` dùng để

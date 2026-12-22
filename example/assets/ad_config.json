@@ -1,6 +1,6 @@
 {
   "config_version": "demo",
-  "version": 1,
+  "version": 2,
   "ads_profile": 2,
   "settings": {
     "splash_timeout_ms": 8000,
@@ -218,10 +218,9 @@
           },
           "template": "Collap1",
           "refresh_ms": 0,
-          "open_ad_on_clicks": [
-            2,
-            4
-          ]
+          "open_ad_click_from": 2,
+          "open_ad_percent": 50,
+          "open_ad_percent_step": 5
         },
         "native_home_feed": {
           "type": "native",
@@ -387,10 +386,9 @@
             ]
           },
           "template": "Collap1",
-          "open_ad_on_clicks": [
-            2,
-            4
-          ],
+          "open_ad_click_from": 2,
+          "open_ad_percent": 50,
+          "open_ad_percent_step": 5,
           "collapsible_position": "top"
         },
         "native_test_collap_bottom": {
@@ -775,10 +773,9 @@
             ]
           },
           "template": "Collap1",
-          "open_ad_on_clicks": [
-            2,
-            4
-          ],
+          "open_ad_click_from": 2,
+          "open_ad_percent": 50,
+          "open_ad_percent_step": 5,
           "collapsible_position": "top"
         },
         "native_test_collap_bottom": {

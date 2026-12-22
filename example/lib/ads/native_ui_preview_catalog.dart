@@ -19,7 +19,6 @@ abstract final class NativeUiPreviewCatalog {
     branch: 'native',
     placement: placementFor(type),
     ids: [ExampleAdUnitIds.native],
-    collapseClickCounts: const <int>{},
   );
 
   static AdUnitIds withTestIds(AdUnitIds configuredIds) => AdUnitIds.typed({
