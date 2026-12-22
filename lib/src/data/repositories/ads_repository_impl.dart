@@ -21,6 +21,7 @@ import '../../domain/repositories/ads_repository.dart';
 import '../../ads/app_open/app_open_manager.dart';
 import '../../ads/banner/banner_ad_config.dart';
 import '../../ads/banner/banner_manager.dart';
+import '../../ads/banner/banner_refresh_notifier.dart';
 import '../../ads/interstitial/interstitial_manager.dart';
 import '../../ads/native/native_manager.dart';
 import '../../ads/rewarded/reward_manager.dart';
@@ -79,16 +80,40 @@ class AdsRepositoryImpl implements AdsRepository {
   late final AdsLogger _logger = AdsLogger(enabled: config.enableDebugLogs);
 
   /// [config] gửi cho [service]: như [config], thêm việc ghi nhận impression
-  /// của native cho manager (xem [releaseNative]) trước khi gọi callback của
-  /// app.
+  /// của native cho manager (xem [releaseNative]) và kết quả SDK tự refresh
+  /// banner (xem [bannerRefreshFailure]) trước khi gọi callback của app.
   late final AdsConfig _serviceConfig = config.withCallbacks(
-    config.callbacks.withImpression((event) {
-      if (event.placement.type == AdType.native) {
-        _nativeManagers[event.placement]?.markImpressed();
-      }
-      config.callbacks.onImpression?.call(event);
-    }),
+    config.callbacks.copyWith(
+      onImpression: (event) {
+        if (event.placement.type == AdType.native) {
+          _nativeManagers[event.placement]?.markImpressed();
+        }
+        config.callbacks.onImpression?.call(event);
+      },
+      onLoaded: (event) {
+        if (event.isRefresh) _markBannerRefreshed(event.placement, null);
+        config.callbacks.onLoaded?.call(event);
+      },
+      onFailed: (event) {
+        if (event.isRefresh) {
+          _markBannerRefreshed(event.placement, event.failure);
+        }
+        config.callbacks.onFailed?.call(event);
+      },
+    ),
   );
+
+  /// Lỗi của lượt SDK tự refresh gần nhất của banner [placement]; null khi
+  /// lượt refresh gần nhất thành công hoặc chưa refresh. Refresh lỗi không đổi
+  /// [getStatus] (banner cũ vẫn hiện, vẫn [AdLoadStatus.ready]).
+  AdFailure? bannerRefreshFailure(AdPlacement placement) =>
+      _bannerManagers[placement]?.refreshFailure;
+
+  void _markBannerRefreshed(AdPlacement placement, AdFailure? failure) {
+    if (placement.type != AdType.banner) return;
+    _bannerManagers[placement]?.markRefreshed(failure);
+    BannerRefreshNotifier.instance.notify(placement, failure);
+  }
 
   @override
   Future<AdResult<void>> initialize() async {

@@ -523,6 +523,13 @@ class GoogleAdsService
       size: adSize,
       listener: BannerAdListener(
         onAdLoaded: (ad) {
+          // Banner đang hiện được SDK tự refresh (bật trên AdMob console):
+          // cùng ad, chỉ báo lại là refresh thành công.
+          if (identical(_bannerAds[placement], ad)) {
+            _logger.log('${placement.key} banner refreshed');
+            _emitLoaded(placement, isRefresh: true);
+            return;
+          }
           if (!_isCurrent(placement, request)) {
             _dropLateAd(placement, ad, completer);
             return;
@@ -533,6 +540,18 @@ class GoogleAdsService
           _completeLoad(completer, const AdResult.success(null));
         },
         onAdFailedToLoad: (ad, error) {
+          // SDK tự refresh banner đang hiện mà lỗi: SDK vẫn giữ ad cũ trên
+          // màn và thử lại ở chu kỳ sau, nên không huỷ, không bỏ khỏi cache
+          // (huỷ thì ô trống và mất luôn lượt tự refresh). Chỉ báo lỗi.
+          if (identical(_bannerAds[placement], ad)) {
+            final failure = _mapAdError(error);
+            _logger.log(
+              '${placement.key} banner refresh failed '
+              'code=${failure.code}, keep current ad',
+            );
+            _emitFailed(placement, failure, isRefresh: true);
+            return;
+          }
           ad.dispose();
           if (!_isCurrent(placement, request)) {
             _completeLoad(completer, const AdResult.failure(_loadCancelled));
@@ -1196,16 +1215,27 @@ class GoogleAdsService
     _completeLoad(completer, const AdResult.failure(_loadCancelled));
   }
 
-  void _emitLoaded(AdPlacement placement) {
-    _config?.callbacks.onLoaded?.call(_event(placement));
+  void _emitLoaded(AdPlacement placement, {bool isRefresh = false}) {
+    _config?.callbacks.onLoaded?.call(
+      AdsEvent(
+        placement: placement,
+        network: AdNetwork.google,
+        isRefresh: isRefresh,
+      ),
+    );
   }
 
-  void _emitFailed(AdPlacement placement, AdFailure failure) {
+  void _emitFailed(
+    AdPlacement placement,
+    AdFailure failure, {
+    bool isRefresh = false,
+  }) {
     _config?.callbacks.onFailed?.call(
       AdsFailureEvent(
         placement: placement,
         network: AdNetwork.google,
         failure: failure,
+        isRefresh: isRefresh,
       ),
     );
   }

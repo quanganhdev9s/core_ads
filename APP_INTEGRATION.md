@@ -451,6 +451,11 @@ Quảng cáo:
   `page` với `pages` để quyết chèn native full, không tự đếm; user vuốt lùi rồi
   đi qua trang đó lần nữa thì chèn lại. Placement onboarding không gọi bằng
   `showFullscreenAds` (báo lỗi `ArgumentError`).
+- Native full chưa tải xong: màn nền của native mở ngay với màn chờ
+  `AdLoadingView` (mặc định), native tới thì thay màn chờ trên cùng màn. Không
+  có nút đóng, Back không đóng; tải lỗi hoặc hết `readyTimeout` thì gỡ, về
+  trang Onboarding. Truyền `loading:` để dùng màn riêng, `loading: null` để
+  chờ ngay trên trang Onboarding.
 - Tải sẵn native full: app chỉ gọi 1 lần lúc vào Onboarding,
   `ads.preloadNative(AdKeys.nativeFullOnboarding)` (cho trang đầu trong
   `pages`). Từ đó base tự lo: mỗi lần `showOnboardingAds` ở 1 trang trong
@@ -460,7 +465,7 @@ Quảng cáo:
   tải đôi.
 - Quảng cáo chưa dùng được lúc gọi `showOnboardingAds` (package đang khởi tạo,
   hoặc khởi tạo lỗi và đang chờ thử lại): chưa tính là không có ad. Trang
-  native chờ khởi tạo tối đa 3 giây trên màn `loading` của app (nằm trong
+  native chờ khởi tạo tối đa 3 giây trên màn chờ `loading` (nằm trong
   `readyTimeout`), như `SDK_WAIT_MS` của base Android; hết giờ vẫn chưa dùng
   được thì bỏ qua trang. Không có mạng thì không chờ. App không cần làm gì.
 - Nút rời trang native
@@ -527,9 +532,9 @@ if (context.mounted) navigateNext();
   loading: const AdLoadingView(message: loadingAdText),
   ```
 
-  `showFullscreenAds` và `startResumeAds` không truyền `loading` thì dùng
-  `AdLoadingView`; `showSplashAds`, `showOnboardingAds` mặc định không có màn
-  chờ (màn Splash / trang Onboarding vẫn hiện trong lúc chờ). App muốn giao
+  `showFullscreenAds`, `showOnboardingAds` và `startResumeAds` không truyền
+  `loading` thì dùng `AdLoadingView`; `showSplashAds` mặc định không có màn
+  chờ (màn Splash của app vẫn hiện trong lúc chờ). App muốn giao
   diện khác thì truyền widget riêng vào `loading`. Truyền `loading: null` thì
   không có màn chờ: base chờ ngay trên màn hiện tại, user vẫn bấm được và ad
   bật lên khi tải xong trong hạn.
@@ -669,6 +674,18 @@ liệu cấu hình. Ví dụ v111:
 - `refresh_ms` chỉ tải lại khi màn chứa ô đang hiện: tới hạn lúc màn bị che
   (màn khác, dialog, ad toàn màn) hay app ở nền thì ô chờ, màn hiện lại mới tải.
   App không cần làm gì.
+- Tự refresh của AdMob (bật cho ad unit banner trên AdMob console): nên tắt
+  và dùng `refresh_ms` như base Android, để hai nền tảng chạy giống nhau. Bật cả
+  hai thì banner tải lại theo cả hai. Nếu vẫn bật:
+  - SDK refresh lỗi: ô giữ banner cũ (không huỷ), SDK tự thử lại ở chu kỳ sau;
+    trạng thái placement vẫn `ready`, ô vẫn `loaded`.
+  - App biết qua `AdsCallbacks.onFailed` / `onLoaded` với
+    `event.isRefresh == true`, hoặc `AdsBanner(onRefreshFailed:, onRefreshed:)`.
+    `CoreAds.bannerRefreshFailure(placement)` giữ lỗi tới lượt refresh thành
+    công kế tiếp (về null).
+  - Chỉ iOS báo được: plugin `google_mobile_ads` 9.3.0 bản Next-Gen trên
+    Android không chuyển kết quả refresh về Dart (SDK vẫn tự refresh, lỗi thì
+    vẫn giữ banner cũ, chỉ là không có callback).
 - Placement có mảng `templates` (1 ad unit, mỗi màn 1 giao diện): truyền
   `template:` theo `desc` hoặc tên template, vd
   `CoreAdSlot(..., placementKey: AdKeys.nativeInapp, template: 'Màn Setting')`.

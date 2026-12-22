@@ -2632,6 +2632,160 @@ void main() {
       await CoreAds.dispose();
     });
 
+    Future<
+      ({
+        AdScenarioController ads,
+        _DeferredScenarioRepository repository,
+        Future<AdScenarioShowResult> Function() show,
+      })
+    >
+    pumpOnboarding(WidgetTester tester, {required bool passNull}) async {
+      final source = adConfigJson(
+        full: {
+          'native_full_onboarding': {
+            'type': 'onboarding',
+            'ad_type': 'native',
+            'template': 'Full1',
+            'pages': [1],
+          },
+        },
+      );
+      final repository = _DeferredScenarioRepository();
+      final ads = repositoryController(source, repository);
+      expect((await ads.initialize()).isSuccess, isTrue);
+      late BuildContext page;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                page = context;
+                return const Text('Onboarding 1');
+              },
+            ),
+          ),
+        ),
+      );
+      return (
+        ads: ads,
+        repository: repository,
+        show: () => passNull
+            ? ads.showOnboardingAds(
+                page,
+                'native_full_onboarding',
+                page: 1,
+                loading: null,
+              )
+            : ads.showOnboardingAds(page, 'native_full_onboarding', page: 1),
+      );
+    }
+
+    testWidgets('onboarding: AdLoadingView phủ màn, không nút đóng / Try '
+        'again, Back không đóng được, tải lỗi thì về trang Onboarding', (
+      tester,
+    ) async {
+      final flow = await pumpOnboarding(tester, passNull: false);
+      AdScenarioShowResult? result;
+      unawaited(flow.show().then((value) => result = value));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(AdLoadingView), findsOneWidget);
+      expect(find.byIcon(Icons.close), findsNothing);
+      expect(find.text('Try again'), findsNothing);
+
+      // Back của hệ thống: màn chờ vẫn nằm đó, user không tự đóng được.
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(find.byType(AdLoadingView), findsOneWidget);
+
+      flow.repository.failLoad();
+      await tester.pumpAndSettle();
+      expect(find.byType(AdLoadingView), findsNothing);
+      expect(find.text('Onboarding 1'), findsOneWidget);
+      expect(result?.nativeAdShown, isFalse);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      flow.ads.dispose();
+      await CoreAds.dispose();
+    });
+
+    testWidgets('onboarding: truyền null thì không có màn chờ', (tester) async {
+      final flow = await pumpOnboarding(tester, passNull: true);
+      AdScenarioShowResult? result;
+      unawaited(flow.show().then((value) => result = value));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(AdLoadingView), findsNothing);
+      expect(find.text('Onboarding 1'), findsOneWidget);
+
+      flow.repository.failLoad();
+      await tester.pumpAndSettle();
+      expect(result?.nativeAdShown, isFalse);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      flow.ads.dispose();
+      await CoreAds.dispose();
+    });
+
+    testWidgets('không mở màn chờ khi placement tắt, trang không nằm trong '
+        'pages hoặc chưa tới step', (tester) async {
+      final source = adConfigJson(
+        full: {
+          'native_full_onboarding': {
+            'type': 'onboarding',
+            'ad_type': 'native',
+            'template': 'Full1',
+            'pages': [1],
+          },
+          'native_full_off': {
+            'type': 'onboarding',
+            'ad_type': 'native',
+            'template': 'Full1',
+            'pages': [1],
+            'enable': false,
+          },
+          'inter_off': {'type': 'inter', 'ad_type': 'inter', 'enable': false},
+          'inter_step': {'type': 'inter', 'ad_type': 'inter', 'step': 2},
+        },
+      );
+      final repository = _DeferredScenarioRepository();
+      final ads = repositoryController(source, repository);
+      expect((await ads.initialize()).isSuccess, isTrue);
+      late BuildContext screen;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                screen = context;
+                return const Text('Home');
+              },
+            ),
+          ),
+        ),
+      );
+
+      final calls = <Future<AdScenarioShowResult> Function()>[
+        () => ads.showOnboardingAds(screen, 'native_full_off', page: 1),
+        () => ads.showOnboardingAds(screen, 'native_full_onboarding', page: 2),
+        () => ads.showFullscreenAds(screen, 'inter_off'),
+        // step 2: lần gọi đầu chưa tới nhịp.
+        () => ads.showFullscreenAds(screen, 'inter_step'),
+      ];
+      for (final call in calls) {
+        final result = await call();
+        await tester.pump();
+        expect(find.byType(AdLoadingView), findsNothing);
+        expect(result.adShown, isFalse);
+      }
+      // Không lần gọi nào bắt đầu tải ad.
+      expect(repository.status, AdLoadStatus.idle);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      ads.dispose();
+      await CoreAds.dispose();
+    });
+
     testWidgets('resume aoa: AdLoadingView phủ màn, Back không đóng được, '
         'hết 5 giây thì gỡ', (tester) async {
       final source = adConfigJson(

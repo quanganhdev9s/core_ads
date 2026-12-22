@@ -25,9 +25,24 @@ class BannerManager implements AdManager {
   BannerAdConfig? _loadingConfig;
   Future<AdResult<void>>? _loadFuture;
   int _loadToken = 0;
+  AdFailure? _refreshFailure;
 
   @override
   AdLoadStatus get status => _status;
+
+  /// Lỗi của lượt SDK tự refresh gần nhất; null khi lượt refresh gần nhất
+  /// thành công, chưa refresh lần nào, hoặc chưa có banner.
+  ///
+  /// Refresh lỗi không đổi [status]: SDK vẫn giữ banner cũ trên màn và tự thử
+  /// lại ở chu kỳ sau, nên placement vẫn [AdLoadStatus.ready].
+  AdFailure? get refreshFailure => _refreshFailure;
+
+  /// Ghi kết quả một lượt SDK tự refresh banner: [failure] null là thành công.
+  /// Bỏ qua khi không có banner đang dùng (đang tải, lỗi, đã xoá).
+  void markRefreshed(AdFailure? failure) {
+    if (_status != AdLoadStatus.ready) return;
+    _refreshFailure = failure;
+  }
 
   @override
   bool get canShow => false;
@@ -76,6 +91,7 @@ class BannerManager implements AdManager {
     required int token,
   }) async {
     _status = AdLoadStatus.loading;
+    _refreshFailure = null;
     final result = await service.load(placement, bannerConfig: config);
     if (token != _loadToken) {
       return result;
@@ -99,5 +115,6 @@ class BannerManager implements AdManager {
     _loadToken++;
     _status = AdLoadStatus.idle;
     _cachedConfig = null;
+    _refreshFailure = null;
   }
 }

@@ -315,9 +315,12 @@ final class AdScenarioController extends ChangeNotifier {
   /// `pages`, kể cả khi user vuốt lùi rồi đi qua trang đó lần nữa. Nút rời
   /// trang theo `settings.onboarding_full_close_button`; nút dạng chữ thì chữ
   /// là [nextLabel] (null = "Next" có sẵn của package theo ngôn ngữ app).
-  /// [readyTimeout], [onAdReady] như [showFullscreenAds]. [loading] như ở
-  /// [showFullscreenAds] nhưng mặc định `null`: không có màn chờ, trang
-  /// Onboarding vẫn hiện trong lúc chờ native.
+  /// [readyTimeout], [onAdReady] như [showFullscreenAds].
+  /// [loading]: màn chờ như của [showFullscreenAds], mặc định [AdLoadingView]:
+  /// native chưa tải xong thì màn nền của native mở ngay với màn chờ, native
+  /// tới thì thay màn chờ trên cùng màn. Không có nút đóng / Try again, Back
+  /// không đóng; tải lỗi hoặc hết [readyTimeout] thì gỡ, về trang Onboarding.
+  /// Truyền `null`: không có màn chờ, trang Onboarding vẫn hiện trong lúc chờ.
   ///
   /// Tải sẵn: native của trang đầu trong `pages` do app gọi
   /// ([preloadNative] lúc vào Onboarding). Từ đó package tự lo: gọi xong ở
@@ -328,7 +331,7 @@ final class AdScenarioController extends ChangeNotifier {
     BuildContext context,
     String key, {
     required int page,
-    Widget? loading,
+    Widget? loading = const AdLoadingView(),
     AdTextBuilder? nextLabel,
     Future<void> Function()? onAdReady,
     Duration readyTimeout = defaultFullscreenReadyTimeout,

@@ -425,6 +425,31 @@ ticker bật (không ở tab đang ẩn) và không nằm trong `Offstage`.
 - `CoreAds.clear` do app gọi vẫn xoá; lượt tải sau đó trả `backing_off` nếu
   còn nghỉ (giống khi mất mạng).
 
+### SDK Tự Refresh Banner (AdMob Console)
+
+Khác `refreshRate` (package tự đếm, tải banner mới): ad unit bật tự refresh
+trên AdMob console thì SDK tự tải lại trên chính `BannerAd` đang hiện và gọi
+lại listener của nó (`onAdLoaded` / `onAdFailedToLoad`).
+
+- Nhận biết: listener của ad đang nằm trong cache (`_bannerAds[placement]`)
+  được gọi lại là lượt refresh; lượt tải đầu và các ID waterfall chưa vào
+  cache.
+- Refresh lỗi: không `dispose`, không bỏ khỏi cache (SDK giữ banner cũ trên
+  màn và thử lại ở chu kỳ sau; huỷ thì ô trống và mất luôn lượt tự refresh).
+  `getStatus` vẫn `ready`; lỗi giữ ở `CoreAds.bannerRefreshFailure(placement)`.
+  Báo `AdsCallbacks.onFailed` (`isRefresh: true`) và
+  `AdsBanner.onRefreshFailed`. Không tính vào nghỉ sau no-fill (không phải
+  request của app).
+- Refresh thành công: `bannerRefreshFailure` về null, báo
+  `AdsCallbacks.onLoaded` (`isRefresh: true`) và `AdsBanner.onRefreshed`.
+- Tải mới, `CoreAds.clear` hay rời màn xoá ad cũng xoá lỗi refresh.
+- Chỉ iOS: plugin `google_mobile_ads` 9.3.0 bản Next-Gen trên Android không
+  gắn callback refresh cho `BannerAd`, nên Dart không nhận được gì (SDK vẫn
+  refresh, lỗi vẫn giữ banner cũ).
+- Base Android không dùng tự refresh của AdMob (`refresh_ms` do app đếm), nên
+  khuyên tắt refresh trên console khi dùng `refreshRate`.
+- Test: `test/banner_refresh_test.dart`.
+
 ### Waterfall Không Phải Retry
 
 Waterfall là fallback trong một lần load operation.

@@ -302,11 +302,12 @@ Chua co ad tai san va moi ad cua resume (inter / App Open / native) dang nghi
 sau no-fill (`CoreAds.loadBackoffRemaining` > 0): cung khong mo man cho / Welcome
 Back, khong gui request. Het nghi thi lan quay lai sau tai nhu thuong.
 
-Man cho mac dinh (`loading`): `showFullscreenAds` va `startResumeAds` mac dinh
-`AdLoadingView` (`showRewardAds` cung vay, kem nut X / Try again, xem Show
-Rewarded); `showSplashAds`, `showOnboardingAds` mac dinh `null` (man Splash /
-trang Onboarding van hien trong luc cho). Man cho cua inter / App Open khong co
-nut, `PopScope(canPop: false)` chan Back: user khong tu dong duoc, man tu go khi
+Man cho mac dinh (`loading`): `showFullscreenAds`, `showOnboardingAds` va
+`startResumeAds` mac dinh `AdLoadingView` (`showRewardAds` cung vay, kem nut X /
+Try again, xem Show Rewarded); `showSplashAds` mac dinh `null` (man Splash van
+hien trong luc cho). Native Onboarding cho tren man nen cua native
+(`breakRoute.showLoading`), native toi thi thay man cho tren cung route. Man
+cho cua inter / App Open / native khong co nut, `PopScope(canPop: false)` chan Back: user khong tu dong duoc, man tu go khi
 ad phu app (`onShown`), tai loi hoac het `readyTimeout`. App truyen
 `loading: null` thi khong mo man cho: luong cho tren man cu, user van bam duoc
 va ad bat len khi tai xong trong han.

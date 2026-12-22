@@ -517,10 +517,9 @@ under the ad (a covered ad must not count an impression). If the native is
 still loading (after the ad, or for a native without interstitial such as
 Onboarding), the flow waits on the backdrop with the app's `loading` widget,
 and the native then replaces the loading on that same route: the previous
-screen never shows in between, whatever `onAdReady` does. With no `loading`
-widget (`loading: null`, or the `showOnboardingAds` default) it waits on the
-previous screen (removing a backdrop already open), as the wait may have no
-limit. A native that never loads leaves no empty page: the
+screen never shows in between, whatever `onAdReady` does. With
+`loading: null` it waits on the previous screen (removing a backdrop already
+open), as the wait may have no limit. A native that never loads leaves no empty page: the
 backdrop is removed (`result.nativeLoadFailure`). Closing the native removes
 the backdrop with no transition (the default Welcome Back is removed in the
 same frame). The flow returns one frame later, once the native widget is gone
@@ -535,9 +534,10 @@ runs at a time (`fullscreen_flow_active`).
 The `loading` widget fills a temporary route while the
 interstitial or App Open ad of the flow is loading. `AdLoadingView` is the
 package's own: a spinner with "Loading ad" below it, on the theme background.
-It is the default of `showFullscreenAds` and `startResumeAds`;
-`showSplashAds` and `showOnboardingAds` have no loading screen by default (the
-Splash screen or Onboarding page stays on screen while waiting). The user
+It is the default of `showFullscreenAds`, `showOnboardingAds` and
+`startResumeAds`; `showSplashAds` has no loading screen by default (the Splash
+screen stays on screen while waiting). For an Onboarding native it fills the
+native's backdrop, and the native replaces it on that route. The user
 cannot close it: it has no close button or Try again and blocks Back; it
 closes when the ad covers the app, the load fails or `readyTimeout` passes.
 Its text, like the package's "Welcome Back", "Continue" and "Next", follows the
@@ -577,8 +577,8 @@ String loadingAdText(BuildContext context) => S.of(context).loadingAd;
 loading: const AdLoadingView(message: loadingAdText),
 ```
 
-Any other widget works too. With `loading: null` (or the Splash / Onboarding
-default) the flow waits on the current screen: the user can still tap it and
+Any other widget works too. With `loading: null` (or the Splash default) the
+flow waits on the current screen: the user can still tap it and
 the ad pops up once loaded within `readyTimeout`. The loading screen closes when the SDK
 reports the ad is shown, or when loading fails. While a full-screen native is
 loading the widget fills the native's backdrop instead (see above). An already
@@ -1134,6 +1134,9 @@ AdsBanner(
   showRetryButton: true,
   onLoaded: () {},
   onFailed: (failure) {},
+  // AdMob console auto refresh of the banner on screen (iOS only, see below).
+  onRefreshed: () {},
+  onRefreshFailed: (failure) {},
   errorBuilder: (context, retry) {
     return TextButton(
       onPressed: retry,
@@ -1690,6 +1693,15 @@ AdsConfig(
   ),
 );
 ```
+
+When a banner ad unit has auto refresh turned on in the AdMob console, the SDK
+reloads the banner on screen by itself. `onLoaded` / `onFailed` then fire with
+`event.isRefresh == true`. A failed refresh keeps the current banner on screen
+(it is not disposed) and the SDK retries on the next cycle; the placement stays
+`ready`, and `CoreAds.bannerRefreshFailure(placement)` holds the failure until
+the next successful refresh. Only iOS reports refreshes: the Next-Gen Android
+build of `google_mobile_ads` 9.3.0 does not forward them to Dart. Prefer turning
+auto refresh off and using `AdsBanner.refreshRate`, like the Android base.
 
 Use `onPaid` for ad revenue analytics such as Adjust. `AdsPaidEvent` includes
 `revenue` (converted from micros), `valueMicros`, `currencyCode`, `precision`,

@@ -329,7 +329,7 @@ class DemoAdsController extends ChangeNotifier {
         context,
         DemoAdKeys.nativeFullOnboarding,
         page: page,
-        loading: const AdLoadingView(),
+        // Màn chờ native: mặc định của package (AdLoadingView).
       );
       log('onboarding page $page → native shown: ${result.nativeAdShown}');
     } catch (exception) {

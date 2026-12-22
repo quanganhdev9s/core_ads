@@ -8,6 +8,7 @@ class AdsFailureEvent extends AdsEvent {
     required super.placement,
     required super.network,
     required this.failure,
+    super.isRefresh,
   });
 
   /// Failure details.

@@ -47,6 +47,10 @@ gộp cả mục 15 của bản kế hoạch nên các mục sau lùi một số
     `CoreAds.hasInterstitialAd`.
 - **4. `google_mobile_ads` 9.3.0** (iOS SDK 13.13): banner adaptive giữ bản
   thường như base; `CoreAdSlot` của banner mặc định là adaptive.
+- **5. Log debug thời gian chờ ad:** bật `enableDebugLogs` thì mỗi lần luồng
+  toàn màn / reward chờ ad xong ghi `[App Ads] <placement>: waited … ms (limit
+  …) → <kết quả> · online=…`. API mới `CoreAds.isOnline`; example ghi thời
+  gian Splash chuyển màn và lúc Next của Onboarding hiện, như base Android.
 - **6. Mẫu native co giãn theo ô** (Android, iOS), như `TemplateScale` /
   `TemplateScaler` của base: cả mẫu nhân theo chiều rộng ô / 360 (0.7–1.5,
   không quá tỉ lệ cạnh ngắn màn), Tiny / Small / Card cao theo cùng tỉ lệ, Full
@@ -72,7 +76,15 @@ gộp cả mục 15 của bản kế hoạch nên các mục sau lùi một số
 - **16. AdChoices ở góc trên trái** (Android, iOS).
 - **17. Package tự nhận diện user** từ quảng cáo (Install Referrer, Adjust) và
   máy test (`native_check`) để chọn bộ quảng cáo.
-- **18. Màn chờ mặc định cho inter và resume:** `showFullscreenAds` và
-  `startResumeAds` không truyền `loading` thì phủ `AdLoadingView` trong lúc chờ
-  ad (trước đây không có màn chờ). Không có nút đóng / Try again, Back không
-  đóng. Splash, Onboarding không đổi.
+- **18. Màn chờ mặc định cho inter, Onboarding và resume:**
+  `showFullscreenAds`, `showOnboardingAds` và `startResumeAds` không truyền
+  `loading` thì phủ `AdLoadingView` trong lúc chờ ad (trước đây không có màn
+  chờ; native Onboarding chờ trên màn nền của native). Không có nút đóng / Try
+  again, Back không đóng. Truyền `loading: null` thì như cũ. `showSplashAds`
+  vẫn mặc định không có màn chờ (màn Splash của app đã là màn chờ).
+- **19. Banner tự refresh của AdMob:** refresh lỗi không còn huỷ banner đang
+  hiện (trước đây ô trống, mất luôn tự refresh, trạng thái vẫn `ready`). Báo
+  qua `AdsCallbacks.onLoaded` / `onFailed` (`isRefresh`), `AdsBanner.onRefreshed`
+  / `onRefreshFailed`, đọc lỗi ở `CoreAds.bannerRefreshFailure`. Chỉ iOS:
+  plugin bản Next-Gen trên Android không báo refresh. Nên tắt refresh trên
+  console, dùng `refresh_ms`.

@@ -357,6 +357,19 @@ class CoreAds {
         _ => null,
       };
 
+  /// Lỗi của lượt SDK tự refresh gần nhất của banner [placement] (refresh bật
+  /// trên AdMob console); null khi lượt refresh gần nhất thành công, chưa
+  /// refresh lần nào hoặc chưa có banner. Refresh lỗi không đổi [getStatus]:
+  /// SDK vẫn giữ banner cũ trên màn (vẫn [AdLoadStatus.ready]) và tự thử lại ở
+  /// chu kỳ sau; lượt refresh thành công kế tiếp đưa giá trị này về null.
+  static AdFailure? bannerRefreshFailure(AdPlacement placement) =>
+      switch (_repository) {
+        AdsRepositoryImpl(:final bannerRefreshFailure) => bannerRefreshFailure(
+          placement,
+        ),
+        _ => null,
+      };
+
   /// Còn bao lâu nữa [placement] mới được tải lại sau một lượt không ra ad
   /// (no-fill); [Duration.zero] là tải được ngay. Trong lúc nghỉ, [load] trả
   /// ngay lỗi `backing_off` mà không gửi request. Khoảng nghỉ dùng chung cho

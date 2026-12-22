@@ -510,7 +510,7 @@ extension _FullscreenFlow on AdScenarioController {
   /// không có ad. Chờ khởi tạo xong tối đa [_onboardingInitWait] rồi tải, như
   /// `OnboardingAdFragment` của base Android (`SDK_WAIT_MS`); hết giờ vẫn chưa
   /// dùng được thì trả `not_ready` (trang bị bỏ qua). Lần chờ này nằm trong
-  /// `readyTimeout` của [showOnboardingAds], màn loading của app hiện trong lúc
+  /// `readyTimeout` của [showOnboardingAds], màn chờ (`loading`) hiện trong lúc
   /// chờ; mạng chưa ra internet thì luồng không chờ.
   Future<AdResult<void>> _loadOnceInitialized(AdPlacement placement) async {
     if (!isInitialized) {

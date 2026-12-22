@@ -15,6 +15,7 @@ import '../exclusive_ad_mount.dart';
 import '../../widgets/ads_loading_widget.dart';
 import 'banner_ad_config.dart';
 import 'banner_cover_check.dart';
+import 'banner_refresh_notifier.dart';
 
 /// Widget that loads and renders a banner ad for an app-defined placement.
 class AdsBanner extends StatefulWidget {
@@ -30,6 +31,8 @@ class AdsBanner extends StatefulWidget {
     this.showRetryButton = false,
     this.onLoaded,
     this.onFailed,
+    this.onRefreshed,
+    this.onRefreshFailed,
     this.clearOnDispose = false,
   });
 
@@ -73,6 +76,17 @@ class AdsBanner extends StatefulWidget {
 
   /// Called when this banner widget fails to load.
   final void Function(AdFailure failure)? onFailed;
+
+  /// SDK tự refresh banner đang hiện thành công (refresh bật trên AdMob
+  /// console, khác [refreshRate] do package tự đếm). Sau lượt refresh lỗi,
+  /// đây là lúc placement hết lỗi ([CoreAds.bannerRefreshFailure] về null).
+  final VoidCallback? onRefreshed;
+
+  /// SDK tự refresh banner đang hiện mà lỗi. Banner cũ vẫn hiện, không bị huỷ,
+  /// và SDK tự thử lại ở chu kỳ refresh sau, nên đừng ẩn ô ở đây (khác
+  /// [onFailed]: lượt tải không ra banner, ô trống). Lỗi giữ ở
+  /// [CoreAds.bannerRefreshFailure] tới lượt refresh thành công kế tiếp.
+  final void Function(AdFailure failure)? onRefreshFailed;
 
   /// Whether to clear the cached banner ad when this widget is disposed.
   ///
@@ -161,6 +175,7 @@ class _AdsBannerState extends State<AdsBanner> with WidgetsBindingObserver {
     _users.putIfAbsent(widget.placement, () => {}).add(this);
     AdsReloadNotifier.instance.addPlacementListener(_handlePlacementReload);
     AdsReloadNotifier.instance.addTypeListener(_handleTypeReload);
+    BannerRefreshNotifier.instance.addListener(_handleSdkRefresh);
     if (!widget.config.needsResolvedWidth) {
       _resolvedConfig = widget.config;
       _loadFuture = _load(widget.config);
@@ -175,6 +190,7 @@ class _AdsBannerState extends State<AdsBanner> with WidgetsBindingObserver {
     _refreshTimer?.cancel();
     AdsReloadNotifier.instance.removePlacementListener(_handlePlacementReload);
     AdsReloadNotifier.instance.removeTypeListener(_handleTypeReload);
+    BannerRefreshNotifier.instance.removeListener(_handleSdkRefresh);
     _removeUser(widget.placement);
     // Màn khác còn dùng placement thì giữ ad trong cache cho màn đó. Đã huỷ
     // lúc bị che (vd lúc bắt đầu pop) mà chưa ai tải lại thì không xoá nữa.
@@ -444,6 +460,19 @@ class _AdsBannerState extends State<AdsBanner> with WidgetsBindingObserver {
   void _handleTypeReload(AdType type) {
     if (type == widget.placement.type) {
       _reloadUnlessCovered();
+    }
+  }
+
+  /// SDK tự refresh banner của placement: chỉ báo cho app, ô giữ nguyên (lỗi
+  /// thì banner cũ vẫn hiện). Bỏ qua khi ô không đang hiện banner của lượt tải
+  /// này (đang tải, lỗi, đang tải lại).
+  void _handleSdkRefresh(AdPlacement placement, AdFailure? failure) {
+    if (placement != widget.placement || !mounted) return;
+    if (CoreAds.getStatus(placement) != AdLoadStatus.ready) return;
+    if (failure == null) {
+      widget.onRefreshed?.call();
+    } else {
+      widget.onRefreshFailed?.call(failure);
     }
   }
 
