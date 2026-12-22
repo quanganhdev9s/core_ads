@@ -1547,6 +1547,11 @@ void main() {
       )!;
       expect(floor, 264);
       expect(NativeAdType.big1.minHeight(platform: TargetPlatform.iOS), 258);
+      // Big2 trên Android: CTA cùng hàng thông tin, phần cố định 104.
+      expect(
+        NativeAdType.big2.minHeight(platform: TargetPlatform.android),
+        224,
+      );
       expect(NativeAdType.big9.minHeight(platform: TargetPlatform.iOS), 202);
       expect(
         NativeAdType.collap2Expanded.minHeight(

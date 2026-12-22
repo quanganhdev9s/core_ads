@@ -296,7 +296,8 @@ internal class NativeAdElements(
             ratingView = stars
             addView(stars)
         }
-        if (style == MetaStyle.BADGE_STARS_FREE) {
+        // Chữ FREE theo Figma chỉ hiện khi app trong ad miễn phí ([AdPrice]); app trả phí / ad không phải app thì ẩn.
+        if (style == MetaStyle.BADGE_STARS_FREE && AdPrice.isFree(ad.price)) {
             addView(NativeAdDesign.text(
                 context, NativeAdDesign.badgeSize, 500,
                 if (dark) NativeAdDesign.darkBody else NativeAdDesign.body,

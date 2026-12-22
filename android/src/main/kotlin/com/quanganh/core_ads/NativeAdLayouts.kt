@@ -174,11 +174,7 @@ internal class NativeAdLayouts(private val context: Context) {
                     addView(gap())
                     addView(elements.cta(), match(dp(NativeAdDesign.buttonHeight)))
                 }
-                2 -> {
-                    addView(elements.infoRow(meta = MetaStyle.STARS), match())
-                    addView(gap())
-                    addView(rightAlignedButton(elements), match(dp(NativeAdDesign.buttonHeight)))
-                }
+                2 -> addView(infoWithButton(elements), match())
                 3, 7 -> addView(elements.cta(), match(dp(NativeAdDesign.buttonHeight)))
                 4 -> {
                     addView(elements.infoRow(
@@ -307,14 +303,14 @@ internal class NativeAdLayouts(private val context: Context) {
             else addView(elements.cta(), match(dp(NativeAdDesign.buttonHeight)))
         }
 
-    // Collap1 has its own layout entry. Its current Figma geometry matches Big4.
+    // Collap1 theo Figma: media / icon | tiêu đề, [Ad] sao FREE, mô tả / CTA rộng hết.
     private fun collap1Expanded(elements: NativeAdElements) =
         NativeAdDesign.card(context).apply {
             addView(media(elements), flexibleMediaParams())
             addView(gap())
             addView(elements.infoRow(
                 badgeInTitle = false,
-                meta = MetaStyle.BADGE,
+                meta = MetaStyle.BADGE_STARS_FREE,
             ), match())
             addView(gap())
             addView(elements.cta(), match(dp(NativeAdDesign.buttonHeight)))
@@ -384,15 +380,22 @@ internal class NativeAdLayouts(private val context: Context) {
             addView(titleAndButton(elements), match(dp(NativeAdDesign.buttonHeight)))
         }
 
-    private fun rightAlignedButton(elements: NativeAdElements) =
+    /**
+     * Big2: icon | [Ad] tiêu đề / sao / mô tả 2 dòng, CTA thấp ([NativeAdDesign.smallButtonHeight]) bên phải cùng
+     * hàng, giữa theo chiều dọc. Hàng cao 20 + 2 + 14 + 2 + 32 = 70.
+     */
+    private fun infoWithButton(elements: NativeAdElements) =
         CtaWidthRow(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
+            gravity = Gravity.CENTER_VERTICAL
+            addView(elements.infoRow(meta = MetaStyle.STARS, bodyLines = 2), LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
+            ))
             val button = elements.cta()
             constrainedCta = button as? TextView
             addView(button, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(NativeAdDesign.buttonHeight),
-            ))
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(NativeAdDesign.smallButtonHeight),
+            ).apply { marginStart = dp(NativeAdDesign.itemGap) })
         }
 
     private fun titleAndButton(elements: NativeAdElements) =

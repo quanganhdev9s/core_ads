@@ -95,3 +95,16 @@ gộp cả mục 15 của bản kế hoạch nên các mục sau lùi một số
   ngay sau). Không còn áp cho `aoa` và reward. App Open của Splash
   (`type: splash`) không bị khoảng cách chặn nhưng vẫn ghi mốc.
   `FullscreenAdCooldownConfig.ignored…PlacementKeys` đổi nghĩa theo.
+- **21. Collap1 trên Android có sao và FREE như Figma:** dạng mở rộng hiện
+  hàng `[Ad] ★ FREE` dưới tiêu đề (trước chỉ có `Ad`). Sao theo `starRating`
+  của ad, ad không có rating thì ẩn. iOS giữ bố cục Figma riêng (`Ad` cạnh
+  tiêu đề, không sao / FREE).
+- **22. Chữ FREE chỉ hiện khi app trong ad miễn phí:** mọi mẫu có FREE (Android:
+  Big5, Big6, LanguageStart, Collap1, Collap2; iOS: Small1, LanguageStart) đọc
+  `price` của ad. Có giá mà không có chữ số nào khác 0 (`FREE`, `MIỄN PHÍ`,
+  `$0.00`) thì hiện; app trả phí (`$4.99`) hoặc ad không phải app (không có
+  giá) thì ẩn. Trước đây luôn hiện FREE.
+- **23. Big2 trên Android: CTA cùng hàng nội dung:** icon | `[Ad]` tiêu đề /
+  sao / mô tả 2 dòng, nút CTA thấp (40) bên phải cùng hàng, thay cho hàng CTA
+  riêng bên dưới. Phần cố định quanh media còn 104 (trước 144), media cao hơn.
+  iOS không đổi.

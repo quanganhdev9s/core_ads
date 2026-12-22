@@ -342,7 +342,9 @@ final class NativeAdElements {
       row.addArrangedSubview(stars)
       starRatingView = stars
     }
-    if style == .badgeStarsFree {
+    // Chữ FREE theo Figma chỉ hiện khi app trong ad miễn phí (AdPrice); app
+    // trả phí / ad không phải app thì ẩn.
+    if style == .badgeStarsFree && AdPrice.isFree(ad.price) {
       row.addArrangedSubview(NativeAdDesign.label(
         "FREE", size: 10, medium: true,
         color: NativeAdDesign.body, lineHeight: 12
@@ -366,6 +368,22 @@ final class NativeAdElements {
 }
 
 enum NativeAdMeta { case none, stars, badge, badgeStarsFree }
+
+/// Giá app trong native ad (`NativeAd.price`), cùng quy tắc với `AdPrice.kt`.
+enum AdPrice {
+  /// App trong ad có miễn phí không, đọc từ chữ giá SDK trả về. SDK dịch chữ
+  /// này theo ngôn ngữ máy ("FREE", "MIỄN PHÍ", "Gratis") hoặc ghi số
+  /// ("$0.00", "4,99 €"), nên coi là miễn phí khi có giá mà không có chữ số
+  /// nào khác 0. Không có giá (ad không phải app) hoặc có số khác 0 thì không.
+  static func isFree(_ price: String?) -> Bool {
+    guard let text = price?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !text.isEmpty
+    else { return false }
+    return !text.unicodeScalars.contains {
+      CharacterSet.decimalDigits.contains($0) && $0.properties.numericValue != 0
+    }
+  }
+}
 
 /// Nhãn vẽ chữ sát mép trên. Ô mô tả cao sẵn đủ số dòng (vd 2 dòng = 32) mà
 /// mô tả chỉ có 1 dòng thì chữ nằm trên, phần trống ở dưới, giống Android.

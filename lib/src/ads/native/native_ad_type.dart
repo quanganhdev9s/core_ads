@@ -175,7 +175,8 @@ enum NativeAdType {
   /// cách 8) quanh media co giãn, theo `NativeAdLayouts.kt`. Sửa layout native
   /// thì sửa số này.
   double? get _androidFixedHeight => switch (this) {
-    big1 || big2 => 144,
+    big1 => 144,
+    big2 => 104,
     big3 => 138,
     big4 || big5 || big6 => 146,
     big7 || big8 => 110,
