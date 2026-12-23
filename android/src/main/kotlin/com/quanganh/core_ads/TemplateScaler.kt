@@ -157,7 +157,8 @@ internal object TemplateScaler {
         if (fit != TemplateFit.FILL || media == null || !media.isFlexible || media.visibility == View.GONE) {
             return Need(measured, 0, media, media?.measuredHeight ?: 0)
         }
-        // Media co giãn: đo tự nhiên ra 16:9, nhưng chỉ cần tối thiểu 120dp; phần đó không co theo tỉ lệ.
+        // Media co giãn: đo tự nhiên ra 16:9 (hoặc media_height_dp của style, không dưới 120dp - xem
+        // [AdMediaFrame.scaledCap]), nhưng chỉ cần tối thiểu 120dp; phần đó không co theo tỉ lệ.
         val natural = media.measuredHeight
         val floor = minOf((AdMediaFrame.MIN_MEDIA_DP * density).toInt(), natural)
         return Need(measured - natural + floor, floor, media, floor)
@@ -165,8 +166,8 @@ internal object TemplateScaler {
 
     /**
      * Mẫu đã nhỏ hết mức mà vẫn cao hơn ô: media co tiếp, tới [AdMediaFrame.LAST_RESORT_MEDIA_DP] - thà media nhỏ còn
-     * hơn nút CTA, tiêu đề bị cắt ra ngoài ô. Media co giãn tự lấy phần còn lại nên chỉ cần với media cao cố định
-     * (`media_height_dp` của style, Card1). false = vừa đổi trần, đo lại.
+     * hơn nút CTA, tiêu đề bị cắt ra ngoài ô. Media co giãn (kể cả media có `media_height_dp` của style: co giãn
+     * có trần) tự lấy phần còn lại nên chỉ cần với media cao cố định (Card1). false = vừa đổi trần, đo lại.
      */
     private fun capMedia(content: View, need: Need, height: Int, scale: Float, minScale: Float, density: Float): Boolean {
         val media = need.media ?: return true
@@ -277,6 +278,7 @@ internal object TemplateScaler {
         val corner: Float,
         val outlineRadius: Float,
         val mediaFixedHeight: Int,
+        val mediaMaxHeight: Int,
     ) {
         fun applyTo(view: View, scale: Float, spacing: Float, limits: Limits) {
             if (hasLayoutParams) view.layoutParams?.let { lp ->
@@ -322,7 +324,16 @@ internal object TemplateScaler {
                 it.radius = outlineRadius * scale
                 view.invalidateOutline()
             }
-            if (view is AdMediaFrame && mediaFixedHeight > 0) view.fixedHeight = px(mediaFixedHeight, scale)
+            if (view is AdMediaFrame) {
+                if (mediaMaxHeight > 0) {
+                    // Media có trần (media_height_dp): nhân theo tỉ lệ nhưng không dưới 120dp.
+                    val minMedia = (AdMediaFrame.MIN_MEDIA_DP * view.resources.displayMetrics.density).toInt()
+                    view.maxHeight = AdMediaFrame.scaledCap(mediaMaxHeight, scale, minMedia)
+                    if (mediaFixedHeight > 0) view.fixedHeight = AdMediaFrame.scaledCap(mediaFixedHeight, scale, minMedia)
+                } else if (mediaFixedHeight > 0) {
+                    view.fixedHeight = px(mediaFixedHeight, scale)
+                }
+            }
         }
 
         companion object {
@@ -346,6 +357,7 @@ internal object TemplateScaler {
                     corner = shape(bg)?.cornerRadius ?: 0f,
                     outlineRadius = (view.outlineProvider as? RoundedOutline)?.radius ?: 0f,
                     mediaFixedHeight = (view as? AdMediaFrame)?.fixedHeight ?: 0,
+                    mediaMaxHeight = (view as? AdMediaFrame)?.maxHeight ?: 0,
                 )
             }
         }

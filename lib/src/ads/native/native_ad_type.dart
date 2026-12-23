@@ -16,8 +16,20 @@ enum NativeAdType {
   tiny1('Tiny1', 80),
   tiny2('Tiny2', 74),
   small1('Small1', 136, iosHeight: 138),
-  small2('Small2', 138, iosHeight: 146, iosPadHeight: 166),
-  small3('Small3', 136, iosHeight: 146, iosPadHeight: 166),
+  small2(
+    'Small2',
+    138,
+    iosHeight: 146,
+    iosPadHeight: 166,
+    iosUnscaledHeight: 136,
+  ),
+  small3(
+    'Small3',
+    136,
+    iosHeight: 146,
+    iosPadHeight: 166,
+    iosUnscaledHeight: 120,
+  ),
   small4('Small4', 130, iosHeight: 130),
   // TODO(small5-ios): iOS đang dùng tạm layout Small5 của Android (cao 130),
   // chưa có thiết kế iOS riêng.
@@ -59,7 +71,7 @@ enum NativeAdType {
     iosScreenHeightFraction: 0.40,
   ),
   collap3Collapsed('Collap3Collapsed', 80),
-  card1('Card1', 240, iosScreenHeightFraction: 0.27),
+  card1('Card1', 240, iosScreenHeightFraction: 0.27, iosUnscaledHeight: 120),
   // Height metadata only; the Card2 native factory is not registered yet.
   card2('Card2', null, iosScreenHeightFraction: 0.27);
 
@@ -70,6 +82,7 @@ enum NativeAdType {
     this.iosHeight,
     this.iosPadHeight,
     this.iosScreenHeightFraction,
+    this.iosUnscaledHeight,
   });
 
   /// ID đăng ký native factory trên Android/iOS.
@@ -92,12 +105,18 @@ enum NativeAdType {
   /// Tỷ lệ riêng trên iOS; nếu không khai báo sẽ dùng chiều cao Android.
   final double? iosScreenHeightFraction;
 
+  /// Phần chiều cao mẫu iOS không nhỏ đi khi ô hẹp hơn 360 (tỉ lệ < 1): ảnh
+  /// vuông 120 của Small2 / Small3 / Card1 (AdMob đòi media tối thiểu 120×120
+  /// cho video, `NativeAdLayouts.squareMedia` giữ mức này), cộng lề trên 16
+  /// chừa góc AdChoices với Small2. Tỉ lệ ≥ 1 thì cả mẫu to theo tỉ lệ.
+  final double? iosUnscaledHeight;
+
   /// Chiều cao mặc định theo chiều cao màn hình; Full trả về `null`.
   ///
   /// [slotWidth]: chiều rộng ô sẽ chứa native. Có thì chiều cao cố định
   /// (Tiny, Small, Card) nhân theo [TemplateScale.of] của ô (ô hẹp thấp đi,
-  /// tablet cao lên) cho khít mẫu đã co giãn; chiều cao theo tỷ lệ màn hình
-  /// giữ nguyên.
+  /// tablet cao lên) cho khít mẫu đã co giãn - trừ [iosUnscaledHeight] trên
+  /// iOS khi ô hẹp; chiều cao theo tỷ lệ màn hình giữ nguyên.
   double? resolveHeight(
     double screenHeight, {
     TargetPlatform? platform,
@@ -114,7 +133,8 @@ enum NativeAdType {
               ? double.infinity
               : math.min(screenWidth, screenHeight),
         );
-        return (fixed * scale).ceilToDouble();
+        final unscaled = ios && scale < 1 ? iosUnscaledHeight ?? 0 : 0;
+        return (fixed * scale + unscaled * (1 - scale)).ceilToDouble();
       }
     }
     if (ios) {
@@ -146,6 +166,21 @@ enum NativeAdType {
   double? minHeight({TargetPlatform? platform, double scale = 1}) {
     final fixed = _fixedHeight(platform);
     return fixed == null ? null : fixed * scale + minMediaHeight;
+  }
+
+  /// Chiều cao nội dung khi media cao [mediaHeight] (`media_height_dp` của
+  /// style): phần cố định nhân [scale]; media nhân [scale] nhưng không dưới
+  /// [minMediaHeight] (AdMob không phân phát ad video vào MediaView nhỏ hơn
+  /// 120), như mẫu Kotlin / Swift. Null với layout không có media co giãn.
+  double? contentHeight({
+    TargetPlatform? platform,
+    double scale = 1,
+    required double mediaHeight,
+  }) {
+    final fixed = _fixedHeight(platform);
+    return fixed == null
+        ? null
+        : fixed * scale + math.max(mediaHeight * scale, minMediaHeight);
   }
 
   /// Chiều cao nhỏ nhất mẫu có media co giãn còn vừa: phần cố định thu tới

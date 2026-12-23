@@ -139,6 +139,25 @@ final class NativeAdLayouts {
     return view
   }
 
+  /// Ảnh vuông cạnh [size] trong hàng cao cố định (Small2, Small3, Card1).
+  /// `TemplateScaler` không nhân cạnh này xuống dưới `minMediaHeight` (AdMob
+  /// đòi media tối thiểu 120×120 cho video): ô hẹp hơn 360 thì phần chữ, nút,
+  /// lề nhỏ đi, ảnh giữ 120 (Dart đã cho ô cao thêm phần đó, xem
+  /// `iosUnscaledHeight` của `NativeAdType`). Ưu tiên ngay dưới `required`:
+  /// ô thấp hơn cả mẫu đã thu nhỏ hết mức (app tự đặt chiều cao) thì ảnh co
+  /// thay vì đẩy nút ra ngoài ô hay vỡ ràng buộc.
+  private func squareMedia(_ elements: NativeAdElements, size: CGFloat) -> MediaView {
+    let view = elements.media()
+    view.translatesAutoresizingMaskIntoConstraints = false
+    let height = view.heightAnchor.constraint(equalToConstant: size)
+    height.priority = .required - 1
+    NSLayoutConstraint.activate([
+      height,
+      view.widthAnchor.constraint(equalTo: view.heightAnchor),
+    ])
+    return view
+  }
+
   private func compact(_ root: NativeAdView, elements: NativeAdElements, circle: Bool) {
     let row = NativeAdDesign.stack(.horizontal, spacing: NativeAdDesign.gap)
     row.alignment = .center
@@ -186,18 +205,15 @@ final class NativeAdLayouts {
       details.addArrangedSubview(UIView())
       details.addArrangedSubview(elements.button())
       row.addArrangedSubview(details)
-      let imageSize: CGFloat = 120
-      let image = media(elements, height: imageSize)
-      image.widthAnchor.constraint(equalToConstant: imageSize).isActive = true
+      let image = squareMedia(elements, size: 120)
       row.addArrangedSubview(image)
-      NativeAdDesign.height(row, imageSize)
+      // Hàng cao theo ảnh (ảnh giữ tối thiểu 120 khi mẫu nhỏ đi).
+      row.heightAnchor.constraint(equalTo: image.heightAnchor).isActive = true
       stack.addArrangedSubview(row)
     case 3:
       let row = NativeAdDesign.stack(.horizontal, spacing: NativeAdDesign.gap)
       row.alignment = .top
-      let imageSize: CGFloat = 120
-      let image = media(elements, height: imageSize)
-      image.widthAnchor.constraint(equalToConstant: imageSize).isActive = true
+      let image = squareMedia(elements, size: 120)
       row.addArrangedSubview(image)
       let details = NativeAdDesign.stack(.vertical, spacing: NativeAdDesign.gap)
       let text = elements.textColumn(bodyLines: 2)
@@ -206,7 +222,7 @@ final class NativeAdLayouts {
       details.addArrangedSubview(spacer)
       details.addArrangedSubview(elements.button())
       row.addArrangedSubview(details)
-      NativeAdDesign.height(row, imageSize)
+      row.heightAnchor.constraint(equalTo: image.heightAnchor).isActive = true
       stack.addArrangedSubview(row)
     default:
       stack.addArrangedSubview(elements.button())
@@ -411,18 +427,22 @@ final class NativeAdLayouts {
     let stack = NativeAdDesign.stack(.vertical, spacing: NativeAdDesign.gap)
     NativeAdDesign.pin(stack, to: root, inset: 12)
     let mediaRow = UIView()
-    let image = media(elements, height: 120)
-    image.widthAnchor.constraint(equalToConstant: 120).isActive = true
-    image.translatesAutoresizingMaskIntoConstraints = false
+    mediaRow.translatesAutoresizingMaskIntoConstraints = false
+    let image = squareMedia(elements, size: 120)
     mediaRow.addSubview(image)
     NSLayoutConstraint.activate([
       image.centerXAnchor.constraint(equalTo: mediaRow.centerXAnchor),
       image.centerYAnchor.constraint(equalTo: mediaRow.centerYAnchor),
+      mediaRow.heightAnchor.constraint(equalTo: image.heightAnchor),
     ])
-    NativeAdDesign.height(mediaRow, 120)
     stack.addArrangedSubview(mediaRow)
     stack.setCustomSpacing(0, after: mediaRow)
-    stack.addArrangedSubview(UIView())
+    // Phần dư của ô nằm dưới ảnh; ô thiếu chỗ thì ảnh co (ưu tiên dưới
+    // required), khoảng trống không âm để chữ không đè lên ảnh.
+    let spacer = UIView()
+    spacer.translatesAutoresizingMaskIntoConstraints = false
+    spacer.heightAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
+    stack.addArrangedSubview(spacer)
     let title = elements.textColumn(showBody: false)
     NativeAdDesign.height(title, 20)
     stack.addArrangedSubview(title)

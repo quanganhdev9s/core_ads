@@ -400,9 +400,26 @@ values and numbers outside their range are clamped. `cta_bg` is a color
   kept.
 - With fewer than 2 valid stops, the CTA keeps the template's color. `card_stroke_dp` alone
 changes an existing border; `card_stroke` adds a border with width 1 when the
-base has none. `media_height_dp` does not apply to Full layouts. A custom
+base has none. A custom
 `card_bg` on a Full layout also colors the Flutter background around the
 native view and the system bars.
+
+`media_height_dp` (120–400) caps the media of layouts whose media fills the
+rest of the card (Big, LanguageStart, expanded Collap). It is not a fixed size:
+- the media takes the space left in the card but never grows past this value;
+- the cap scales with the slot width like the rest of the layout, but never
+  below 120: AdMob does not serve video ads into a MediaView smaller than
+  120 × 120;
+- when space is short, the media shrinks first, down to 120. Only then does the
+  whole layout scale down. The text and the CTA stay inside the slot;
+- `CoreAdSlot`, `AdsLanguageStartNative` and the Welcome Back screen size the
+  slot to the content (fixed part scaled to the slot width + the scaled cap),
+  up to the template's normal height. A small cap therefore leaves no
+  blank space under the CTA. An app-supplied `nativeHeight` is kept as is.
+
+It does not apply to Full layouts or to layouts whose media sits in a
+fixed-height row: Small and Card on iOS, which keep their 120 media. Android
+Small and Tiny have no media.
 
 ### Validation
 
@@ -733,8 +750,9 @@ and the native backdrop, so two screens never overlap half transparent.
   background, give `native_welcome_back` a dark custom template in
   `templates`;
 - the slot height comes from the base template (`Big1`: 36% of the screen on
-  Android, 42% on iOS, at most 60%), so a style in `templates` with a fixed
-  `media_height_dp` / `cta_height_dp` can outgrow it and lose its bottom part.
+  Android, 42% on iOS, at most 60%). A `media_height_dp` in the style caps the
+  media and can make the slot shorter (see the custom template style fields).
+  A large `cta_height_dp` can still outgrow the slot and lose its bottom part.
 
 `native_welcome_back` is only the bottom native of that screen. The native
 shown after the interstitial of an `inter_then_native` `on_resume` uses
@@ -1298,6 +1316,12 @@ Outside `CoreAdSlot`, pass `slotWidth` to `heightForScreen` (the slot supplies
 it automatically): an iPad slot then scales the layout by its width instead of
 using the iPad heights above. Without `slotWidth`, `screenWidth` still selects
 the iPad heights.
+In a slot narrower than 360pt, the square image of `Small2`, `Small3` and
+`Card1` stays 120 × 120pt (the AdMob minimum for video media) while the rest of
+the layout scales down, so these slots are taller than the plain ratio: the
+part that does not shrink is `NativeAdType.iosUnscaledHeight` (Small2 136 with
+the AdChoices top inset, Small3 and Card1 120). A 346pt slot is 146, 145 and
+236pt high.
 
 The iOS registry also accepts the Android-only IDs so a shared placement can
 resolve on both platforms. `Big6`–`Big9` map to

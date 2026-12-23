@@ -39,9 +39,13 @@ final class AdChoicesSlot: UIView {}
 /// xét) đã đúng cỡ.
 ///
 /// Ô cao cố định: mẫu cao hơn ô thì nhỏ thêm cho vừa (media co giãn giữ tối
-/// thiểu 120, phần còn lại nhỏ tới `TemplateScale.minScale`). Media cao cố
-/// định (style `media_height_dp`, Full) có ưu tiên thấp hơn `required`, nên
-/// vẫn thiếu chỗ thì media co tiếp thay vì đẩy nút ra ngoài ô. Biểu tượng
+/// thiểu 120, phần còn lại nhỏ tới `TemplateScale.minScale`; media có
+/// `media_height_dp` của style cũng là media co giãn, thêm trần bắt buộc nhân
+/// theo tỉ lệ nhưng không dưới 120).
+/// Ảnh vuông 120 của mẫu cao cố định (Small2, Small3, Card1) không nhỏ dưới
+/// 120 (cỡ tối thiểu AdMob đòi cho video), chỉ to theo tỉ lệ > 1. Media cao
+/// cố định của Full và ảnh vuông có ưu tiên thấp hơn `required`, nên vẫn
+/// thiếu chỗ thì media co tiếp thay vì đẩy nút ra ngoài ô. Biểu tượng
 /// AdChoices giữ cỡ (SDK vẽ cỡ cố định).
 final class TemplateScaler {
   private let fit: TemplateFit
@@ -140,7 +144,7 @@ final class TemplateScaler {
   // MARK: - Đo
 
   /// Chiều cao nội dung cần ở tỉ lệ hiện tại; [fixed]: phần không co theo tỉ
-  /// lệ (media co giãn ở mức sàn 120).
+  /// lệ (media co giãn ở mức sàn 120, ảnh vuông đang giữ 120).
   private func neededHeight(_ root: UIView, width: CGFloat) -> (height: CGFloat, fixed: CGFloat)? {
     guard let content = root.subviews.first(where: { !($0 is AdChoicesView) }) else { return nil }
     var top: CGFloat = 0, bottom: CGFloat = 0, leading: CGFloat = 0, trailing: CGFloat = 0
@@ -172,6 +176,12 @@ final class TemplateScaler {
           && $0.firstAttribute == .height
       }) {
         value = own.constant
+        // Ảnh vuông đang ở mức sàn 120: thu nhỏ mẫu không làm nó thấp đi.
+        if constraints.contains(where: { $0.kind == .media && $0.constraint === own }),
+          own.constant <= NativeAdLayouts.minMediaHeight + 0.5
+        {
+          fixed = value
+        }
       } else {
         continue
       }
@@ -212,7 +222,10 @@ final class TemplateScaler {
 
   // MARK: - Ghi giá trị gốc
 
-  private enum PinKind { case inner, outer, choicesTop, choicesBottom }
+  /// [media]: cạnh ảnh vuông của mẫu cao cố định, trần `media_height_dp` của
+  /// media co giãn: nhân theo tỉ lệ nhưng không nhỏ dưới
+  /// `NativeAdLayouts.minMediaHeight`.
+  private enum PinKind { case inner, outer, choicesTop, choicesBottom, media }
 
   private struct ConstraintOrigin {
     weak var constraint: NSLayoutConstraint?
@@ -329,7 +342,31 @@ final class TemplateScaler {
     {
       flexibleMedia = constraint
     }
+    // Media co giãn có trần (`media_height_dp` của style, xem
+    // `NativeAdStyle`): trần và chiều cao ưu tiên thấp nhân theo tỉ lệ nhưng
+    // không dưới 120 - AdMob không phân phát ad video vào MediaView nhỏ hơn.
+    if let media = first as? MediaView, constraint.firstAttribute == .height, second == nil,
+      constraint.relation == .lessThanOrEqual
+        || constraint.priority < .defaultHigh && Self.hasHeightCap(media)
+    {
+      kind = .media
+    }
+    // Ảnh vuông của Small2 / Small3 / Card1 (`NativeAdLayouts.squareMedia`):
+    // chiều rộng theo chiều cao nên chỉ cần giữ chiều cao.
+    if fit == .fixed, first is MediaView, constraint.firstAttribute == .height, second == nil,
+      constraint.relation == .equal, constraint.priority >= .defaultHigh
+    {
+      kind = .media
+    }
     constraints.append(ConstraintOrigin(constraint: constraint, constant: constraint.constant, kind: kind))
+  }
+
+  /// [media] có trần chiều cao (`media_height_dp`).
+  private static func hasHeightCap(_ media: UIView) -> Bool {
+    media.constraints.contains {
+      $0.firstItem as? UIView === media && $0.firstAttribute == .height
+        && $0.secondItem == nil && $0.relation == .lessThanOrEqual
+    }
   }
 
   // MARK: - Áp tỉ lệ
@@ -342,6 +379,10 @@ final class TemplateScaler {
       switch origin.kind {
       case .inner: constraint.constant = origin.constant * scale
       case .outer: constraint.constant = origin.constant * spacing
+      case .media:
+        constraint.constant = max(
+          origin.constant * scale, min(origin.constant, NativeAdLayouts.minMediaHeight)
+        )
       case .choicesTop, .choicesBottom: break
       }
     }

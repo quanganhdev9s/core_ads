@@ -60,7 +60,10 @@ gộp cả mục 15 của bản kế hoạch nên các mục sau lùi một số
   không quá tỉ lệ cạnh ngắn màn), Tiny / Small / Card cao theo cùng tỉ lệ, Full
   nhỏ theo cả chiều cao màn. Thiếu chỗ thì media co tới 120, rồi mẫu thu nhỏ
   tới 70%, rồi media tới 40; chỉ dưới `NativeAdTemplate.fitMinHeight` mới cắt
-  đáy. Media không cao hơn khung, ảnh co vừa bên trong. Collap mở rộng tối đa
+  đáy. Media không cao hơn khung, ảnh co vừa bên trong; góc bo 8 của khung
+  media (Android, iOS như `AdMediaFrame` của base: bo khung, ảnh khác tỉ lệ
+  khung thì góc ảnh vẫn vuông) cũng nhân theo tỉ lệ. Nhãn "Ad" trên iOS không
+  còn hiện thành "…" ở tỉ lệ làm lề thành số lẻ. Collap mở rộng tối đa
   75% màn, Language / Get Start tối đa 40%, shimmer nhân cùng tỉ lệ. iPad dùng
   tỉ lệ thay cho cỡ iPad riêng. Ngoài `CoreAdSlot`: truyền `slotWidth` cho
   `heightForScreen` hoặc dùng `NativeAdTemplate.slotHeight`.
@@ -128,3 +131,32 @@ gộp cả mục 15 của bản kế hoạch nên các mục sau lùi một số
   ngược: vùng bấm 56 (nút chữ 72 × 40), vòng tròn 40 nền tối viền trắng, quanh
   nút vành đệm 8 nuốt chạm. Áp cho native sau inter, `native_as_inter` và trang
   native Onboarding. iOS không đổi.
+- **26. `media_height_dp` là chiều cao tối đa của media, không còn là chiều cao
+  cố định:** áp cho mẫu có media co giãn (Big, LanguageStart, Collap mở rộng),
+  như `AdFitFrame` của base. Media lấy phần còn lại của thẻ nhưng không cao quá
+  số này. Trần nhân theo tỉ lệ của mẫu nhưng không dưới 120 (AdMob không phân
+  phát ad video vào MediaView nhỏ hơn 120 × 120; trước đây `media_height_dp`
+  120 ở ô hẹp cho media ~117). Thiếu chỗ thì media co trước, tới 120, rồi mới
+  thu nhỏ cả mẫu. Trước đây media giữ đúng số đó: ô thấp thì chữ, icon, nút CTA bị đẩy ra ngoài
+  thẻ (Android: Big2 + 400 mất dòng mô tả, Big1 + 400 mất CTA).
+  - Ô native (`CoreAdSlot`, LanguageStart, Welcome Back) thu lại vừa phần cố
+    định (nhân tỉ lệ theo chiều rộng ô) + trần media khi nhỏ hơn chiều cao
+    thường của mẫu, nên không còn khoảng trống dưới CTA. App truyền
+    `nativeHeight` thì giữ nguyên.
+  - Mẫu có media trong hàng cao cố định (iOS Small2/3, Card) không áp
+    `media_height_dp` nữa, giống Android (trước iOS đổi cả chiều cao hàng).
+  - Android: media cao cố định (Card1) nhận trần khi mẫu đã thu hết mức. Trước
+    đây trần được đặt nhưng không có tác dụng vì View dùng lại kết quả đo cũ.
+- **27. iOS: ảnh của Small2, Small3, Card1 giữ tối thiểu 120 × 120:** mẫu co
+  giãn theo ô (mục 6) trước đây nhân cả ảnh vuông 120 theo tỉ lệ, nên ô hẹp
+  hơn 360 cho ảnh nhỏ hơn 120 (iPhone 17 Pro, ô 346: ảnh ~115; ô hẹp hết mức:
+  ~84). Bộ kiểm tra native của AdMob báo `MediaView is too small for video`,
+  AdMob coi media dưới 120 là lỗi tích hợp. Nay ảnh không nhỏ dưới 120 (tỉ lệ
+  > 1 vẫn to theo), chữ, nút, lề nhỏ theo tỉ lệ như cũ.
+  - Ô native trên iOS cao thêm phần ảnh không co (`NativeAdType.iosUnscaledHeight`:
+    Small2 136 gồm ảnh và lề trên 16 chừa góc AdChoices, Small3 / Card1 120):
+    ô 346 cao 146 / 145 / 236 thay vì 141 / 141 / 231. Ô rộng từ 360 không
+    đổi. App tự đặt `nativeHeight` cho các mẫu này trên iOS thì cần đủ số
+    mới.
+  - Ô thấp hơn cả mẫu đã thu nhỏ hết mức thì ảnh co cho vừa thay vì đẩy nút ra
+    ngoài ô. Android không đổi (Small không có media).

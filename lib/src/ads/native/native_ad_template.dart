@@ -86,6 +86,12 @@ final class NativeAdTemplate {
   /// - không thấp hơn [fitMinHeight] dù [maxHeight] nhỏ hơn: ô giữ mức này và
   ///   app cắt phần tràn.
   ///
+  /// [mediaHeight]: `media_height_dp` của template riêng (style). Media không
+  /// cao quá số này (mẫu Kotlin / Swift kẹp trần, nhân theo tỉ lệ nhưng không
+  /// dưới 120), nên khi app không đặt [preferred], ô không cao hơn phần cố
+  /// định + media đó - không chừa khoảng trống trong thẻ, như khung base
+  /// Android co theo nội dung.
+  ///
   /// Layout khác (Tiny, Small, Card) giữ chiều cao của template. Full trả về
   /// null.
   double? slotHeight({
@@ -94,8 +100,9 @@ final class NativeAdTemplate {
     double? preferred,
     double maxHeight = double.infinity,
     TargetPlatform? platform,
+    double? mediaHeight,
   }) {
-    final height =
+    var height =
         preferred ??
         heightForScreen(
           screen.height,
@@ -111,6 +118,16 @@ final class NativeAdTemplate {
     final comfortable = minHeight(platform: platform, scale: scale);
     final floor = fitMinHeight(platform: platform);
     if (comfortable == null || floor == null) return height;
+    if (preferred == null && mediaHeight != null) {
+      final content = _type!
+          .contentHeight(
+            platform: platform,
+            scale: scale,
+            mediaHeight: mediaHeight,
+          )!
+          .ceilToDouble();
+      height = math.min(height, content);
+    }
     return math.max(
       math.min(math.max(height, comfortable.ceilToDouble()), maxHeight),
       floor,

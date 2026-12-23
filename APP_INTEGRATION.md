@@ -633,6 +633,16 @@ liệu cấu hình. Ví dụ v111:
   (0.7–1.5 lần, không quá tỉ lệ cạnh ngắn màn: máy ngang giữ cỡ máy dọc, máy
   tính bảng to hơn); Tiny / Small / Card / dải thu gọn cao theo cùng tỉ lệ. Mẫu
   Full nhỏ theo cả chiều cao màn. Khung chờ (shimmer) nhân cùng tỉ lệ.
+- `media_height_dp` của style là chiều cao tối đa của media ở mẫu có media co
+  giãn (Big, LanguageStart, Collap mở rộng), như base:
+  - media lấy phần còn lại của thẻ nhưng không cao quá số đó;
+  - số đó nhân theo tỉ lệ như cả mẫu nhưng không dưới 120: AdMob không phân
+    phát ad video vào MediaView nhỏ hơn 120 × 120;
+  - thiếu chỗ thì media co trước (tới 120) rồi mới thu nhỏ cả mẫu;
+  - ô không truyền `nativeHeight` thì thu lại vừa phần cố định + media, nên
+    không chừa khoảng trống dưới CTA.
+
+  Không áp cho Full, Small, Card.
 - Native ở chân màn, bên trên có nút (Tiếp tục, Đóng…): bọc slot trong
   `Flexible` để native Big / Collap co lại vừa chỗ trống, không đẩy nút ra
   ngoài màn. Thiếu chỗ thì media co tới 120, rồi cả mẫu thu nhỏ tới 70%, rồi
@@ -850,8 +860,9 @@ Màn Welcome Back mặc định (thiết kế WaveZ, sáng / tối theo
   sao + mô tả, nút cài đặt rộng hết ở dưới). Muốn native hợp nền tối thì khai
   template riêng có màu tối trong `templates` cho `native_welcome_back`.
 - Chiều cao ô native lấy theo template gốc (`Big1`: 36% màn Android, 42% iOS,
-  tối đa 60%). Style trong `templates` đặt `media_height_dp` / `cta_height_dp`
-  cao hơn chỗ đó thì mẫu tự thu nhỏ cho vừa ô (media co trước), không bị cắt.
+  tối đa 60%). `media_height_dp` trong style là chiều cao tối đa của media:
+  thiếu chỗ thì media co trước rồi mới thu nhỏ cả mẫu, không đẩy chữ / nút ra
+  ngoài ô. Media nhỏ thì ô thu lại vừa nội dung.
 
 Ad chưa tải sẵn lúc quay lại app với `aoa` (hoặc lúc bấm Continue ở màn của
 app) thì base phủ màn `loading` và chờ tối đa `readyTimeout` (mặc định 5 giây).

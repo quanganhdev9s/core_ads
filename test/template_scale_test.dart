@@ -196,6 +196,51 @@ void main() {
       );
     });
 
+    test('iOS: ô hẹp vẫn đủ chỗ cho ảnh vuông 120 của Small2 / Small3 / '
+        'Card1', () {
+      const iphone = Size(402, 874);
+      double? height(
+        String factory,
+        double slotWidth, {
+        Size screen = iphone,
+      }) => NativeAdTemplate.forFactory(factory).heightForScreen(
+        screen.height,
+        screenWidth: screen.width,
+        slotWidth: slotWidth,
+        platform: TargetPlatform.iOS,
+      );
+      // Ô 346 trên iPhone 17 Pro (tỉ lệ ~0,961): ảnh giữ 120, phần còn lại
+      // nhân tỉ lệ. Small2: lề trên 16 chừa góc AdChoices cũng giữ nguyên
+      // (16 + 120 + 10 × 0,961 = 145,6). Trước đây 146 × 0,961 → 141, ảnh
+      // chỉ còn ~115 và AdMob báo "MediaView is too small for video".
+      expect(height('Small2', 346), 146);
+      expect(height('Small3', 346), 145);
+      expect(height('Card1', 346), 236);
+      // Ô 300 (tỉ lệ 0,833) và ô hẹp hết mức (tỉ lệ 0,7).
+      expect(height('Small2', 300), 145);
+      expect(height('Small3', 300), 142);
+      expect(height('Small2', 252), 143);
+      expect(height('Small3', 252), 139);
+      expect(height('Card1', 252), 204);
+      // Tỉ lệ ≥ 1: cả mẫu (kể cả ảnh) to theo tỉ lệ như trước.
+      expect(height('Small2', 360), 146);
+      const tablet = Size(800, 1280);
+      expect(height('Small2', 768, screen: tablet), 219);
+      expect(height('Card1', 768, screen: tablet), 360);
+      // Android: Small không có media, giữ công thức cũ (136 × 300 / 360).
+      expect(
+        NativeAdTemplate.forFactory('Small1').heightForScreen(
+          iphone.height,
+          screenWidth: iphone.width,
+          slotWidth: 300,
+          platform: TargetPlatform.android,
+        ),
+        114,
+      );
+      // Mẫu iOS không có ảnh vuông: không đổi (138 × 300 / 360, làm tròn lên).
+      expect(height('Small1', 300), 115);
+    });
+
     test('mẫu có media co giãn giữ media 120 khi còn chỗ', () {
       final big = NativeAdTemplate.forFactory('Big1');
       // Không giới hạn: 36% màn (273,6), cao hơn phần cố định + 120.
@@ -240,6 +285,104 @@ void main() {
           platform: TargetPlatform.android,
         ),
         floor,
+      );
+    });
+
+    test('media_height_dp của style: ô thu lại vừa phần cố định + media', () {
+      final big = NativeAdTemplate.forFactory('Big1');
+      // 144 + 120 thấp hơn 36% màn (273,6): ô thu lại, không chừa khoảng trống.
+      expect(
+        big.slotHeight(
+          screen: phone,
+          slotWidth: 360,
+          platform: TargetPlatform.android,
+          mediaHeight: 120,
+        ),
+        264,
+      );
+      // Media 400 cao hơn chỗ: ô giữ 36% màn, media co (không vượt trần).
+      expect(
+        big.slotHeight(
+          screen: phone,
+          slotWidth: 360,
+          platform: TargetPlatform.android,
+          mediaHeight: 400,
+        ),
+        closeTo(760 * 0.36, e),
+      );
+      // iOS theo phần cố định của mẫu Swift (Big1: 138).
+      expect(
+        big.slotHeight(
+          screen: phone,
+          slotWidth: 360,
+          platform: TargetPlatform.iOS,
+          mediaHeight: 160,
+        ),
+        298,
+      );
+      // Big2 Android: phần cố định 104.
+      expect(
+        NativeAdTemplate.forFactory('Big2').slotHeight(
+          screen: phone,
+          slotWidth: 360,
+          platform: TargetPlatform.android,
+          mediaHeight: 140,
+        ),
+        244,
+      );
+    });
+
+    test(
+      'media_height_dp ở ô hẹp: phần cố định thu nhỏ, media không dưới 120',
+      () {
+        final big = NativeAdTemplate.forFactory('Big1');
+        final scale = TemplateScale.of(300, screenShortestSide: phone.width);
+        // Media 120 × tỉ lệ < 120: giữ 120 (AdMob không phân phát ad video vào
+        // MediaView nhỏ hơn 120), chỉ phần cố định nhỏ đi.
+        expect(
+          big.slotHeight(
+            screen: phone,
+            slotWidth: 300,
+            platform: TargetPlatform.android,
+            mediaHeight: 120,
+          ),
+          (144 * scale + 120).ceilToDouble(),
+        );
+        // Media 160 × tỉ lệ (133) vẫn trên 120: nhân theo tỉ lệ.
+        expect(
+          big.slotHeight(
+            screen: phone,
+            slotWidth: 300,
+            platform: TargetPlatform.android,
+            mediaHeight: 160,
+          ),
+          ((144 + 160) * scale).ceilToDouble(),
+        );
+      },
+    );
+
+    test('media_height_dp không đổi chiều cao app tự đặt', () {
+      expect(
+        NativeAdTemplate.forFactory('Big1').slotHeight(
+          screen: phone,
+          slotWidth: 360,
+          preferred: 320,
+          platform: TargetPlatform.android,
+          mediaHeight: 120,
+        ),
+        320,
+      );
+    });
+
+    test('media_height_dp không áp cho mẫu không có media co giãn', () {
+      expect(
+        NativeAdTemplate.forFactory('Small1').slotHeight(
+          screen: phone,
+          slotWidth: 360,
+          platform: TargetPlatform.android,
+          mediaHeight: 120,
+        ),
+        136,
       );
     });
 

@@ -181,27 +181,22 @@ final class NativeAdStyle {
         }
       }
     }
+    // Chỉ media co giãn (Big, Collap mở rộng, LanguageStart), như Android: ảnh
+    // của Small / Card nằm trong hàng cao cố định, media_height_dp không áp.
     if !template.rawValue.hasPrefix("Full"),
-      let media = root.mediaView, let height = number(NativeAdStyleKeys.mediaHeightDp) {
-      let previousHeight = media.constraints.first(where: {
-        $0.firstItem as? UIView === media && $0.firstAttribute == .height &&
-          $0.secondItem == nil
-      })?.constant
-      for constraint in media.constraints where constraint.secondItem == nil &&
-        constraint.firstAttribute == .height {
-        constraint.constant = height
-        // Dưới required: ô thiếu chỗ (mẫu đã thu nhỏ hết mức) thì media co thay
-        // vì đẩy nút ra ngoài ô; ô thừa chỗ thì media giãn thay vì vỡ ràng buộc.
-        constraint.priority = .defaultHigh
-      }
-      if let parent = media.superview, let previousHeight {
-        for constraint in parent.constraints where
-          constraint.firstItem as? UIView === parent &&
-          constraint.firstAttribute == .height && constraint.secondItem == nil &&
-          constraint.constant == previousHeight {
-          constraint.constant = height
-        }
-      }
+      let media = root.mediaView, let height = number(NativeAdStyleKeys.mediaHeightDp),
+      let flexible = media.constraints.first(where: {
+        type(of: $0) == NSLayoutConstraint.self && $0.identifier == nil
+          && $0.firstItem as? UIView === media && $0.secondItem == nil
+          && $0.firstAttribute == .height && $0.priority < .defaultHigh
+      }) {
+      // Media vẫn lấy phần còn lại của thẻ (ưu tiên thấp, TemplateScaler coi
+      // là media co giãn: thiếu chỗ thì co trước, tới 120, rồi mới thu nhỏ cả
+      // mẫu) nhưng không cao quá media_height_dp - ràng buộc bắt buộc,
+      // TemplateScaler nhân theo tỉ lệ của mẫu. Không đẩy chữ / nút CTA ra
+      // ngoài ô, cũng không giãn quá cấu hình như base Android.
+      flexible.constant = height
+      media.heightAnchor.constraint(lessThanOrEqualToConstant: height).isActive = true
     }
   }
 

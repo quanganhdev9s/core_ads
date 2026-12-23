@@ -61,6 +61,7 @@ class AdsLanguageStartNative extends StatelessWidget {
                 slotWidth: slotWidth,
                 preferred: height,
                 maxHeight: cap,
+                mediaHeight: step.placement.nativeStyle?.mediaHeight,
               ) ??
               360;
           // Mẫu cao cố định (Small, Tiny) cũng không quá trần; mẫu có media co

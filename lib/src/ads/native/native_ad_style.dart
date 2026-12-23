@@ -28,6 +28,12 @@ final class NativeAdStyle {
 
   final Map<String, Object> values;
 
+  /// `media_height_dp` (đã kẹp 120–400); null khi style không đặt. Với mẫu có
+  /// media co giãn đây là chiều cao tối đa của media (xem
+  /// `NativeAdTemplate.slotHeight`).
+  double? get mediaHeight =>
+      (values[NativeAdStyleKeys.mediaHeightDp] as num?)?.toDouble();
+
   /// Màu của [key] (`#RRGGBB` hoặc `#AARRGGBB`); null khi style không đặt
   /// hoặc là gradient (`cta_bg`, xem [ctaGradient]).
   Color? color(String key) {

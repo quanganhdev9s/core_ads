@@ -115,23 +115,28 @@ class _NativeUiPreviewScreenState extends State<NativeUiPreviewScreen> {
                     ),
                     const SizedBox(height: 12),
                     if (collapsedType != null) ...[
-                      AdsCollapsibleNative(
-                        key: ValueKey(slotWidth),
-                        nativePlacement: placement,
-                        width: slotWidth,
-                        nativeHeight: height,
-                        collapsedNativeHeight: collapsedType.resolveHeight(
-                          screen.height,
-                          screenWidth: screen.width,
-                          slotWidth: slotWidth,
+                      // Align: Column stretch ép con rộng hết, ô chọn
+                      // 320 / 280 / 240 không có tác dụng nếu không nới ra.
+                      Align(
+                        child: AdsCollapsibleNative(
+                          key: ValueKey(slotWidth),
+                          nativePlacement: placement,
+                          width: slotWidth,
+                          nativeHeight: height,
+                          collapsedNativeHeight: collapsedType.resolveHeight(
+                            screen.height,
+                            screenWidth: screen.width,
+                            slotWidth: slotWidth,
+                          ),
+                          expanded: _expanded,
+                          showRetryButton: true,
+                          onNativeLoaded: () =>
+                              widget.ads.log('${placement.key}: loaded'),
+                          onNativeFailed: (failure) => widget.ads.log(
+                            '${placement.key}: ${failure.code}',
+                          ),
+                          onCollapsed: () => setState(() => _expanded = false),
                         ),
-                        expanded: _expanded,
-                        showRetryButton: true,
-                        onNativeLoaded: () =>
-                            widget.ads.log('${placement.key}: loaded'),
-                        onNativeFailed: (failure) =>
-                            widget.ads.log('${placement.key}: ${failure.code}'),
-                        onCollapsed: () => setState(() => _expanded = false),
                       ),
                       const SizedBox(height: 12),
                       if (!_expanded)

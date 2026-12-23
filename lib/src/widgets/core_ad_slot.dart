@@ -449,6 +449,7 @@ class _CoreAdSlotState extends State<CoreAdSlot> with WidgetsBindingObserver {
           screen: screenSize,
           slotWidth: slotWidth,
           preferred: widget.nativeHeight,
+          mediaHeight: step.placement.nativeStyle?.mediaHeight,
           maxHeight: collapsible
               ? math.min(
                   maxHeight,

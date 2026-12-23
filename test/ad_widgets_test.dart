@@ -1667,6 +1667,17 @@ void main() {
                   'native': ['small'],
                 },
               },
+              'native_media': {
+                'type': 'native',
+                'ad_type': 'native',
+                'template': 'short_media',
+                'ad_ids': {
+                  'native': ['media'],
+                },
+              },
+            },
+            templates: {
+              'short_media': {'base': 'Big1', 'media_height_dp': 120},
             },
           ),
         ),
@@ -1774,6 +1785,16 @@ void main() {
       await pump('native_small', free: 100);
       expect(nativeHeight(), (136 * scale).ceilToDouble());
       expect(slotHeight(), 100);
+
+      // Template riêng có media_height_dp 120: media không cao quá 120 nên ô
+      // thu lại vừa phần cố định + media (cùng nhân tỉ lệ), không chừa khoảng
+      // trống dưới CTA.
+      await pump('native_media');
+      expect(nativeHeight(), ((144 + 120) * scale).ceilToDouble());
+      // Chỗ trống ít hơn: vẫn vừa chỗ trống như template thường.
+      await pump('native_media', free: 200);
+      expect(nativeHeight(), 200);
+      expect(slotHeight(), 200);
     },
   );
 

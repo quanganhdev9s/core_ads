@@ -202,11 +202,19 @@ internal class NativeAdStyle(private val values: Map<*, *>) {
         if (!fullScreen) root.mediaView?.let { media ->
             number(NativeAdStyleKeys.mediaHeightDp)?.let { height ->
                 val parent = media.parent
-                val target = if (parent is FrameLayout && parent.childCount == 1) parent else media
-                target.layoutParams?.let { params ->
-                    params.height = dp(context, height)
-                    if (params is LinearLayout.LayoutParams) params.weight = 0f
-                    target.layoutParams = params
+                if (parent is AdMediaFrame && parent.isFlexible) {
+                    // Media co giãn (Big, Collap mở rộng, LanguageStart): vẫn lấy phần còn lại của thẻ nhưng không cao
+                    // quá media_height_dp. Thiếu chỗ thì media co trước, tới 120dp, rồi mới thu nhỏ cả mẫu
+                    // (TemplateScaler) - không đẩy chữ / nút CTA ra ngoài ô như khi media cao cố định.
+                    parent.fixedHeight = dp(context, height)
+                    parent.maxHeight = dp(context, height)
+                } else {
+                    val target = if (parent is FrameLayout && parent.childCount == 1) parent else media
+                    target.layoutParams?.let { params ->
+                        params.height = dp(context, height)
+                        if (params is LinearLayout.LayoutParams) params.weight = 0f
+                        target.layoutParams = params
+                    }
                 }
             }
         }

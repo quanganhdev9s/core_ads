@@ -451,6 +451,7 @@ class _AdWelcomeBackScreenState extends State<AdWelcomeBackScreen> {
           screen: screen,
           slotWidth: width.isFinite ? width : screen.width,
           maxHeight: maxHeight,
+          mediaHeight: native.placement.nativeStyle?.mediaHeight,
         ) ??
         360;
     return SizedBox(
