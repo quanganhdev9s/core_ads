@@ -45,7 +45,9 @@ ký native factory riêng trên Android thì dùng lớp Next-Gen
 `NativeAdView`, gắn ad bằng `registerNativeAd(ad, mediaView)`). Factory riêng
 (Android và iOS) tự đặt `AdChoicesView` ở góc trên trái như mẫu của package
 (mục 7): nhánh Next-Gen của plugin bỏ qua `adChoicesPlacement`, để mặc định thì
-biểu tượng nằm góc trên phải, dưới nút X của widget Flutter.
+biểu tượng nằm góc trên phải, dưới nút X của widget Flutter. SDK chỉ vẽ vào ô
+này khi ad cho phép; ad khác vẫn ở góc trên phải vì package chỉ dời biểu tượng
+trong mẫu của package.
 
 1. Fetch + activate Remote Config, lấy chuỗi JSON quảng cáo. Base không đóng
    gói cấu hình mặc định nào: chưa có JSON thì không có quảng cáo (cũng là
@@ -650,8 +652,10 @@ liệu cấu hình. Ví dụ v111:
   (`NativeAdTemplate.fitMinHeight`) thì đáy ad mới bị cắt.
 - Collap mở rộng cao tối đa 75% màn, native Language / Get Start tối đa 40%
   màn: mẫu tự thu nhỏ cho vừa.
-- Biểu tượng AdChoices ("i") nằm góc trên trái mọi mẫu native, như base
-  Android; góc trên phải để cho nút X / Next / thu gọn. Mẫu có phần tử đầu thẻ
+- Biểu tượng AdChoices ("i") nằm phía trên bên trái mọi mẫu native, như base
+  Android, sau phần bo góc của thẻ; góc trên phải để cho nút X / Next / thu gọn
+  (ngôn ngữ RTL cũng vậy). Riêng Collap1 mở rộng trên iOS có nút X ở góc trái
+  nên biểu tượng ở phía phải. Mẫu có phần tử đầu thẻ
   không phải media thì lề trên tối thiểu 16 dp (mẫu cao cố định lấy bớt lề
   dưới, ô không đổi chiều cao); Tiny1 và dải thu gọn có nút chữ để biểu tượng
   trong ô riêng cạnh nút CTA. Ad test không vẽ biểu tượng này, chỉ ad thật mới

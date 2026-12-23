@@ -102,6 +102,7 @@ internal class NativeAdLayouts(private val context: Context) {
         if (spot == AdChoicesSpot.CORNER_RESERVE) {
             AdChoicesCorner.reserve(content, fixedHeight = fit == TemplateFit.FIXED)
         }
+        AdChoicesCorner.follow(root, content, elements.adChoices(), spot)
         // Cuối cùng: cả mẫu (kể cả cỡ của style) co giãn theo ô.
         TemplateScaler.attach(root, fit)
     }

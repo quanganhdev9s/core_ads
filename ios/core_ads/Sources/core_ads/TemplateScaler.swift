@@ -123,8 +123,9 @@ final class TemplateScaler {
   /// chạm phần tử nào (như `balanceChoicesTop` của base). Mẫu cao cố định giữ
   /// chiều cao: phần hạ dời xuống lề dưới, chỉ hạ tới khi hai bên bằng nhau.
   /// Quyết một lần cho mỗi lần dựng mẫu. true = vừa đổi lề, cần dựng lại.
-  func balanceChoicesTop(_ root: UIView) -> Bool {
+  func balanceChoicesTop(_ root: NativeAdView) -> Bool {
     guard choicesFree == nil, checkedSize != nil, let content = reservedContent,
+      let box = root.adChoicesView?.frame,
       let top = pin(.choicesTop)?.constraint, let bottom = pin(.choicesBottom)?.constraint
     else { return false }
     let extra = top.constant - (-bottom.constant)
@@ -132,7 +133,9 @@ final class TemplateScaler {
       choicesFree = 0
       return false
     }
-    let room = roomAboveCorner(root, view: content, box: AdChoicesCorner.topInset)
+    // Khung của phần tử nằm sâu trong thẻ chỉ có sau khi dựng xong các hàng.
+    content.layoutIfNeeded()
+    let room = roomAboveCorner(root, view: content, box: box)
     let limit = fit == .fixed ? extra / 2 : extra
     let shift = max(0, min(limit, room))
     choicesFree = shift / extra
@@ -206,8 +209,8 @@ final class TemplateScaler {
   }
 
   /// Nội dung của [view] dời lên được bao nhiêu mà chưa phần tử nào vào ô
-  /// vuông [box] ở góc trên trái [root] (chỉ xét phần tử trong cột của ô đó).
-  private func roomAboveCorner(_ root: UIView, view: UIView, box: CGFloat) -> CGFloat {
+  /// AdChoices [box] ở đầu [root] (chỉ xét phần tử trong cột của ô đó).
+  private func roomAboveCorner(_ root: UIView, view: UIView, box: CGRect) -> CGFloat {
     if view.isHidden || view.alpha == 0 { return .greatestFiniteMagnitude }
     let leaf = view is UILabel || view is UIButton || view is UIImageView || view is MediaView
       || view.subviews.isEmpty
@@ -217,7 +220,8 @@ final class TemplateScaler {
     }
     guard view.bounds.width > 0, view.bounds.height > 0 else { return .greatestFiniteMagnitude }
     let frame = view.convert(view.bounds, to: root)
-    return frame.minX < box && frame.maxX > 0 ? frame.minY - box : .greatestFiniteMagnitude
+    return frame.minX < box.maxX && frame.maxX > box.minX
+      ? frame.minY - AdChoicesCorner.topInset : .greatestFiniteMagnitude
   }
 
   // MARK: - Ghi giá trị gốc
@@ -266,9 +270,11 @@ final class TemplateScaler {
   }
 
   private func capture(_ root: UIView) {
-    var views: [UIView] = []
-    collect(root, into: &views)
+    // Chỉ thẻ và nội dung của mẫu: view SDK gắn thẳng vào `NativeAdView` (biểu
+    // tượng AdChoices, lớp phủ) giữ cỡ.
+    var views: [UIView] = [root]
     let content = root.subviews.first { !($0 is AdChoicesView) }
+    if let content { collect(content, into: &views) }
     for view in views {
       for constraint in view.constraints {
         // View của SDK / UIKit (MediaView, nút): chỉ lấy cỡ của chính nó, không

@@ -98,11 +98,9 @@ final class NativeAdLayouts {
     // đã có ô riêng cạnh CTA (compact). Ô phải gán trước khi gắn ad (bind).
     let content = root.subviews.first
     let spot = AdChoicesCorner.spot(template)
-    if spot != .inline {
-      AdChoicesCorner.addToCorner(elements.adChoices(), in: root)
-    }
-    (root as? CoreAdsNativeAdView)?.cornerAdChoices =
-      spot == .inline ? nil : elements.adChoicesView
+    (root as? CoreAdsNativeAdView)?.cornerSide = spot == .inline
+      ? nil
+      : AdChoicesCorner.addToCorner(elements.adChoices(), in: root, template: template)
     elements.bind(to: root)
     style?.apply(to: root, elements: elements, template: template)
     // Sau style: card_padding_dp đã vào ràng buộc, chừa góc không bị ghi đè.

@@ -1226,16 +1226,29 @@ loading unless the app supplies a custom loading widget. After the ad loads, the
 loading widget stays over it until the platform view has drawn the native (at
 most 2 seconds), so the slot never shows an empty box between the two.
 
-The package templates put the AdChoices icon in the top-left corner, as the
-Android base does, because the top-right corner belongs to the close / Next /
-collapse buttons that the Flutter widgets draw over the ad. Each template places
-its own `AdChoicesView` (the Next-Gen path of `google_mobile_ads` ignores
-`NativeAdOptions.adChoicesPlacement`). Templates whose first element is not
-media get at least 16 dp of top padding; fixed-height templates (such as
-Small) take it from the bottom padding so the slot height does not change.
-Tiny1 and the collapsed strips with a text button keep the icon in its own cell
-next to the button. Test ads do not draw the icon, so it only shows with real
-ads. App-registered factories should place their `AdChoicesView` the same way.
+The package templates put the AdChoices icon at the top left, as the Android
+base does, because the top-right corner belongs to the close / Next / collapse
+buttons that the Flutter widgets draw over the ad. Neither side flips in RTL
+languages. The one exception is the expanded Collap1 on iOS: its close button is
+at the top left, so the icon is at the top right. On rounded cards the icon sits
+past the rounded corner, on the straight part of the top edge, in line with the
+card content.
+
+Each template places its own `AdChoicesView` (the Next-Gen path of
+`google_mobile_ads` ignores `NativeAdOptions.adChoicesPlacement`), but the SDK
+draws into it only when the ad allows it, and most real ads do not. For those the
+SDK draws the icon itself in the top-right corner, and the package moves it onto
+the template's cell. This depends on the SDK's view structure (Android Next-Gen
+1.7.0, iOS 13.13.0): after every SDK upgrade, check the icon again with a real
+ad. If the structure changes, the icon goes back to the top-right corner.
+
+Templates whose first element is not media get at least 16 dp of top padding;
+fixed-height templates (such as Small) take it from the bottom padding so the
+slot height does not change. Tiny1 and the collapsed strips with a text button
+keep the icon in its own cell next to the button. Test ads do not draw the icon,
+so it only shows with real ads. App-registered factories should place their
+`AdChoicesView` the same way; the package does not move the SDK's own icon in
+them.
 
 1. Configure native in Dart:
 

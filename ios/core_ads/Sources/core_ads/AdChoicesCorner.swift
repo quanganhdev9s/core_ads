@@ -14,11 +14,16 @@ enum AdChoicesSpot {
   case cornerReserve
 }
 
-/// Biểu tượng AdChoices như base Android: luôn ở góc trên trái, góc trên phải
-/// để cho nút X / Next / thu gọn mà widget Flutter vẽ đè lên native. Mặc định
+/// Biểu tượng AdChoices như base Android: ở góc trên trái, góc trên phải để cho
+/// nút X / Next / thu gọn mà widget Flutter vẽ đè lên native (trái / phải tuyệt
+/// đối, không lật theo ngôn ngữ RTL vì các nút đó cũng không lật). Riêng
+/// Collap1Expanded có nút X ở góc trái nên biểu tượng ở góc phải. Mặc định
 /// SDK đặt biểu tượng ở góc trên phải của `NativeAdView`; mẫu tự đặt
-/// `AdChoicesView` (gán trước khi gắn ad) để SDK vẽ vào ô này.
+/// `AdChoicesView` (gán trước khi gắn ad). SDK chỉ vẽ vào ô này khi ad cho phép;
+/// ad khác thì biểu tượng được dời về ô (xem `CoreAdsNativeAdView`).
 ///
+/// - Thẻ bo góc: ô nằm sau phần bo, trên đoạn thẳng của mép trên, thẳng hàng
+///   với nội dung thẻ. Mẫu Full không bo: ô ở sát góc.
 /// - Mẫu có media ở đầu thẻ: biểu tượng đè lên góc media, nội dung không lùi.
 /// - Mẫu khác: lề trên của nội dung tối thiểu `topInset` để phần tử đầu thẻ
 ///   không nằm dưới biểu tượng. Ô Flutter giữ nguyên chiều cao: mẫu cao cố
@@ -60,15 +65,22 @@ enum AdChoicesCorner {
     return view
   }
 
-  /// Đặt [view] ở góc trên trái của [root], trên nội dung.
-  static func addToCorner(_ view: AdChoicesView, in root: NativeAdView) {
+  /// Đặt [view] ở góc trên của [root], trên nội dung. Trả về ràng buộc cạnh bên:
+  /// `CoreAdsNativeAdView` dời ô qua khỏi phần bo góc của thẻ.
+  static func addToCorner(
+    _ view: AdChoicesView, in root: NativeAdView, template: NativeAdTemplate
+  ) -> NSLayoutConstraint {
     root.addSubview(view)
+    // Collap1Expanded: nút X (vùng bấm 40) nằm góc trái (AdsCollapsibleNative).
+    let side = template == .collap1Expanded
+      ? view.rightAnchor.constraint(equalTo: root.rightAnchor)
+      : view.leftAnchor.constraint(equalTo: root.leftAnchor)
     NSLayoutConstraint.activate([
-      view.leadingAnchor.constraint(
-        equalTo: root.leadingAnchor, constant: NativeAdDesign.assetEdgeInset),
+      side,
       view.topAnchor.constraint(
         equalTo: root.topAnchor, constant: NativeAdDesign.assetEdgeInset),
     ])
+    return side
   }
 
   /// Lề dưới nhỏ nhất khi lấy bớt cho phần đã lùi (thẻ mặc định: trên 16,
@@ -95,20 +107,21 @@ enum AdChoicesCorner {
   }
 }
 
-/// `NativeAdView` của các mẫu package. Thẻ bo góc thường cắt nội dung theo góc
-/// bo (`clipsToBounds`) và vẽ viền bằng `layer.border` (luôn nằm trên mọi view
-/// con). Có ô AdChoices ở góc thì:
-/// - cắt bằng mask: hình thẻ bo góc cộng ô AdChoices, nên biểu tượng đè lên góc
-///   bo như base Android, phần nằm ngoài thẻ vẫn bị cắt như trước;
-/// - viền vẽ ở lớp dưới cùng, nên biểu tượng nằm trên viền như Android.
+/// `NativeAdView` của các mẫu package, giữ biểu tượng AdChoices ở đúng ô của
+/// mẫu:
+/// - ô ở góc thẻ nằm sau phần bo góc (đổi theo tỉ lệ mẫu, `card_corner_dp`);
+/// - biểu tượng SDK tự đặt ở góc trên phải được dời về ô.
+///
+/// Có ô ở góc thì viền thẻ vẽ ở lớp dưới cùng thay cho `layer.border` (luôn nằm
+/// trên mọi view con), nên biểu tượng nằm trên viền như Android.
 final class CoreAdsNativeAdView: NativeAdView {
   /// Co giãn mẫu theo ô (`NativeAdLayouts.render` gán mỗi lần dựng mẫu).
   var scaler: TemplateScaler?
 
-  /// Ô AdChoices đặt ở góc thẻ (`AdChoicesCorner.addToCorner`); nil khi mẫu
-  /// không có ô ở góc (Tiny1: ô nằm cạnh nút CTA). Gán ở mỗi lần dựng mẫu,
-  /// sau `NativeAdDesign.card`: viền lấy lại từ `layer.border` của lần dựng này.
-  weak var cornerAdChoices: UIView? {
+  /// Cạnh bên của ô AdChoices ở góc thẻ (`AdChoicesCorner.addToCorner`); nil khi
+  /// ô nằm cạnh nút CTA (Tiny1). Gán ở mỗi lần dựng mẫu, sau
+  /// `NativeAdDesign.card`: viền lấy lại từ `layer.border` của lần dựng này.
+  weak var cornerSide: NSLayoutConstraint? {
     didSet {
       outlineWidth = 0
       outlineColor = nil
@@ -123,28 +136,68 @@ final class CoreAdsNativeAdView: NativeAdView {
   override func layoutSubviews() {
     // Nhân cỡ mẫu theo ô trước lượt dựng: lượt dựng đầu đã đúng cỡ.
     scaler?.update(self)
+    avoidRoundedCorner()
     super.layoutSubviews()
     if scaler?.balanceChoicesTop(self) == true {
       setNeedsLayout()
     }
+    moveSdkIcon()
+    drawOutline()
+  }
+
+  /// Dời ô ở góc ra khỏi phần bo: nằm trên đoạn thẳng của mép trên, thẳng hàng
+  /// với nội dung thẻ. Mẫu Full không bo góc: giữ ở sát góc.
+  private func avoidRoundedCorner() {
+    guard let side = cornerSide else { return }
+    let radius = layer.cornerRadius
+    var inset = NativeAdDesign.assetEdgeInset
+    if radius > 0 {
+      let content = constraints.first {
+        $0.firstItem === subviews.first && $0.secondItem === self
+          && $0.firstAttribute == .leading
+      }
+      inset = max(radius, content?.constant ?? 0)
+    }
+    side.constant = side.firstAttribute == .right ? -inset : inset
+  }
+
+  /// Dời biểu tượng SDK tự đặt về ô của mẫu. SDK chỉ vẽ vào `adChoicesView` khi
+  /// ad cho phép (`allow_pub_rendered_attribution`); ad khác thì SDK gắn biểu
+  /// tượng thẳng vào `NativeAdView`, ghim ở góc trên phải. Dời bằng `transform`
+  /// (không đổi ràng buộc của SDK, vẫn bấm được). SDK đổi cấu trúc thì biểu
+  /// tượng chỉ về lại góc mặc định.
+  private func moveSdkIcon() {
+    guard let box = adChoicesView, let parent = box.superview, let icon = sdkIcon(box) else {
+      return
+    }
+    // Ô cạnh nút CTA nằm sâu trong hàng: dựng xong hàng mới biết vị trí.
+    subviews.first?.layoutIfNeeded()
+    let target = parent.convert(box.center, to: self)
+    icon.transform = CGAffineTransform(
+      translationX: target.x - icon.center.x, y: target.y - icon.center.y
+    )
+  }
+
+  /// Biểu tượng SDK tự đặt: view SDK ghim vào đúng một góc (hai cạnh) của
+  /// `NativeAdView`; các lớp phủ khác của SDK ghim cả bốn cạnh. nil khi SDK đã vẽ
+  /// vào [box] hoặc ad không có biểu tượng (ad test).
+  private func sdkIcon(_ box: UIView) -> UIView? {
+    subviews.dropFirst().first { view in
+      view !== box
+        && constraints.filter { $0.firstItem === view || $0.secondItem === view }.count == 2
+    }
+  }
+
+  private func drawOutline() {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     let radius = layer.cornerRadius
-    guard let box = cornerAdChoices, box.superview === self, radius > 0 else {
-      // Giữ cách cắt và viền của NativeAdDesign.card / style.
-      layer.mask = nil
+    guard cornerSide != nil, radius > 0 else {
+      // Giữ viền của NativeAdDesign.card / style.
       outline.removeFromSuperlayer()
       return
     }
-    let path = UIBezierPath(roundedRect: bounds, cornerRadius: radius)
-    path.append(UIBezierPath(rect: box.frame))
-    let mask = layer.mask as? CAShapeLayer ?? CAShapeLayer()
-    mask.frame = bounds
-    mask.path = path.cgPath
-    layer.mask = mask
-    clipsToBounds = false
-
     // card() / style đặt viền vào layer.border ở mỗi lần dựng mẫu: chuyển sang
     // lớp dưới cùng.
     if layer.borderWidth > 0 {

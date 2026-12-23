@@ -222,7 +222,8 @@ internal object TemplateScaler {
         if (view.width == 0 || view.height == 0) return Int.MAX_VALUE
         val rect = Rect(0, 0, view.width, view.height)
         root.offsetDescendantRectToMyCoords(view, rect)
-        return if (rect.left < box && rect.right > 0) rect.top - box else Int.MAX_VALUE
+        // Ô nằm sau phần bo góc (AdChoicesCorner.avoidRoundedCorner), không sát mép trái.
+        return if (rect.left < root.getChildAt(0).paddingLeft + box && rect.right > 0) rect.top - box else Int.MAX_VALUE
     }
 
     /**

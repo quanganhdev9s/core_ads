@@ -13,4 +13,6 @@
     <item name="core_ads_choices_top" type="id" />
     <!-- Phần padding trên đã hạ về phía padding dưới (0..1) vì góc AdChoices còn trống. -->
     <item name="core_ads_choices_free" type="id" />
+    <!-- Listener canh biểu tượng AdChoices theo ô của mẫu (AdChoicesCorner.follow). -->
+    <item name="core_ads_choices_follow" type="id" />
 </resources>
